@@ -3,6 +3,7 @@ import datetime as dt
 import json
 import os
 import random
+import re
 from collections import defaultdict, deque
 from typing import Optional
 
@@ -114,11 +115,28 @@ JOIN_DAILY_TOKEN_BUDGET = env_int("JOIN_DAILY_TOKEN_BUDGET", 1200)
 USAGE_FILE = first_env("JOIN_USAGE_FILE", default="reply_usage.json")
 
 # starter機能の設定
-STARTER_IDLE_START_SECONDS = env_int("STARTER_IDLE_START_SECONDS", 30 * 60)
-STARTER_IDLE_MAX_SECONDS = env_int("STARTER_IDLE_MAX_SECONDS", 4 * 60 * 60)
-STARTER_PROBABILITY_MIN = env_float("STARTER_PROBABILITY_MIN", JOIN_PROBABILITY)
-STARTER_PROBABILITY_MAX = env_float("STARTER_PROBABILITY_MAX", 1.0)
+STARTER_IDLE_START_DEFAULT_SECONDS = 2 * 60 * 60
+STARTER_IDLE_MAX_DEFAULT_SECONDS = 6 * 60 * 60
+STARTER_IDLE_START_SECONDS = max(
+    STARTER_IDLE_START_DEFAULT_SECONDS,
+    env_int("STARTER_IDLE_START_SECONDS", STARTER_IDLE_START_DEFAULT_SECONDS),
+)
+STARTER_IDLE_MAX_SECONDS = max(
+    STARTER_IDLE_MAX_DEFAULT_SECONDS,
+    env_int("STARTER_IDLE_MAX_SECONDS", STARTER_IDLE_MAX_DEFAULT_SECONDS),
+)
+if STARTER_IDLE_MAX_SECONDS <= STARTER_IDLE_START_SECONDS:
+    STARTER_IDLE_MAX_SECONDS = STARTER_IDLE_START_SECONDS + 60
+
+# 新仕様: カウント開始時は0%、上限時は100%
+STARTER_PROBABILITY_MIN = 0.0
+STARTER_PROBABILITY_MAX = 1.0
 STARTER_CHECK_INTERVAL_SECONDS = env_int("STARTER_CHECK_INTERVAL_SECONDS", 60)
+STARTER_RECENT_HISTORY_SIZE = max(1, env_int("STARTER_RECENT_HISTORY_SIZE", 4))
+STARTER_SIMILARITY_THRESHOLD = clamp(
+    env_float("STARTER_SIMILARITY_THRESHOLD", 0.60), 0.0, 1.0
+)
+STARTER_GENERATION_ATTEMPTS = max(1, env_int("STARTER_GENERATION_ATTEMPTS", 3))
 
 
 if not BOT_TOKEN:
@@ -158,6 +176,14 @@ last_bot_activity_at: dict[int, dt.datetime] = defaultdict(
 
 # starter判定用: 最終人間投稿時刻
 last_human_message_at: dict[int, dt.datetime] = {}
+
+# starter判定用: botが最後に話題開始した時刻（無言カウントリセット用）
+starter_last_activity_at: dict[int, dt.datetime] = {}
+
+# starter判定用: 直近に自分が出した話題（連続同テーマ防止）
+starter_recent_topics: dict[int, deque[str]] = defaultdict(
+    lambda: deque(maxlen=STARTER_RECENT_HISTORY_SIZE)
+)
 
 # OpenAI呼び出しの同時実行を防ぐ（コスト制御）
 generation_lock = asyncio.Lock()
@@ -308,9 +334,62 @@ async def generate_join(channel_name: str, context: deque[dict]) -> tuple[str, i
 # =========================
 # starter機能（話題開始）
 # =========================
+TOPIC_SPACE_RE = re.compile(r"[\s\u3000]+")
+TOPIC_PUNCT_RE = re.compile(
+    r"[!！?？。、，．,.\-ー~〜:：;；\"'`´「」『』（）()\[\]{}【】<>〈〉《》・…]"
+)
+
+
+def normalize_topic_text(text: str) -> str:
+    lowered = text.lower()
+    no_punct = TOPIC_PUNCT_RE.sub("", lowered)
+    return TOPIC_SPACE_RE.sub("", no_punct)
+
+
+def topic_similarity(text_a: str, text_b: str) -> float:
+    if not text_a or not text_b:
+        return 0.0
+    if text_a == text_b:
+        return 1.0
+
+    grams_a = {text_a[i : i + 2] for i in range(max(1, len(text_a) - 1))}
+    grams_b = {text_b[i : i + 2] for i in range(max(1, len(text_b) - 1))}
+    union = grams_a | grams_b
+    if not union:
+        return 0.0
+    return len(grams_a & grams_b) / len(union)
+
+
+def is_similar_to_recent_topic(candidate: str, recent_topics: deque[str]) -> bool:
+    candidate_norm = normalize_topic_text(candidate)
+    if not candidate_norm:
+        return False
+
+    for prev in recent_topics:
+        prev_norm = normalize_topic_text(prev)
+        if not prev_norm:
+            continue
+        if candidate_norm in prev_norm or prev_norm in candidate_norm:
+            return True
+        similarity = topic_similarity(candidate_norm, prev_norm)
+        if similarity >= STARTER_SIMILARITY_THRESHOLD:
+            return True
+    return False
+
+
+def starter_count_anchor(channel_id: int) -> Optional[dt.datetime]:
+    last_human = last_human_message_at.get(channel_id)
+    last_starter = starter_last_activity_at.get(channel_id)
+    if last_human is None:
+        return last_starter
+    if last_starter is None:
+        return last_human
+    return max(last_human, last_starter)
+
+
 def starter_probability(silence_seconds: float) -> float:
-    min_p = clamp(STARTER_PROBABILITY_MIN, 0.0, 1.0)
-    max_p = clamp(STARTER_PROBABILITY_MAX, 0.0, 1.0)
+    min_p = STARTER_PROBABILITY_MIN
+    max_p = STARTER_PROBABILITY_MAX
     if max_p < min_p:
         max_p = min_p
 
@@ -325,10 +404,17 @@ def starter_probability(silence_seconds: float) -> float:
     return min_p + (max_p - min_p) * progress
 
 
-def build_starter_prompt(channel_name: str, context: deque[dict], silence_seconds: float) -> list[dict]:
+def build_starter_prompt(
+    channel_name: str,
+    context: deque[dict],
+    silence_seconds: float,
+    recent_topics: list[str],
+) -> list[dict]:
     lines = [f"{m['author_name']}: {m['text']}" for m in context if m["text"]]
     transcript = "\n".join(lines[-JOIN_CONTEXT_MESSAGES:])
     idle_minutes = int(silence_seconds // 60)
+    topic_lines = [f"- {topic}" for topic in recent_topics if topic.strip()]
+    topic_block = "\n".join(topic_lines) if topic_lines else "(なし)"
 
     system_prompt = (
         "あなたはDiscordサーバーの参加者です。"
@@ -341,6 +427,9 @@ def build_starter_prompt(channel_name: str, context: deque[dict], silence_second
         f"無言時間(分): {idle_minutes}\n"
         "最近の会話:\n"
         f"{transcript if transcript else '(最近の会話なし)'}\n\n"
+        "直近にあなたが投稿した話題:\n"
+        f"{topic_block}\n\n"
+        "上の話題と同じテーマの繰り返しは避けてください。\n"
         "会話を始める一言を作ってください。"
     )
     return [
@@ -349,10 +438,15 @@ def build_starter_prompt(channel_name: str, context: deque[dict], silence_second
     ]
 
 
-async def generate_starter(channel_name: str, context: deque[dict], silence_seconds: float) -> tuple[str, int]:
+async def generate_starter(
+    channel_name: str,
+    context: deque[dict],
+    silence_seconds: float,
+    recent_topics: list[str],
+) -> tuple[str, int]:
     response = await client_openai.chat.completions.create(
         model=OPENAI_MODEL,
-        messages=build_starter_prompt(channel_name, context, silence_seconds),
+        messages=build_starter_prompt(channel_name, context, silence_seconds, recent_topics),
         temperature=0.9,
         max_completion_tokens=JOIN_MAX_COMPLETION_TOKENS,
     )
@@ -391,12 +485,12 @@ async def seed_last_human_activity() -> None:
 
 async def maybe_start_starter(channel_id: int) -> None:
     """無言時間に応じてstarter投稿を試行する。"""
-    last_human = last_human_message_at.get(channel_id)
-    if last_human is None:
+    anchor = starter_count_anchor(channel_id)
+    if anchor is None:
         return
 
     now = utc_now()
-    silence_seconds = (now - last_human).total_seconds()
+    silence_seconds = (now - anchor).total_seconds()
     probability = starter_probability(silence_seconds)
     if probability <= 0:
         return
@@ -409,12 +503,12 @@ async def maybe_start_starter(channel_id: int) -> None:
 
     async with generation_lock:
         # lock取得後に再評価して二重投稿を防ぐ
-        last_human = last_human_message_at.get(channel_id)
-        if last_human is None:
+        anchor = starter_count_anchor(channel_id)
+        if anchor is None:
             return
 
         now = utc_now()
-        silence_seconds = (now - last_human).total_seconds()
+        silence_seconds = (now - anchor).total_seconds()
         probability = starter_probability(silence_seconds)
         if probability <= 0 or random.random() >= probability:
             return
@@ -431,23 +525,45 @@ async def maybe_start_starter(channel_id: int) -> None:
             return
 
         try:
-            starter_text, used_tokens = await generate_starter(
-                getattr(channel, "name", "unknown"),
-                recent_messages[channel_id],
-                silence_seconds,
-            )
+            used_tokens_total = 0
+            starter_text = ""
+            for attempt in range(1, STARTER_GENERATION_ATTEMPTS + 1):
+                candidate_text, used_tokens = await generate_starter(
+                    getattr(channel, "name", "unknown"),
+                    recent_messages[channel_id],
+                    silence_seconds,
+                    list(starter_recent_topics[channel_id]),
+                )
+                used_tokens_total += used_tokens
+                if not candidate_text:
+                    continue
+                if is_similar_to_recent_topic(candidate_text, starter_recent_topics[channel_id]):
+                    print(
+                        f"[starter] similar topic skipped channel={channel_id} "
+                        f"attempt={attempt}/{STARTER_GENERATION_ATTEMPTS}"
+                    )
+                    continue
+                starter_text = candidate_text
+                break
+
             if not starter_text:
+                if used_tokens_total > 0:
+                    add_tokens(used_tokens_total)
                 return
 
             await channel.send(starter_text[:300])
-            add_tokens(used_tokens)
-            last_bot_activity_at[channel_id] = utc_now()
+            if used_tokens_total > 0:
+                add_tokens(used_tokens_total)
+            now_sent = utc_now()
+            last_bot_activity_at[channel_id] = now_sent
+            starter_last_activity_at[channel_id] = now_sent
+            starter_recent_topics[channel_id].append(starter_text)
             messages_since_join[channel_id] = 0
             print(
                 f"[starter] sent to channel={channel_id} "
                 f"silence={int(silence_seconds)}s "
                 f"p={probability:.3f} "
-                f"used_tokens={used_tokens} "
+                f"used_tokens={used_tokens_total} "
                 f"today={tokens_used_today()}/{JOIN_DAILY_TOKEN_BUDGET}"
             )
         except Exception as e:
@@ -486,6 +602,8 @@ async def on_ready() -> None:
         f"idle_max={STARTER_IDLE_MAX_SECONDS}s "
         f"p_min={STARTER_PROBABILITY_MIN} "
         f"p_max={STARTER_PROBABILITY_MAX} "
+        f"similarity={STARTER_SIMILARITY_THRESHOLD} "
+        f"attempts={STARTER_GENERATION_ATTEMPTS} "
         f"check={STARTER_CHECK_INTERVAL_SECONDS}s"
     )
 
@@ -538,7 +656,9 @@ async def on_message(message: discord.Message) -> None:
 
             await message.channel.send(join_text[:300])
             add_tokens(used_tokens)
-            last_bot_activity_at[channel_id] = utc_now()
+            now_sent = utc_now()
+            last_bot_activity_at[channel_id] = now_sent
+            starter_last_activity_at[channel_id] = now_sent
             messages_since_join[channel_id] = 0
             print(
                 f"[join] sent to channel={channel_id} "
