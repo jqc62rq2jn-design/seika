@@ -39,6 +39,7 @@ except ModuleNotFoundError as exc:
 STATUS_URL_RE = re.compile(r"https?://(?:www\.)?x\.com/([^/]+)/status/(\d+)")
 REPLY_HINT_RE = re.compile(r"(Replying to|返信先)", re.IGNORECASE)
 PINNED_HINTS = ("Pinned", "固定")
+DISCORD_MESSAGE_MAX_LENGTH = 2000
 
 
 def clean_env(raw: str | None) -> str:
@@ -111,6 +112,7 @@ class MonitorConfig:
     retry_count: int
     navigation_timeout_ms: int
     bootstrap_silent: bool
+    sync_on_start_only: bool
     include_replies: bool
     include_pinned: bool
     use_fxtwitter: bool
@@ -139,7 +141,7 @@ class MonitorConfig:
                 "通知先チャンネルIDが不正です。TWITTER_FEED_CHANNEL_ID または JOIN_TARGET_CHANNEL_ID に整数を設定してください。"
             ) from exc
 
-        account_raw = first_env("X_TARGET_USERS", "TWITTER_TARGET_USERS", default="heavenburnsred")
+        account_raw = first_env("X_TARGET_USERS", "TWITTER_TARGET_USERS", default="elonmusk")
         target_accounts = parse_accounts(account_raw)
         if not target_accounts:
             raise ValueError("X_TARGET_USERS が空です。")
@@ -166,6 +168,7 @@ class MonitorConfig:
             retry_count=env_int("X_RETRY_COUNT", 2, minimum=1),
             navigation_timeout_ms=env_int("X_NAVIGATION_TIMEOUT_MS", 20000, minimum=5000),
             bootstrap_silent=env_bool("X_BOOTSTRAP_SILENT", True),
+            sync_on_start_only=env_bool("X_SYNC_ON_START_ONLY", True),
             include_replies=env_bool("X_INCLUDE_REPLIES", False),
             include_pinned=env_bool("X_INCLUDE_PINNED", False),
             use_fxtwitter=env_bool("X_USE_FXTWITTER", True),
@@ -353,6 +356,7 @@ class XFeedMonitor:
         self.semaphore = asyncio.Semaphore(config.parallelism)
         self.loop_task: asyncio.Task | None = None
         self.started = False
+        self.startup_synced_accounts: set[str] = set()
 
     async def start_once(self) -> None:
         if self.started:
@@ -384,6 +388,8 @@ class XFeedMonitor:
             await self._check_account(handle)
 
     async def _check_account(self, handle: str) -> None:
+        startup_sync_pending = handle not in self.startup_synced_accounts
+        was_bootstrapped = self.state_store.is_bootstrapped(handle)
         tweets = await self._fetch_with_retry(handle)
         candidates = [
             t
@@ -401,11 +407,21 @@ class XFeedMonitor:
                 for tweet in candidates:
                     self.state_store.add_notified(handle, tweet.tweet_id)
                 self.state_store.set_bootstrapped(handle, True)
+                self.startup_synced_accounts.add(handle)
                 logging.info("account=%s を初期同期しました。件数=%d", handle, len(candidates))
                 return
             self.state_store.set_bootstrapped(handle, True)
 
+        # 再起動時の一斉通知防止: 起動後の最初のチェックだけ既通知化する
+        if was_bootstrapped and self.config.sync_on_start_only and startup_sync_pending:
+            for tweet in candidates:
+                self.state_store.add_notified(handle, tweet.tweet_id)
+            self.startup_synced_accounts.add(handle)
+            logging.info("account=%s を起動時同期しました。件数=%d", handle, len(candidates))
+            return
+
         new_tweets = [tweet for tweet in reversed(candidates) if not self.state_store.has_notified(handle, tweet.tweet_id)]
+        self.startup_synced_accounts.add(handle)
         if not new_tweets:
             logging.info("account=%s 新着なし", handle)
             return
@@ -441,16 +457,27 @@ class XFeedMonitor:
             channel = await self.client.fetch_channel(self.config.notify_channel_id)
 
         share_url = x_to_fxtwitter(tweet.url) if self.config.use_fxtwitter else tweet.url
-        summary = tweet.text.replace("\n", " ").strip()
-        if len(summary) > 100:
-            summary = summary[:100] + "..."
-
-        if summary:
-            message = f"@{tweet.account} の新しいポスト\n{summary}\n{share_url}"
-        else:
-            message = f"@{tweet.account} の新しいポスト\n{share_url}"
-
+        message = self._build_notify_message(tweet, share_url)
         await channel.send(message)
+
+    def _build_notify_message(self, tweet: Tweet, share_url: str) -> str:
+        prefix = f"@{tweet.account} の新しいポスト\n"
+        body = tweet.text.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if not body:
+            return f"{prefix}{share_url}"
+
+        suffix = f"\n{share_url}"
+        allowed_body = DISCORD_MESSAGE_MAX_LENGTH - len(prefix) - len(suffix)
+        if allowed_body <= 0:
+            return f"{prefix}{share_url}"
+
+        if len(body) > allowed_body:
+            if allowed_body == 1:
+                body = "…"
+            else:
+                body = body[: allowed_body - 1].rstrip() + "…"
+
+        return f"{prefix}{body}{suffix}"
 
     async def _sleep_until_next_tick(self) -> None:
         interval = self.config.interval_seconds
@@ -539,6 +566,11 @@ def main() -> None:
     args = build_parser().parse_args()
     config = MonitorConfig.from_env()
     logging.info("監視対象アカウント: %s", ", ".join(config.target_accounts))
+    logging.info(
+        "起動時同期モード: sync_on_start_only=%s bootstrap_silent=%s",
+        config.sync_on_start_only,
+        config.bootstrap_silent,
+    )
 
     if args.prepare_login:
         asyncio.run(prepare_login(config))
