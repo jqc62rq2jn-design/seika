@@ -189,10 +189,12 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
     if not await _ensure_operator(interaction):
         return
 
+    ephemeral = not config.codex_exec_public
+
     if not config.codex_exec_enabled:
         await interaction.response.send_message(
             "codex実行は無効化されています。",
-            ephemeral=True,
+            ephemeral=ephemeral,
         )
         return
 
@@ -200,7 +202,7 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
     if not prompt:
         await interaction.response.send_message(
             "prompt が空です。",
-            ephemeral=True,
+            ephemeral=ephemeral,
         )
         return
 
@@ -210,18 +212,18 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
                 "prompt が長すぎます。"
                 f" {config.codex_exec_max_prompt_chars} 文字以内で指定してください。"
             ),
-            ephemeral=True,
+            ephemeral=ephemeral,
         )
         return
 
     if codex_exec_lock.locked():
         await interaction.response.send_message(
             "現在ほかのcodexジョブを実行中です。完了後に再実行してください。",
-            ephemeral=True,
+            ephemeral=ephemeral,
         )
         return
 
-    await interaction.response.defer(ephemeral=True, thinking=True)
+    await interaction.response.defer(ephemeral=ephemeral, thinking=True)
     async with codex_exec_lock:
         try:
             result = await run_codex_exec(
@@ -233,7 +235,7 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
             logger.exception("[command] codex crashed user_id=%s", interaction.user.id)
             await interaction.followup.send(
                 "codexジョブの実行に失敗しました。",
-                ephemeral=True,
+                ephemeral=ephemeral,
             )
             return
 
@@ -244,7 +246,7 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
             interaction.user.id,
             len(result.final_message),
         )
-        await interaction.followup.send(result.final_message, ephemeral=True)
+        await interaction.followup.send(result.final_message, ephemeral=ephemeral)
         return
 
     logger.warning(
@@ -257,13 +259,13 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
     if result.timed_out:
         await interaction.followup.send(
             f"codexジョブがタイムアウトしました。run_id={result.run_id}",
-            ephemeral=True,
+            ephemeral=ephemeral,
         )
         return
 
     await interaction.followup.send(
         f"codexジョブが失敗しました。run_id={result.run_id}",
-        ephemeral=True,
+        ephemeral=ephemeral,
     )
 
 

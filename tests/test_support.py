@@ -42,6 +42,7 @@ def make_config(**overrides) -> SeikaConfig:
         "codex_exec_timeout_seconds": 300,
         "codex_exec_max_prompt_chars": 1200,
         "codex_exec_max_reply_chars": 1800,
+        "codex_exec_public": True,
         "x_feed_enabled": False,
     }
     data.update(overrides)

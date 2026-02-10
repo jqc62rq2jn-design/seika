@@ -105,6 +105,7 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `SEIKA_CODEX_EXEC_TIMEOUT_SECONDS` (default: `300`)
 - `SEIKA_CODEX_EXEC_MAX_PROMPT_CHARS` (default: `1200`)
 - `SEIKA_CODEX_EXEC_MAX_REPLY_CHARS` (default: `1800`, max: `1900`)
+- `SEIKA_CODEX_EXEC_PUBLIC` (`true`/`false`, default: `true`)
 
 `/seika codex` を使うホストでは、`codex login status` が `Logged in using ChatGPT` になるように
 事前ログインしてください。

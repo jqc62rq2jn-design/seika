@@ -19,6 +19,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.operator_user_ids, {743527170604924939})
         self.assertTrue(config.codex_exec_enabled)
         self.assertEqual(config.codex_exec_sandbox, "read-only")
+        self.assertTrue(config.codex_exec_public)
 
     def test_load_config_parses_openai_retry_and_operator_ids(self) -> None:
         env = {
@@ -38,6 +39,7 @@ class SeikaEnvTests(unittest.TestCase):
             "SEIKA_CODEX_EXEC_TIMEOUT_SECONDS": "75",
             "SEIKA_CODEX_EXEC_MAX_PROMPT_CHARS": "333",
             "SEIKA_CODEX_EXEC_MAX_REPLY_CHARS": "777",
+            "SEIKA_CODEX_EXEC_PUBLIC": "false",
         }
         with patch.dict("os.environ", env, clear=True):
             with patch("seika_env.load_dotenv", return_value=True):
@@ -57,3 +59,4 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.codex_exec_timeout_seconds, 75)
         self.assertEqual(config.codex_exec_max_prompt_chars, 333)
         self.assertEqual(config.codex_exec_max_reply_chars, 777)
+        self.assertFalse(config.codex_exec_public)
