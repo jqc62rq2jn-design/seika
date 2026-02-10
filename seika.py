@@ -13,6 +13,7 @@ from features.starter_feature import StarterFeature
 from message_pipeline import MessagePipeline
 from seika_env import load_config
 from seika_state import create_runtime_state
+from sensitive_masking import mask_sensitive_ids
 from usage_tracker import UsageTracker
 from x_feed_service import XFeedService
 
@@ -254,7 +255,10 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
             interaction.user.id,
             len(result.final_message),
         )
-        await interaction.followup.send(result.final_message, ephemeral=ephemeral)
+        await interaction.followup.send(
+            mask_sensitive_ids(result.final_message),
+            ephemeral=ephemeral,
+        )
         return
 
     logger.warning(

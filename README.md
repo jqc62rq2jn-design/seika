@@ -138,7 +138,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `/seika status`: 稼働状態と当日トークン使用量
 - `/seika pause <join|starter|x_feed>`: 指定機能を停止
 - `/seika resume <join|starter|x_feed>`: 指定機能を再開
-- `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話
+- `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（返信内のIDは自動マスク）
 
 ## Main Files
 
