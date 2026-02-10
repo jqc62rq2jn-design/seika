@@ -125,6 +125,7 @@ class SeikaConfig:
     codex_exec_max_prompt_chars: int
     codex_exec_max_reply_chars: int
     codex_exec_public: bool
+    codex_exec_thread_state_path: str
     x_feed_enabled: bool
 
 
@@ -154,6 +155,10 @@ def load_config() -> SeikaConfig:
         env_int("SEIKA_CODEX_EXEC_MAX_REPLY_CHARS", 1800, minimum=100),
     )
     codex_exec_public = env_bool("SEIKA_CODEX_EXEC_PUBLIC", True)
+    codex_exec_thread_state_path = first_env(
+        "SEIKA_CODEX_EXEC_THREAD_STATE_PATH",
+        default="data/codex_exec_threads.json",
+    )
 
     target_guild_id = env_int("JOIN_TARGET_GUILD_ID", 0)
     common_channel_id = env_int("JOIN_TARGET_CHANNEL_ID", 0)
@@ -236,5 +241,6 @@ def load_config() -> SeikaConfig:
         codex_exec_max_prompt_chars=codex_exec_max_prompt_chars,
         codex_exec_max_reply_chars=codex_exec_max_reply_chars,
         codex_exec_public=codex_exec_public,
+        codex_exec_thread_state_path=codex_exec_thread_state_path,
         x_feed_enabled=env_bool("X_FEED_ENABLED", True),
     )

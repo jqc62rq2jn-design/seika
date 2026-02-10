@@ -106,6 +106,7 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `SEIKA_CODEX_EXEC_MAX_PROMPT_CHARS` (default: `1200`)
 - `SEIKA_CODEX_EXEC_MAX_REPLY_CHARS` (default: `1800`, max: `1900`)
 - `SEIKA_CODEX_EXEC_PUBLIC` (`true`/`false`, default: `true`)
+- `SEIKA_CODEX_EXEC_THREAD_STATE_PATH` (default: `data/codex_exec_threads.json`)
 
 `/seika codex` を使うホストでは、`codex login status` が `Logged in using ChatGPT` になるように
 事前ログインしてください。
@@ -137,12 +138,12 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `/seika status`: 稼働状態と当日トークン使用量
 - `/seika pause <join|starter|x_feed>`: 指定機能を停止
 - `/seika resume <join|starter|x_feed>`: 指定機能を再開
-- `/seika codex <prompt>`: `codex exec` を単発実行し、最終メッセージのみ返却
+- `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話
 
 ## Main Files
 
 - `seika.py`: 起動エントリ（Discordイベント配線）
-- `codex_exec.py`: `codex exec` 実行ラッパー（最終メッセージ抽出）
+- `codex_exec.py`: `codex exec/resume` 実行ラッパー（`thread_id` 永続化 + 最終メッセージ抽出）
 - `message_pipeline.py`: メッセージ処理順の制御
 - `features/join_feature.py`: join機能
 - `features/starter_feature.py`: starter機能

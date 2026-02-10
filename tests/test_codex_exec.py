@@ -1,10 +1,18 @@
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from codex_exec import CodexExecConfig, _build_command, _normalize_reply, run_codex_exec
+from codex_exec import (
+    CodexExecConfig,
+    _build_exec_command,
+    _build_resume_command,
+    _normalize_reply,
+    run_codex_exec,
+)
 
 
 class CodexExecTests(unittest.IsolatedAsyncioTestCase):
@@ -13,43 +21,160 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("...(truncated)", text)
         self.assertLessEqual(len(text), 20)
 
-    def test_build_command_includes_model(self) -> None:
+    def test_build_exec_command_includes_model(self) -> None:
         config = CodexExecConfig(
             workspace="/tmp/workspace",
             sandbox="read-only",
             model="gpt-5.3-codex",
             timeout_seconds=30,
             max_reply_chars=1800,
+            thread_state_path="/tmp/threads.json",
         )
-        command = _build_command("hello", output_path=Path("/tmp/out.txt"), config=config)
+        command = _build_exec_command("hello", config=config)
         self.assertIn("--skip-git-repo-check", command)
+        self.assertIn("--json", command)
         self.assertIn("--model", command)
         self.assertIn("gpt-5.3-codex", command)
         self.assertEqual(command[-1], "hello")
 
-    async def test_run_codex_exec_success_reads_last_message(self) -> None:
+    def test_build_resume_command_includes_thread_id(self) -> None:
         config = CodexExecConfig(
             workspace="/tmp/workspace",
             sandbox="read-only",
-            model="",
+            model="gpt-5.3-codex",
             timeout_seconds=30,
             max_reply_chars=1800,
+            thread_state_path="/tmp/threads.json",
         )
+        command = _build_resume_command("hello", "thread-123", config=config)
+        self.assertEqual(command[:3], ["codex", "exec", "resume"])
+        self.assertIn("--json", command)
+        self.assertIn("thread-123", command)
+        self.assertEqual(command[-1], "hello")
 
-        def fake_build_command(prompt: str, output_path, cfg: CodexExecConfig) -> list[str]:
-            code = (
-                "from pathlib import Path; "
-                f"Path({str(output_path)!r}).write_text('done', encoding='utf-8')"
+    async def test_run_codex_exec_success_reads_last_message(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+            config = CodexExecConfig(
+                workspace="/tmp/workspace",
+                sandbox="read-only",
+                model="",
+                timeout_seconds=30,
+                max_reply_chars=1800,
+                thread_state_path=str(thread_state_path),
             )
-            return ["python3", "-c", code]
 
-        with patch("codex_exec._build_command", side_effect=fake_build_command):
-            result = await run_codex_exec(prompt="anything", config=config)
+            def fake_build_exec_command(prompt: str, cfg: CodexExecConfig) -> list[str]:
+                code = (
+                    "import json; "
+                    "print(json.dumps({'type':'thread.started','thread_id':'thread-1'})); "
+                    "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'done'}}))"
+                )
+                return ["python3", "-c", code]
 
-        self.assertTrue(result.ok)
-        self.assertFalse(result.timed_out)
-        self.assertEqual(result.return_code, 0)
-        self.assertEqual(result.final_message, "done")
+            with patch("codex_exec._build_exec_command", side_effect=fake_build_exec_command):
+                result = await run_codex_exec(
+                    prompt="anything",
+                    config=config,
+                    thread_key="channel:123",
+                )
+
+            self.assertTrue(result.ok)
+            self.assertFalse(result.timed_out)
+            self.assertEqual(result.return_code, 0)
+            self.assertEqual(result.final_message, "done")
+            state = json.loads(thread_state_path.read_text(encoding="utf-8"))
+            self.assertEqual(state["channel:123"], "thread-1")
+
+    async def test_run_codex_exec_resume_uses_saved_thread_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+            thread_state_path.write_text(
+                json.dumps({"channel:123": "thread-1"}),
+                encoding="utf-8",
+            )
+            config = CodexExecConfig(
+                workspace="/tmp/workspace",
+                sandbox="read-only",
+                model="",
+                timeout_seconds=30,
+                max_reply_chars=1800,
+                thread_state_path=str(thread_state_path),
+            )
+
+            def fake_build_resume_command(
+                prompt: str,
+                thread_id: str,
+                cfg: CodexExecConfig,
+            ) -> list[str]:
+                self.assertEqual(thread_id, "thread-1")
+                code = (
+                    "import json; "
+                    "print(json.dumps({'type':'thread.started','thread_id':'thread-1'})); "
+                    "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'resumed'}}))"
+                )
+                return ["python3", "-c", code]
+
+            with (
+                patch("codex_exec._build_resume_command", side_effect=fake_build_resume_command),
+                patch("codex_exec._build_exec_command") as exec_mock,
+            ):
+                result = await run_codex_exec(
+                    prompt="anything",
+                    config=config,
+                    thread_key="channel:123",
+                )
+
+            exec_mock.assert_not_called()
+            self.assertTrue(result.ok)
+            self.assertEqual(result.final_message, "resumed")
+
+    async def test_run_codex_exec_resume_failure_falls_back_to_exec(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+            thread_state_path.write_text(
+                json.dumps({"channel:123": "thread-old"}),
+                encoding="utf-8",
+            )
+            config = CodexExecConfig(
+                workspace="/tmp/workspace",
+                sandbox="read-only",
+                model="",
+                timeout_seconds=30,
+                max_reply_chars=1800,
+                thread_state_path=str(thread_state_path),
+            )
+
+            with (
+                patch(
+                    "codex_exec._build_resume_command",
+                    return_value=["python3", "-c", "import sys; sys.exit(2)"],
+                ) as resume_mock,
+                patch(
+                    "codex_exec._build_exec_command",
+                    return_value=[
+                        "python3",
+                        "-c",
+                        (
+                            "import json; "
+                            "print(json.dumps({'type':'thread.started','thread_id':'thread-new'})); "
+                            "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'fresh'}}))"
+                        ),
+                    ],
+                ) as exec_mock,
+            ):
+                result = await run_codex_exec(
+                    prompt="anything",
+                    config=config,
+                    thread_key="channel:123",
+                )
+
+            resume_mock.assert_called_once()
+            exec_mock.assert_called_once()
+            self.assertTrue(result.ok)
+            self.assertEqual(result.final_message, "fresh")
+            state = json.loads(thread_state_path.read_text(encoding="utf-8"))
+            self.assertEqual(state["channel:123"], "thread-new")
 
     async def test_run_codex_exec_timeout_returns_short_failure(self) -> None:
         config = CodexExecConfig(
@@ -58,10 +183,11 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             model="",
             timeout_seconds=1,
             max_reply_chars=1800,
+            thread_state_path="/tmp/threads.json",
         )
 
         with patch(
-            "codex_exec._build_command",
+            "codex_exec._build_exec_command",
             return_value=["python3", "-c", "import time; time.sleep(2)"],
         ):
             result = await run_codex_exec(prompt="anything", config=config)

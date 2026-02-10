@@ -70,6 +70,7 @@ codex_exec_config = CodexExecConfig(
     model=config.codex_exec_model,
     timeout_seconds=config.codex_exec_timeout_seconds,
     max_reply_chars=config.codex_exec_max_reply_chars,
+    thread_state_path=config.codex_exec_thread_state_path,
 )
 codex_exec_lock = asyncio.Lock()
 commands_synced = False
@@ -183,7 +184,7 @@ async def seika_resume(interaction: discord.Interaction, feature: FeatureName) -
     await interaction.followup.send(f"{feature} を再開しました。", ephemeral=True)
 
 
-@seika_group.command(name="codex", description="Codexを単発で実行")
+@seika_group.command(name="codex", description="Codexを実行（チャンネル文脈を継続）")
 @app_commands.describe(prompt="Codexへ渡す指示")
 async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
     if not await _ensure_operator(interaction):
@@ -224,11 +225,18 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
         return
 
     await interaction.response.defer(ephemeral=ephemeral, thinking=True)
+    thread_key = ""
+    if interaction.channel_id:
+        thread_key = f"channel:{interaction.channel_id}"
+    elif interaction.user and interaction.user.id:
+        thread_key = f"user:{interaction.user.id}"
+
     async with codex_exec_lock:
         try:
             result = await run_codex_exec(
                 prompt=prompt,
                 config=codex_exec_config,
+                thread_key=thread_key,
                 logger=logger,
             )
         except Exception:
@@ -311,11 +319,12 @@ async def on_ready() -> None:
     )
     logger.info("[command] operators=%s", sorted(config.operator_user_ids))
     logger.info(
-        "[command] codex enabled=%s workspace=%s sandbox=%s timeout=%ss",
+        "[command] codex enabled=%s workspace=%s sandbox=%s timeout=%ss thread_state_path=%s",
         config.codex_exec_enabled,
         config.codex_exec_workspace,
         config.codex_exec_sandbox,
         config.codex_exec_timeout_seconds,
+        config.codex_exec_thread_state_path,
     )
 
     if not commands_synced:
