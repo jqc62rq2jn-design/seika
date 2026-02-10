@@ -3,3 +3,13 @@ __pycache__/
 *.pyc
 .env
 reply_usage.json
+x_feed_state.json
+.x_feed.lock
+.playwright/
+data/
+_tmp_keynote_tests/
+.DS_Store
+ssh-key-*.key
+ssh-key-*.pub
+*.pem
+*.ppk

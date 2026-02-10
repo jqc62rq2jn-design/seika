@@ -41,6 +41,30 @@ playwright install chromium
 python3 seika.py
 ```
 
+## Oracle Always Free 運用キット
+
+無料最優先（回収前提）で 24/7 運用するための手順とスクリプトを
+`ops/oracle-always-free/` に追加しています。
+
+- 実行順: `README.md`（同ディレクトリ）を参照
+- 統合Runbook: `ops/oracle-always-free/RUNBOOK.md`
+- `systemd` テンプレート: `ops/oracle-always-free/seika.service`
+- Oracle向け `.env` 雛形: `ops/oracle-always-free/.env.oracle.example`
+
+### Oracle VMへSSHする（Mac）
+
+`/Users/tamakuwa/seika` で次のどちらでも接続できます。
+
+```bash
+bash ./ops/oracle-always-free/ssh_to_vm.sh
+```
+
+```bash
+bash ./ssh_seika.command
+```
+
+Finderからは `ssh_seika.command` をダブルクリックでも接続できます。
+
 ## Required Env Vars
 
 - `JOIN_TOKEN` または `TOKEN`

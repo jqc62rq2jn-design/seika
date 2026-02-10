@@ -1,0 +1,74 @@
+# Oracle Always Free deployment kit
+
+`seika` を Oracle Always Free で無料最優先運用するためのスクリプト群です。
+前提として Oracle 側のアカウント作成・コンパートメント作成・VM 作成は手動で行います。
+
+## ファイル一覧
+
+- `RUNBOOK.md`: 運用手順書（通常更新 / 障害復旧 / 回収時再作成 / x_feed再ログイン）
+- `.env.oracle.example`: Oracle VM 用の環境変数テンプレート
+- `quota-policy.txt`: Oracle Quota Policy の雛形
+- `sync_to_vm.sh`: ローカルから VM への同期
+- `bootstrap_vm.sh`: VM 側セットアップ（Python依存 + Playwright）
+- `install_systemd.sh`: `seika.service` のインストール
+- `seika.service`: systemd ユニットテンプレート
+- `prepare_x_login.sh`: `x_feed.py --prepare-login` 実行ヘルパー
+- `acceptance_tests.sh`: 受け入れ確認コマンド
+- `backup_runtime_state.sh`: VM から `.env` と `data/` を退避
+- `ssh_to_vm.sh`: Oracle VM へのSSH接続ヘルパー
+
+## SSH鍵の扱い
+
+- 秘密鍵は `chmod 600` を必須にしてください。
+- `seika` 配下に鍵を置く場合、`ssh-key-*.key` / `ssh-key-*.pub` / `*.pem` / `*.ppk` は
+  Git追跡と VM 同期の両方で除外されます。
+
+## SSH接続（ローカルから）
+
+```bash
+./ops/oracle-always-free/ssh_to_vm.sh
+```
+
+- 既定接続先: `ubuntu@161.33.201.103`
+- 既定鍵: `./ssh-key-2026-02-10-3.key`
+- 変更する場合は引数または環境変数で上書きできます。
+
+## 最短実行順
+
+1. ローカルで同期
+
+```bash
+./ops/oracle-always-free/sync_to_vm.sh ubuntu@<PUBLIC_IP>
+```
+
+2. VM で初期セットアップ
+
+```bash
+cd /home/ubuntu/seika
+./ops/oracle-always-free/bootstrap_vm.sh
+```
+
+3. `.env` を編集して必須値を設定
+
+```bash
+nano /home/ubuntu/seika/.env
+```
+
+4. X ログインセッションを準備
+
+```bash
+./ops/oracle-always-free/prepare_x_login.sh
+```
+
+5. systemd 登録と起動
+
+```bash
+./ops/oracle-always-free/install_systemd.sh
+```
+
+6. 受け入れ確認
+
+```bash
+./ops/oracle-always-free/acceptance_tests.sh
+journalctl -u seika -f
+```

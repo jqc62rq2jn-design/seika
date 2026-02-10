@@ -1,0 +1,187 @@
+# seika Oracle Always Free Runbook
+
+## 目的
+
+- Oracle Always Free で `seika` を無料最優先で常駐運用する
+- 停止や回収が起きる前提で、復旧を 15-30 分で完了できるようにする
+- `x_feed` を初期有効 (`X_FEED_ENABLED=true`) で運用する
+
+## 前提
+
+- VM は手動作成済み（推奨: `VM.Standard.A1.Flex 1 OCPU / 2GB`）
+- デプロイ元: `/Users/tamakuwa/seika`
+- 実行先: `/home/ubuntu/seika`
+- Oracle 側の Budget Alert と Quota は事前設定済み
+- OpenAI API の課金上限は別途管理する
+
+---
+
+## 1. 通常更新（通常デプロイ）
+
+### 1-1. ローカルから同期
+
+```bash
+cd /Users/tamakuwa/seika
+./ops/oracle-always-free/sync_to_vm.sh ubuntu@<PUBLIC_IP>
+```
+
+### 1-2. VM で依存更新（必要時）
+
+```bash
+cd /home/ubuntu/seika
+./ops/oracle-always-free/bootstrap_vm.sh
+```
+
+### 1-3. サービス再起動
+
+```bash
+sudo systemctl restart seika
+sudo systemctl status seika --no-pager
+```
+
+### 1-4. ログ確認
+
+```bash
+journalctl -u seika -n 200 --no-pager
+```
+
+### 1-5. 状態バックアップ（推奨: 週1）
+
+```bash
+cd /Users/tamakuwa/seika
+./ops/oracle-always-free/backup_runtime_state.sh ubuntu@<PUBLIC_IP>
+```
+
+---
+
+## 2. 障害復旧（VM は生きているが bot 停止）
+
+### 2-1. 稼働確認
+
+```bash
+sudo systemctl is-active seika
+sudo systemctl status seika --no-pager
+```
+
+### 2-2. まず再起動
+
+```bash
+sudo systemctl restart seika
+sleep 5
+sudo systemctl status seika --no-pager
+```
+
+### 2-3. `x_feed` ログイン切れを確認
+
+`journalctl` に `X のログインセッションがありません` が出る場合:
+
+```bash
+cd /home/ubuntu/seika
+./ops/oracle-always-free/prepare_x_login.sh
+sudo systemctl restart seika
+```
+
+### 2-4. 受け入れ確認
+
+```bash
+cd /home/ubuntu/seika
+./ops/oracle-always-free/acceptance_tests.sh
+```
+
+---
+
+## 3. 回収時再作成（VM 再起動不可 / 実質再構築）
+
+### 3-1. 新規 VM を作成
+
+- 同リージョンで新規 VM を作成
+- shape はまず `VM.Standard.A1.Flex (1 OCPU/2GB)` を試す
+- 容量不足時は AD を変えて再試行
+- 24 時間以上確保できない場合のみ `E2.1.Micro` を暫定利用
+
+### 3-2. 初期デプロイ
+
+```bash
+cd /Users/tamakuwa/seika
+./ops/oracle-always-free/sync_to_vm.sh ubuntu@<NEW_PUBLIC_IP>
+```
+
+```bash
+ssh ubuntu@<NEW_PUBLIC_IP>
+cd /home/ubuntu/seika
+./ops/oracle-always-free/bootstrap_vm.sh
+```
+
+### 3-3. `.env` 復元と確認
+
+- 事前保管した `.env` と `data/` を復元
+- 以下の絶対パスを再確認:
+  - `JOIN_USAGE_FILE=/home/ubuntu/seika/data/reply_usage.json`
+  - `X_STATE_PATH=/home/ubuntu/seika/data/x_feed_state.json`
+  - `X_USER_DATA_DIR=/home/ubuntu/seika/data/playwright/x-feed-user-data`
+  - `X_FEED_LOCK_PATH=/home/ubuntu/seika/data/.x_feed.lock`
+
+復元例:
+
+```bash
+rsync -avz ./backups/oracle-vm/.env ubuntu@<NEW_PUBLIC_IP>:/home/ubuntu/seika/.env
+rsync -avz ./backups/oracle-vm/data/ ubuntu@<NEW_PUBLIC_IP>:/home/ubuntu/seika/data/
+```
+
+### 3-4. `x_feed` セッション再準備
+
+```bash
+cd /home/ubuntu/seika
+./ops/oracle-always-free/prepare_x_login.sh
+```
+
+### 3-5. systemd を復元
+
+```bash
+cd /home/ubuntu/seika
+./ops/oracle-always-free/install_systemd.sh
+./ops/oracle-always-free/acceptance_tests.sh
+```
+
+---
+
+## 4. x_feed 再ログイン手順
+
+### 4-1. ログイン実行
+
+```bash
+cd /home/ubuntu/seika
+./ops/oracle-always-free/prepare_x_login.sh
+```
+
+### 4-2. 注意点
+
+- コマンドはブラウザ操作前提です（GUI セッションが必要）
+- ログイン完了後に Enter を押してセッションを保存
+- 完了後に `sudo systemctl restart seika` で反映
+
+---
+
+## 受け入れ基準（実運用）
+
+1. `systemctl restart seika` 後に `active (running)` を維持
+2. `RUN_CRASH_TEST=1 ./ops/oracle-always-free/acceptance_tests.sh` で自動復旧
+3. VM 再起動後 5 分以内に Discord でオンライン化
+4. `x_feed` の新規投稿通知が 1 件以上通る
+5. 多重起動せず `X_FEED_LOCK_PATH` が 1 つだけ生成される
+6. Budget Alert メールを受信できる
+7. 月次で Always Free 対象外リソースが無いことを確認
+
+---
+
+## Oracle 側の必須設定（課金ガード）
+
+### Budget Alert
+
+- `ACTUAL 80%`
+- `ACTUAL 100%`
+- `FORECAST 80%`
+
+### Quota Policy
+
+`quota-policy.txt` をそのまま適用する。
