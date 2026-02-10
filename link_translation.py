@@ -57,6 +57,7 @@ class LinkTranslationResult:
     apple_url: str | None
     spotify_url: str | None
     error_detail: str | None
+    youtube_music_url: str | None = None
 
 
 class SongLinkNetworkError(RuntimeError):
@@ -73,15 +74,16 @@ async def send_translation_message(
     channel: object,
     result: LinkTranslationResult,
 ) -> bool:
-    """変換成功時に、返信ではなく通常投稿でSpotify URLを送る。"""
-    if result.status != "converted" or not result.spotify_url:
+    """変換成功時に、返信ではなく通常投稿で共有可能URLを送る。"""
+    share_url = result.spotify_url or result.youtube_music_url
+    if result.status != "converted" or not share_url:
         return False
 
     send_method = getattr(channel, "send", None)
     if not callable(send_method):
         return False
 
-    await send_method(result.spotify_url)
+    await send_method(share_url)
     return True
 
 
@@ -175,6 +177,7 @@ def _build_result(
     apple_url: str | None = None,
     spotify_url: str | None = None,
     error_detail: str | None = None,
+    youtube_music_url: str | None = None,
 ) -> LinkTranslationResult:
     return LinkTranslationResult(
         status=status,
@@ -182,7 +185,30 @@ def _build_result(
         apple_url=apple_url,
         spotify_url=spotify_url,
         error_detail=error_detail,
+        youtube_music_url=youtube_music_url,
     )
+
+
+def _extract_platform_url(
+    links_by_platform: dict[str, object],
+    platform_name: str,
+) -> tuple[str | None, str | None]:
+    platform = links_by_platform.get(platform_name)
+    if platform is None:
+        return None, None
+    if not isinstance(platform, dict):
+        return None, f"song.link {platform_name} object is invalid"
+
+    platform_url = platform.get("url")
+    if platform_url is None:
+        return None, None
+    if not isinstance(platform_url, str):
+        return None, f"song.link {platform_name} url is invalid"
+
+    platform_url = platform_url.strip()
+    if not platform_url:
+        return None, None
+    return platform_url, None
 
 
 def _network_status_from_kind(kind: NetworkErrorKind) -> LinkTranslationStatus:
@@ -392,38 +418,33 @@ async def _translate_apple_url_once(
             error_detail="song.link linksByPlatform is not an object",
         )
 
-    spotify = links_by_platform.get("spotify")
-    if spotify is None:
-        return _build_result(
-            status="spotify_not_found",
-            apple_url_count=1,
-            apple_url=url,
-        )
-    if not isinstance(spotify, dict):
+    spotify_url, spotify_error = _extract_platform_url(links_by_platform, "spotify")
+    if spotify_error:
         return _build_result(
             status="invalid_response",
             apple_url_count=1,
             apple_url=url,
-            error_detail="song.link spotify object is invalid",
+            error_detail=spotify_error,
         )
-
-    spotify_url = spotify.get("url")
-    if spotify_url is None:
-        return _build_result(
-            status="spotify_not_found",
-            apple_url_count=1,
-            apple_url=url,
-        )
-    if not isinstance(spotify_url, str):
-        return _build_result(
-            status="invalid_response",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail="song.link spotify url is invalid",
-        )
-
-    spotify_url = spotify_url.strip()
     if not spotify_url:
+        youtube_music_url, youtube_music_error = _extract_platform_url(
+            links_by_platform,
+            "youtubeMusic",
+        )
+        if youtube_music_error:
+            return _build_result(
+                status="invalid_response",
+                apple_url_count=1,
+                apple_url=url,
+                error_detail=youtube_music_error,
+            )
+        if youtube_music_url:
+            return _build_result(
+                status="converted",
+                apple_url_count=1,
+                apple_url=url,
+                youtube_music_url=youtube_music_url,
+            )
         return _build_result(
             status="spotify_not_found",
             apple_url_count=1,

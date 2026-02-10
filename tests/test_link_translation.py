@@ -96,6 +96,42 @@ class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.spotify_url, "https://open.spotify.com/track/abc123")
         self.assertEqual(result.apple_url, APPLE_SONG_URL)
 
+    async def test_converted_with_youtube_music_when_spotify_missing(self) -> None:
+        payload = {
+            "linksByPlatform": {
+                "youtubeMusic": {"url": "https://music.youtube.com/watch?v=abc123"},
+            }
+        }
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(return_value=(200, payload)),
+        ):
+            result = await link_translation.translate_apple_url(APPLE_SONG_URL)
+
+        self.assertEqual(result.status, "converted")
+        self.assertIsNone(result.spotify_url)
+        self.assertEqual(
+            result.youtube_music_url,
+            "https://music.youtube.com/watch?v=abc123",
+        )
+
+    async def test_converted_prefers_spotify_when_both_platforms_exist(self) -> None:
+        payload = {
+            "linksByPlatform": {
+                "spotify": {"url": "https://open.spotify.com/track/abc123"},
+                "youtubeMusic": {"url": "https://music.youtube.com/watch?v=abc123"},
+            }
+        }
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(return_value=(200, payload)),
+        ):
+            result = await link_translation.translate_apple_url(APPLE_SONG_URL)
+
+        self.assertEqual(result.status, "converted")
+        self.assertEqual(result.spotify_url, "https://open.spotify.com/track/abc123")
+        self.assertIsNone(result.youtube_music_url)
+
     async def test_network_timeout_retries_once_and_recovers(self) -> None:
         payload = {
             "linksByPlatform": {
@@ -297,6 +333,23 @@ class SendTranslationMessageTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(sent)
         channel.send.assert_not_called()
+        channel.reply.assert_not_called()
+
+    async def test_send_translation_message_uses_youtube_music_when_spotify_missing(self) -> None:
+        channel = AsyncMock()
+        result = link_translation.LinkTranslationResult(
+            status="converted",
+            apple_url_count=1,
+            apple_url=APPLE_SONG_URL,
+            spotify_url=None,
+            error_detail=None,
+            youtube_music_url="https://music.youtube.com/watch?v=abc123",
+        )
+
+        sent = await link_translation.send_translation_message(channel, result)
+
+        self.assertTrue(sent)
+        channel.send.assert_awaited_once_with("https://music.youtube.com/watch?v=abc123")
         channel.reply.assert_not_called()
 
 
