@@ -8,6 +8,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from sensitive_masking import mask_sensitive_ids
+
 VALID_SANDBOX_MODES = {"read-only", "workspace-write", "danger-full-access"}
 
 
@@ -234,6 +236,7 @@ async def run_codex_exec(
             command = _build_resume_command(prompt, known_thread_id, normalized_config)
         else:
             command = _build_exec_command(prompt, normalized_config)
+        safe_thread_key = mask_sensitive_ids(thread_key) if thread_key else "-"
 
         active_logger.info(
             "[codex] start run_id=%s workspace=%s sandbox=%s mode=%s thread_key=%s",
@@ -241,7 +244,7 @@ async def run_codex_exec(
             normalized_config.workspace,
             normalized_config.sandbox,
             "resume" if is_resume else "exec",
-            thread_key or "-",
+            safe_thread_key,
         )
 
         return_code, timed_out = await _run_command(
@@ -254,13 +257,14 @@ async def run_codex_exec(
 
         if is_resume and not timed_out and return_code != 0:
             stderr_tail = _read_tail(stderr_path)
+            safe_stderr_tail = mask_sensitive_ids(stderr_tail)
             if stderr_tail:
                 active_logger.warning(
                     "[codex] resume failed run_id=%s thread_id=%s code=%s stderr_tail=%s",
                     run_id,
                     known_thread_id,
                     return_code,
-                    stderr_tail,
+                    safe_stderr_tail,
                 )
             else:
                 active_logger.warning(
@@ -295,12 +299,13 @@ async def run_codex_exec(
 
         if return_code != 0:
             stderr_tail = _read_tail(stderr_path)
+            safe_stderr_tail = mask_sensitive_ids(stderr_tail)
             if stderr_tail:
                 active_logger.warning(
                     "[codex] failed run_id=%s code=%s stderr_tail=%s",
                     run_id,
                     return_code,
-                    stderr_tail,
+                    safe_stderr_tail,
                 )
             else:
                 active_logger.warning("[codex] failed run_id=%s code=%s", run_id, return_code)
@@ -318,7 +323,7 @@ async def run_codex_exec(
                 active_logger.info(
                     "[codex] thread saved run_id=%s thread_key=%s thread_id=%s",
                     run_id,
-                    thread_key,
+                    safe_thread_key,
                     thread_id,
                 )
             except OSError:

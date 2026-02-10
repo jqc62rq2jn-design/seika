@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import unittest
 
-from sensitive_masking import MASK_TOKEN, mask_sensitive_ids
+from sensitive_masking import (
+    EMAIL_MASK_TOKEN,
+    IP_MASK_TOKEN,
+    MASK_TOKEN,
+    PRIVATE_KEY_MASK_TOKEN,
+    SECRET_MASK_TOKEN,
+    mask_sensitive_ids,
+)
 
 
 class SensitiveMaskingTests(unittest.TestCase):
@@ -40,3 +47,46 @@ class SensitiveMaskingTests(unittest.TestCase):
         text = "timeout=300 run_id=abc1234 score=100"
         self.assertEqual(mask_sensitive_ids(text), text)
 
+    def test_masks_secret_key_value_pairs(self) -> None:
+        text = (
+            "api_key=sk-abcdefghijklmnopqrstuvwxyz "
+            "password:supersecret "
+            "client_secret=my-client-secret"
+        )
+        masked = mask_sensitive_ids(text)
+        self.assertEqual(masked.count(SECRET_MASK_TOKEN), 3)
+        self.assertIn("api_key=", masked)
+        self.assertIn("password:", masked)
+        self.assertIn("client_secret=", masked)
+
+    def test_masks_bearer_and_query_secret(self) -> None:
+        text = (
+            "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345 "
+            "https://example.com/callback?token=abc123def456&x=1"
+        )
+        masked = mask_sensitive_ids(text)
+        self.assertIn(f"Bearer {SECRET_MASK_TOKEN}", masked)
+        self.assertIn(f"?token={SECRET_MASK_TOKEN}", masked)
+
+    def test_masks_known_token_and_basic_auth_url(self) -> None:
+        text = (
+            "gho_abcdefghijklmnopqrstuvwxyz1234567890 "
+            "https://user:topsecret@example.com/repo.git"
+        )
+        masked = mask_sensitive_ids(text)
+        self.assertIn(SECRET_MASK_TOKEN, masked)
+        self.assertIn(f"https://user:{SECRET_MASK_TOKEN}@", masked)
+
+    def test_masks_email_and_ipv4(self) -> None:
+        text = "contact=alice@example.com host=161.33.201.103"
+        masked = mask_sensitive_ids(text)
+        self.assertIn(EMAIL_MASK_TOKEN, masked)
+        self.assertIn(IP_MASK_TOKEN, masked)
+
+    def test_masks_private_key_blocks(self) -> None:
+        text = (
+            "-----BEGIN PRIVATE KEY-----\n"
+            "abc123\n"
+            "-----END PRIVATE KEY-----"
+        )
+        self.assertEqual(mask_sensitive_ids(text), PRIVATE_KEY_MASK_TOKEN)
