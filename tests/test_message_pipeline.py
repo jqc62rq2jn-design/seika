@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+import datetime as dt
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from message_pipeline import MessagePipeline
+from seika_state import create_runtime_state
+from tests.test_support import make_config
+
+
+class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.config = make_config(target_guild_id=123, target_channel_ids={456})
+        self.state = create_runtime_state(self.config)
+        self.join_feature = SimpleNamespace(handle_message=AsyncMock())
+        self.starter_feature = SimpleNamespace(maybe_start=AsyncMock())
+        self.link_feature = SimpleNamespace(handle_message=AsyncMock())
+        self.pipeline = MessagePipeline(
+            config=self.config,
+            state=self.state,
+            join_feature=self.join_feature,  # type: ignore[arg-type]
+            starter_feature=self.starter_feature,  # type: ignore[arg-type]
+            link_translation_feature=self.link_feature,  # type: ignore[arg-type]
+        )
+
+    def _build_message(self, *, content: str = "hello world") -> SimpleNamespace:
+        return SimpleNamespace(
+            author=SimpleNamespace(bot=False, id=10, display_name="alice"),
+            guild=SimpleNamespace(id=123),
+            channel=SimpleNamespace(id=456),
+            created_at=dt.datetime.now(dt.timezone.utc),
+            content=content,
+            attachments=[],
+        )
+
+    async def test_pipeline_stops_when_link_feature_handles_message(self) -> None:
+        message = self._build_message()
+        self.link_feature.handle_message = AsyncMock(return_value=True)
+
+        await self.pipeline.handle_message(message)
+
+        self.join_feature.handle_message.assert_not_called()
+
+    async def test_pipeline_ignores_low_signal_message(self) -> None:
+        message = self._build_message(content="/cmd")
+        self.link_feature.handle_message = AsyncMock(return_value=False)
+
+        await self.pipeline.handle_message(message)
+
+        self.join_feature.handle_message.assert_not_called()
+        self.assertEqual(self.state.messages_since_join[456], 0)
+
+    async def test_pipeline_routes_normal_message_to_join_feature(self) -> None:
+        message = self._build_message(content="今日はいい天気ですね")
+        self.link_feature.handle_message = AsyncMock(return_value=False)
+
+        await self.pipeline.handle_message(message)
+
+        self.join_feature.handle_message.assert_awaited_once_with(message, 456)
+        self.assertEqual(self.state.messages_since_join[456], 1)
+        self.assertEqual(len(self.state.recent_messages[456]), 1)

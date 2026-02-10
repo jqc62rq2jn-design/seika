@@ -35,6 +35,8 @@ except ModuleNotFoundError as exc:
         "playwright が見つかりません。`pip install playwright && playwright install chromium` を実行してください。"
     ) from exc
 
+from x_feed_lock import XFeedLockError, XFeedMonitorLock
+
 
 STATUS_URL_RE = re.compile(r"https?://(?:www\.)?x\.com/([^/]+)/status/(\d+)")
 REPLY_HINT_RE = re.compile(r"(Replying to|返信先)", re.IGNORECASE)
@@ -116,6 +118,7 @@ class MonitorConfig:
     include_replies: bool
     include_pinned: bool
     use_fxtwitter: bool
+    lock_path: Path
 
     @classmethod
     def from_env(cls) -> "MonitorConfig":
@@ -172,6 +175,7 @@ class MonitorConfig:
             include_replies=env_bool("X_INCLUDE_REPLIES", False),
             include_pinned=env_bool("X_INCLUDE_PINNED", False),
             use_fxtwitter=env_bool("X_USE_FXTWITTER", True),
+            lock_path=Path(first_env("X_FEED_LOCK_PATH", default=".x_feed.lock")),
         )
 
 
@@ -524,6 +528,12 @@ async def prepare_login(config: MonitorConfig) -> None:
 
 
 async def run_bot(config: MonitorConfig) -> None:
+    monitor_lock = XFeedMonitorLock(config.lock_path)
+    try:
+        monitor_lock.acquire()
+    except XFeedLockError as exc:
+        raise RuntimeError(str(exc)) from exc
+
     intents = discord.Intents.default()
     intents.typing = False
     intents.messages = True
@@ -533,27 +543,30 @@ async def run_bot(config: MonitorConfig) -> None:
     config.user_data_dir.mkdir(parents=True, exist_ok=True)
     state_store = JsonStateStore(config.state_path, config.max_notified_ids)
 
-    async with async_playwright() as p:
-        context = await p.chromium.launch_persistent_context(
-            user_data_dir=str(config.user_data_dir),
-            headless=config.headless,
-            viewport={"width": 1280, "height": 960},
-            args=build_browser_args(),
-        )
-        scraper = XScraper(context, config.navigation_timeout_ms)
-        monitor = XFeedMonitor(client, config, scraper, state_store)
+    try:
+        async with async_playwright() as p:
+            context = await p.chromium.launch_persistent_context(
+                user_data_dir=str(config.user_data_dir),
+                headless=config.headless,
+                viewport={"width": 1280, "height": 960},
+                args=build_browser_args(),
+            )
+            scraper = XScraper(context, config.navigation_timeout_ms)
+            monitor = XFeedMonitor(client, config, scraper, state_store)
 
-        @client.event
-        async def on_ready() -> None:
-            logging.info("Discord login: %s", client.user)
-            await monitor.start_once()
+            @client.event
+            async def on_ready() -> None:
+                logging.info("Discord login: %s", client.user)
+                await monitor.start_once()
 
-        try:
-            await client.start(config.discord_token)
-        finally:
-            await monitor.stop()
-            state_store.save(force=True)
-            await context.close()
+            try:
+                await client.start(config.discord_token)
+            finally:
+                await monitor.stop()
+                state_store.save(force=True)
+                await context.close()
+    finally:
+        monitor_lock.release()
 
 
 def main() -> None:

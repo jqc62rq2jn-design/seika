@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import link_translation
+
+
+APPLE_SONG_URL = "https://music.apple.com/us/album/sample-track/123456789?i=987654321"
+APPLE_SONG_PATH_URL = "https://music.apple.com/us/song/sample-track/987654321"
+APPLE_ALBUM_URL = "https://music.apple.com/us/album/sample-track/123456789"
+
+
+class ExtractAppleMusicUrlsTests(unittest.TestCase):
+    def test_extract_urls_with_trailing_punctuation_and_dedup(self) -> None:
+        text = (
+            f"listen {APPLE_SONG_URL}。 and again {APPLE_SONG_URL} "
+            "plus https://example.com/a?b=1 and "
+            f"{APPLE_SONG_PATH_URL}!"
+        )
+
+        urls = link_translation.extract_apple_music_urls(text)
+
+        self.assertEqual(urls, [APPLE_SONG_URL, APPLE_SONG_PATH_URL])
+
+
+class TranslateMessageTextTests(unittest.IsolatedAsyncioTestCase):
+    async def test_no_apple_link(self) -> None:
+        result = await link_translation.translate_message_text("hello world")
+
+        self.assertEqual(result.status, "no_apple_link")
+        self.assertEqual(result.apple_url_count, 0)
+        self.assertIsNone(result.apple_url)
+        self.assertIsNone(result.spotify_url)
+
+    async def test_multiple_apple_links_returns_no_reaction_status(self) -> None:
+        text = f"{APPLE_SONG_URL} and {APPLE_SONG_PATH_URL}"
+        with patch(
+            "link_translation.translate_apple_url",
+            new=AsyncMock(),
+        ) as mock_translate_apple_url:
+            result = await link_translation.translate_message_text(text)
+
+        mock_translate_apple_url.assert_not_called()
+        self.assertEqual(result.status, "multiple_apple_links")
+        self.assertEqual(result.apple_url_count, 2)
+        self.assertIsNone(result.spotify_url)
+
+    async def test_unsupported_single_link(self) -> None:
+        result = await link_translation.translate_message_text(APPLE_ALBUM_URL)
+
+        self.assertEqual(result.status, "unsupported_apple_link")
+        self.assertEqual(result.apple_url_count, 1)
+        self.assertEqual(result.apple_url, APPLE_ALBUM_URL)
+        self.assertIsNone(result.spotify_url)
+
+
+class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
+    async def test_converted_success(self) -> None:
+        payload = {
+            "linksByPlatform": {
+                "spotify": {"url": "https://open.spotify.com/track/abc123"},
+            }
+        }
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(return_value=(200, payload)),
+        ):
+            result = await link_translation.translate_apple_url(APPLE_SONG_URL)
+
+        self.assertEqual(result.status, "converted")
+        self.assertEqual(result.spotify_url, "https://open.spotify.com/track/abc123")
+        self.assertEqual(result.apple_url, APPLE_SONG_URL)
+
+    async def test_spotify_not_found_when_spotify_entry_missing(self) -> None:
+        payload = {
+            "linksByPlatform": {
+                "appleMusic": {"url": APPLE_SONG_URL},
+            }
+        }
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(return_value=(200, payload)),
+        ):
+            result = await link_translation.translate_apple_url(APPLE_SONG_URL)
+
+        self.assertEqual(result.status, "spotify_not_found")
+        self.assertIsNone(result.spotify_url)
+
+    async def test_rate_limited_on_http_429(self) -> None:
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(return_value=(429, None)),
+        ):
+            result = await link_translation.translate_apple_url(APPLE_SONG_URL)
+
+        self.assertEqual(result.status, "rate_limited")
+        self.assertIsNone(result.spotify_url)
+
+    async def test_http_server_error_on_http_503(self) -> None:
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(return_value=(503, None)),
+        ):
+            result = await link_translation.translate_apple_url(APPLE_SONG_URL)
+
+        self.assertEqual(result.status, "http_server_error")
+        self.assertIn("503", result.error_detail or "")
+
+    async def test_http_client_error_on_http_404(self) -> None:
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(return_value=(404, None)),
+        ):
+            result = await link_translation.translate_apple_url(APPLE_SONG_URL)
+
+        self.assertEqual(result.status, "http_client_error")
+        self.assertIn("404", result.error_detail or "")
+
+    async def test_network_timeout_on_request_failure(self) -> None:
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(
+                side_effect=link_translation.SongLinkNetworkError(
+                    "timeout",
+                    "song.link request failed: timed out",
+                ),
+            ),
+        ):
+            result = await link_translation.translate_apple_url(APPLE_SONG_URL)
+
+        self.assertEqual(result.status, "network_timeout")
+        self.assertIsNotNone(result.error_detail)
+
+    async def test_network_dns_error_on_dns_failure(self) -> None:
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(
+                side_effect=link_translation.SongLinkNetworkError(
+                    "dns_error",
+                    "song.link request failed: [Errno 8] nodename nor servname provided",
+                ),
+            ),
+        ):
+            result = await link_translation.translate_apple_url(APPLE_SONG_URL)
+
+        self.assertEqual(result.status, "network_dns_error")
+        self.assertIsNotNone(result.error_detail)
+
+    async def test_invalid_response_on_missing_required_key(self) -> None:
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(return_value=(200, {"entityUniqueId": "x"})),
+        ):
+            result = await link_translation.translate_apple_url(APPLE_SONG_URL)
+
+        self.assertEqual(result.status, "invalid_response")
+        self.assertIsNotNone(result.error_detail)
+
+
+class SendTranslationMessageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_send_translation_message_posts_to_channel_send(self) -> None:
+        channel = AsyncMock()
+        result = link_translation.LinkTranslationResult(
+            status="converted",
+            apple_url_count=1,
+            apple_url=APPLE_SONG_URL,
+            spotify_url="https://open.spotify.com/track/abc123",
+            error_detail=None,
+        )
+
+        sent = await link_translation.send_translation_message(channel, result)
+
+        self.assertTrue(sent)
+        channel.send.assert_awaited_once_with("https://open.spotify.com/track/abc123")
+        channel.reply.assert_not_called()
+
+    async def test_send_translation_message_does_not_send_for_non_converted(self) -> None:
+        channel = AsyncMock()
+        result = link_translation.LinkTranslationResult(
+            status="multiple_apple_links",
+            apple_url_count=2,
+            apple_url=None,
+            spotify_url=None,
+            error_detail=None,
+        )
+
+        sent = await link_translation.send_translation_message(channel, result)
+
+        self.assertFalse(sent)
+        channel.send.assert_not_called()
+        channel.reply.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
