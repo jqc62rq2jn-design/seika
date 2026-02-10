@@ -63,6 +63,7 @@ def _build_command(prompt: str, output_path: Path, config: CodexExecConfig) -> l
         config.workspace,
         "--sandbox",
         config.sandbox,
+        "--skip-git-repo-check",
         "--output-last-message",
         str(output_path),
     ]

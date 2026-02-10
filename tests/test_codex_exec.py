@@ -22,6 +22,7 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             max_reply_chars=1800,
         )
         command = _build_command("hello", output_path=Path("/tmp/out.txt"), config=config)
+        self.assertIn("--skip-git-repo-check", command)
         self.assertIn("--model", command)
         self.assertIn("gpt-5.3-codex", command)
         self.assertEqual(command[-1], "hello")
