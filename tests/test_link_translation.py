@@ -96,7 +96,7 @@ class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.spotify_url, "https://open.spotify.com/track/abc123")
         self.assertEqual(result.apple_url, APPLE_SONG_URL)
 
-    async def test_converted_with_youtube_music_when_spotify_missing(self) -> None:
+    async def test_converted_with_youtube_music_when_spotify_missing_after_all_country_attempts(self) -> None:
         payload = {
             "linksByPlatform": {
                 "youtubeMusic": {"url": "https://music.youtube.com/watch?v=abc123"},
@@ -105,14 +105,45 @@ class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
         with patch(
             "link_translation._fetch_song_link_json",
             new=AsyncMock(return_value=(200, payload)),
-        ):
-            result = await link_translation.translate_apple_url(APPLE_SONG_URL)
+        ) as mock_fetch:
+            result = await link_translation.translate_apple_url(APPLE_JP_SONG_URL)
 
         self.assertEqual(result.status, "converted")
         self.assertIsNone(result.spotify_url)
         self.assertEqual(
             result.youtube_music_url,
             "https://music.youtube.com/watch?v=abc123",
+        )
+        self.assertEqual(mock_fetch.await_count, 3)
+        self.assertEqual(
+            [call.kwargs.get("user_country") for call in mock_fetch.await_args_list],
+            [None, "JP", "US"],
+        )
+
+    async def test_prefers_spotify_across_country_fallback_before_youtube_music(self) -> None:
+        youtube_music_only = {
+            "linksByPlatform": {
+                "youtubeMusic": {"url": "https://music.youtube.com/watch?v=abc123"},
+            }
+        }
+        spotify_payload = {
+            "linksByPlatform": {
+                "spotify": {"url": "https://open.spotify.com/track/from-jp"},
+            }
+        }
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(side_effect=[(200, youtube_music_only), (200, spotify_payload)]),
+        ) as mock_fetch:
+            result = await link_translation.translate_apple_url(APPLE_JP_SONG_URL)
+
+        self.assertEqual(result.status, "converted")
+        self.assertEqual(result.spotify_url, "https://open.spotify.com/track/from-jp")
+        self.assertIsNone(result.youtube_music_url)
+        self.assertEqual(mock_fetch.await_count, 2)
+        self.assertEqual(
+            [call.kwargs.get("user_country") for call in mock_fetch.await_args_list],
+            [None, "JP"],
         )
 
     async def test_converted_prefers_spotify_when_both_platforms_exist(self) -> None:

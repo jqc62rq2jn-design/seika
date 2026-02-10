@@ -290,6 +290,7 @@ async def translate_apple_url(
         )
 
     last_result: LinkTranslationResult | None = None
+    youtube_fallback_result: LinkTranslationResult | None = None
     for user_country in _build_country_attempt_order(url):
         last_result = await _translate_apple_url_with_timeout_retry(
             url,
@@ -297,9 +298,17 @@ async def translate_apple_url(
             user_country=user_country,
         )
         if last_result.status == "converted":
-            return last_result
+            if last_result.spotify_url:
+                return last_result
+            # Spotify優先のため、YouTube Music候補は保持して他countryも探索する。
+            if last_result.youtube_music_url and youtube_fallback_result is None:
+                youtube_fallback_result = last_result
+            continue
         if not _should_try_country_fallback(last_result.status):
-            return last_result
+            return youtube_fallback_result or last_result
+
+    if youtube_fallback_result is not None:
+        return youtube_fallback_result
 
     if last_result is None:
         return _build_result(
