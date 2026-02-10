@@ -13,6 +13,7 @@
 - `install_systemd.sh`: `seika.service` のインストール
 - `seika.service`: systemd ユニットテンプレート
 - `prepare_x_login.sh`: `x_feed.py --prepare-login` 実行ヘルパー
+- `run_unit_tests.sh`: VM 上で venv 固定のユニットテスト実行
 - `acceptance_tests.sh`: 受け入れ確認コマンド
 - `backup_runtime_state.sh`: VM から `.env` と `data/` を退避
 - `ssh_to_vm.sh`: Oracle VM へのSSH接続ヘルパー
@@ -48,32 +49,39 @@ cd /home/ubuntu/seika
 ./ops/oracle-always-free/bootstrap_vm.sh
 ```
 
-3. `.env` を編集して必須値を設定
+3. VM でユニットテスト実行（推奨）
+
+```bash
+cd /home/ubuntu/seika
+./ops/oracle-always-free/run_unit_tests.sh
+```
+
+4. `.env` を編集して必須値を設定
 
 ```bash
 nano /home/ubuntu/seika/.env
 ```
 
-4. `codex` を ChatGPT ログイン認証で有効化（`/seika codex` 用）
+5. `codex` を ChatGPT ログイン認証で有効化（`/seika codex` 用）
 
 ```bash
 codex login
 codex login status
 ```
 
-5. X ログインセッションを準備
+6. X ログインセッションを準備
 
 ```bash
 ./ops/oracle-always-free/prepare_x_login.sh
 ```
 
-6. systemd 登録と起動
+7. systemd 登録と起動
 
 ```bash
 ./ops/oracle-always-free/install_systemd.sh
 ```
 
-7. 受け入れ確認
+8. 受け入れ確認
 
 ```bash
 ./ops/oracle-always-free/acceptance_tests.sh

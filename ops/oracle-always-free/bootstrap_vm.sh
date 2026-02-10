@@ -36,7 +36,13 @@ mkdir -p "${APP_DIR}/data/playwright/x-feed-user-data"
 python3 -m venv "${VENV_DIR}"
 "${VENV_DIR}/bin/pip" install --upgrade pip
 "${VENV_DIR}/bin/pip" install -r "${APP_DIR}/requirements.txt" -r "${APP_DIR}/requirements-x-feed.txt"
+"${VENV_DIR}/bin/pip" install pytest
 "${VENV_DIR}/bin/playwright" install chromium
+
+# Ensure `pytest` command is available without manually activating venv.
+if [[ -x "${VENV_DIR}/bin/pytest" ]]; then
+  sudo ln -sf "${VENV_DIR}/bin/pytest" /usr/local/bin/pytest
+fi
 
 if [[ ! -f "${APP_DIR}/.env" ]]; then
   cp "${ENV_EXAMPLE}" "${APP_DIR}/.env"

@@ -32,7 +32,14 @@ cd /home/ubuntu/seika
 ./ops/oracle-always-free/bootstrap_vm.sh
 ```
 
-### 1-3. `codex` ログイン状態の確認（`/seika codex` 用）
+### 1-3. VM でユニットテスト実行（推奨）
+
+```bash
+cd /home/ubuntu/seika
+./ops/oracle-always-free/run_unit_tests.sh
+```
+
+### 1-4. `codex` ログイン状態の確認（`/seika codex` 用）
 
 ```bash
 codex login status
@@ -44,14 +51,14 @@ codex login status
 codex login
 ```
 
-### 1-4. サービス再起動
+### 1-5. サービス再起動
 
 ```bash
 sudo systemctl restart seika
 sudo systemctl status seika --no-pager
 ```
 
-### 1-5. ログ確認
+### 1-6. ログ確認
 
 ```bash
 journalctl -u seika -n 200 --no-pager
@@ -62,7 +69,7 @@ journalctl -u seika -n 300 --no-pager | grep -E '\[(join|starter|x_feed|command)
 - ログは `[time][seika] LEVEL: ...` 形式で出力されます。
 - 機能別調査時は `join/starter/x_feed/command` のタグで絞り込みます。
 
-### 1-6. 状態バックアップ（推奨: 週1）
+### 1-7. 状態バックアップ（推奨: 週1）
 
 ```bash
 cd /Users/tamakuwa/seika
@@ -88,7 +95,14 @@ sleep 5
 sudo systemctl status seika --no-pager
 ```
 
-### 2-3. `x_feed` ログイン切れを確認
+### 2-3. ユニットテストで依存崩れを確認
+
+```bash
+cd /home/ubuntu/seika
+./ops/oracle-always-free/run_unit_tests.sh
+```
+
+### 2-4. `x_feed` ログイン切れを確認
 
 `journalctl` に `X のログインセッションがありません` が出る場合:
 
@@ -98,7 +112,7 @@ cd /home/ubuntu/seika
 sudo systemctl restart seika
 ```
 
-### 2-4. 受け入れ確認
+### 2-5. 受け入れ確認
 
 ```bash
 cd /home/ubuntu/seika
@@ -129,7 +143,14 @@ cd /home/ubuntu/seika
 ./ops/oracle-always-free/bootstrap_vm.sh
 ```
 
-### 3-3. `.env` 復元と確認
+### 3-3. ユニットテスト実行
+
+```bash
+cd /home/ubuntu/seika
+./ops/oracle-always-free/run_unit_tests.sh
+```
+
+### 3-4. `.env` 復元と確認
 
 - 事前保管した `.env` と `data/` を復元
 - 以下の絶対パスを再確認:
@@ -145,14 +166,14 @@ rsync -avz ./backups/oracle-vm/.env ubuntu@<NEW_PUBLIC_IP>:/home/ubuntu/seika/.e
 rsync -avz ./backups/oracle-vm/data/ ubuntu@<NEW_PUBLIC_IP>:/home/ubuntu/seika/data/
 ```
 
-### 3-4. `x_feed` セッション再準備
+### 3-5. `x_feed` セッション再準備
 
 ```bash
 cd /home/ubuntu/seika
 ./ops/oracle-always-free/prepare_x_login.sh
 ```
 
-### 3-5. systemd を復元
+### 3-6. systemd を復元
 
 ```bash
 cd /home/ubuntu/seika
@@ -181,13 +202,14 @@ cd /home/ubuntu/seika
 
 ## 受け入れ基準（実運用）
 
-1. `systemctl restart seika` 後に `active (running)` を維持
-2. `RUN_CRASH_TEST=1 ./ops/oracle-always-free/acceptance_tests.sh` で自動復旧
-3. VM 再起動後 5 分以内に Discord でオンライン化
-4. `x_feed` の新規投稿通知が 1 件以上通る
-5. 多重起動せず `X_FEED_LOCK_PATH` が 1 つだけ生成される
-6. Budget Alert メールを受信できる
-7. 月次で Always Free 対象外リソースが無いことを確認
+1. `./ops/oracle-always-free/run_unit_tests.sh` が成功する
+2. `systemctl restart seika` 後に `active (running)` を維持
+3. `RUN_CRASH_TEST=1 ./ops/oracle-always-free/acceptance_tests.sh` で自動復旧
+4. VM 再起動後 5 分以内に Discord でオンライン化
+5. `x_feed` の新規投稿通知が 1 件以上通る
+6. 多重起動せず `X_FEED_LOCK_PATH` が 1 つだけ生成される
+7. Budget Alert メールを受信できる
+8. 月次で Always Free 対象外リソースが無いことを確認
 
 ---
 
