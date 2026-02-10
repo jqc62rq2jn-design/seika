@@ -6,6 +6,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `join`: 会話に低頻度で参加
 - `starter`: 無言時間に応じて話題を開始
 - `x_feed`: X(Twitter) の監視通知（`seika.py` 起動時に同時起動）
+- `slash commands`: `/seika status|pause|resume|codex`（運用者ID allowlist 制御）
 
 ## Architecture
 
@@ -78,6 +79,32 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `JOIN_PROBABILITY`
 - `JOIN_COOLDOWN_SECONDS`
 - `JOIN_DAILY_TOKEN_BUDGET`
+- `JOIN_USAGE_FILE` (default: `reply_usage.json`)
+- `JOIN_USAGE_RETENTION_DAYS` (default: `90`)
+
+## OpenAI Retry Env Vars
+
+- `SEIKA_OPENAI_TIMEOUT_SECONDS` (default: `20.0`)
+- `SEIKA_OPENAI_RETRY_COUNT` (default: `3`)
+- `SEIKA_OPENAI_RETRY_BACKOFF_BASE_SECONDS` (default: `1.0`)
+- `SEIKA_OPENAI_RETRY_MAX_BACKOFF_SECONDS` (default: `8.0`)
+- `SEIKA_OPENAI_RATE_LIMIT_WAIT_SECONDS` (default: `10.0`)
+
+## Command Env Vars
+
+- `SEIKA_OPERATOR_USER_IDS`
+  - カンマ区切りで Discord ユーザーIDを指定
+  - デフォルト: `743527170604924939`
+
+## Codex Exec Env Vars
+
+- `SEIKA_CODEX_EXEC_ENABLED` (`true`/`false`, default: `true`)
+- `SEIKA_CODEX_EXEC_WORKSPACE` (default: プロセス起動時のカレントディレクトリ)
+- `SEIKA_CODEX_EXEC_SANDBOX` (`read-only`/`workspace-write`/`danger-full-access`, default: `read-only`)
+- `SEIKA_CODEX_EXEC_MODEL` (default: 空文字=Codex CLI既定モデル)
+- `SEIKA_CODEX_EXEC_TIMEOUT_SECONDS` (default: `300`)
+- `SEIKA_CODEX_EXEC_MAX_PROMPT_CHARS` (default: `1200`)
+- `SEIKA_CODEX_EXEC_MAX_REPLY_CHARS` (default: `1800`, max: `1900`)
 
 ## x_feed Env Vars
 
@@ -101,9 +128,17 @@ python3 x_feed.py --prepare-login
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
+## Operational Commands
+
+- `/seika status`: 稼働状態と当日トークン使用量
+- `/seika pause <join|starter|x_feed>`: 指定機能を停止
+- `/seika resume <join|starter|x_feed>`: 指定機能を再開
+- `/seika codex <prompt>`: `codex exec` を単発実行し、最終メッセージのみ返却
+
 ## Main Files
 
 - `seika.py`: 起動エントリ（Discordイベント配線）
+- `codex_exec.py`: `codex exec` 実行ラッパー（最終メッセージ抽出）
 - `message_pipeline.py`: メッセージ処理順の制御
 - `features/join_feature.py`: join機能
 - `features/starter_feature.py`: starter機能

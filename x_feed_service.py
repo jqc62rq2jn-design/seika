@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import logging
 from typing import Any
 
 from x_feed_lock import XFeedMonitorLock
@@ -8,6 +9,7 @@ from x_feed_lock import XFeedMonitorLock
 
 class XFeedService:
     def __init__(self, *, discord_client: Any, enabled: bool) -> None:
+        self.logger = logging.getLogger(__name__)
         self.discord_client = discord_client
         self.enabled = enabled
         self.started = False
@@ -19,7 +21,7 @@ class XFeedService:
 
     async def start(self) -> None:
         if not self.enabled:
-            print("[x_feed] disabled by X_FEED_ENABLED=0")
+            self.logger.info("[x_feed] disabled by X_FEED_ENABLED=0")
             return
         if self.started:
             return
@@ -51,13 +53,13 @@ class XFeedService:
             )
             await self.monitor.start_once()
             self.started = True
-            print(
-                "[x_feed] monitor started "
-                f"accounts={','.join(config.target_accounts)} "
-                f"interval={config.interval_seconds}s"
+            self.logger.info(
+                "[x_feed] monitor started accounts=%s interval=%ss",
+                ",".join(config.target_accounts),
+                config.interval_seconds,
             )
-        except (Exception, SystemExit) as exc:
-            print(f"[x_feed] failed to start: {exc}")
+        except (Exception, SystemExit):
+            self.logger.exception("[x_feed] failed to start")
             await self.stop()
             raise
 
@@ -67,14 +69,14 @@ class XFeedService:
         if monitor is not None:
             try:
                 await monitor.stop()
-            except Exception as exc:
-                print(f"[x_feed] monitor stop failed: {exc}")
+            except Exception:
+                self.logger.exception("[x_feed] monitor stop failed")
 
         if self.state_store is not None:
             try:
                 self.state_store.save(force=True)
-            except Exception as exc:
-                print(f"[x_feed] state save failed: {exc}")
+            except Exception:
+                self.logger.exception("[x_feed] state save failed")
             self.state_store = None
 
         context = self.browser_context
@@ -82,23 +84,23 @@ class XFeedService:
         if context is not None:
             try:
                 await context.close()
-            except Exception as exc:
-                print(f"[x_feed] browser close failed: {exc}")
+            except Exception:
+                self.logger.exception("[x_feed] browser close failed")
 
         manager = self.playwright_manager
         self.playwright_manager = None
         if manager is not None:
             try:
                 await manager.__aexit__(None, None, None)
-            except Exception as exc:
-                print(f"[x_feed] playwright shutdown failed: {exc}")
+            except Exception:
+                self.logger.exception("[x_feed] playwright shutdown failed")
 
         lock = self.monitor_lock
         self.monitor_lock = None
         if lock is not None:
             try:
                 lock.release()
-            except Exception as exc:
-                print(f"[x_feed] lock release failed: {exc}")
+            except Exception:
+                self.logger.exception("[x_feed] lock release failed")
 
         self.started = False

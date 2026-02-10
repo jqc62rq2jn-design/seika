@@ -1,8 +1,12 @@
 import asyncio
+import logging
+from typing import Literal
 
 import discord
+from discord import app_commands
 from openai import AsyncOpenAI
 
+from codex_exec import CodexExecConfig, run_codex_exec
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
 from features.starter_feature import StarterFeature
@@ -11,6 +15,13 @@ from seika_env import load_config
 from seika_state import create_runtime_state
 from usage_tracker import UsageTracker
 from x_feed_service import XFeedService
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="[%(asctime)s][seika] %(levelname)s: %(message)s",
+    datefmt="%H:%M:%S",
+)
+logger = logging.getLogger(__name__)
 
 config = load_config()
 
@@ -25,9 +36,10 @@ intents.messages = True
 intents.message_content = True
 intents.members = True
 client = discord.Client(intents=intents)
+tree = app_commands.CommandTree(client)
 
 state = create_runtime_state(config)
-usage_tracker = UsageTracker(config.usage_file)
+usage_tracker = UsageTracker(config.usage_file, retention_days=config.usage_retention_days)
 
 join_feature = JoinFeature(
     config=config,
@@ -52,6 +64,210 @@ pipeline = MessagePipeline(
     link_translation_feature=link_translation_feature,
 )
 x_feed_service = XFeedService(discord_client=client, enabled=config.x_feed_enabled)
+codex_exec_config = CodexExecConfig(
+    workspace=config.codex_exec_workspace,
+    sandbox=config.codex_exec_sandbox,
+    model=config.codex_exec_model,
+    timeout_seconds=config.codex_exec_timeout_seconds,
+    max_reply_chars=config.codex_exec_max_reply_chars,
+)
+codex_exec_lock = asyncio.Lock()
+commands_synced = False
+
+
+def _is_operator(user_id: int) -> bool:
+    return user_id in config.operator_user_ids
+
+
+async def _ensure_operator(interaction: discord.Interaction) -> bool:
+    if _is_operator(interaction.user.id):
+        return True
+
+    logger.warning(
+        "[command] denied command=%s user_id=%s",
+        interaction.command.qualified_name if interaction.command else "unknown",
+        interaction.user.id,
+    )
+    if interaction.response.is_done():
+        await interaction.followup.send(
+            "このコマンドは運用者ユーザーのみ実行できます。",
+            ephemeral=True,
+        )
+    else:
+        await interaction.response.send_message(
+            "このコマンドは運用者ユーザーのみ実行できます。",
+            ephemeral=True,
+        )
+    return False
+
+
+def _feature_state_text(feature: str) -> str:
+    return "paused" if state.feature_paused.get(feature, False) else "running"
+
+
+async def _pause_feature(feature: str) -> None:
+    state.feature_paused[feature] = True
+    if feature == "x_feed":
+        await x_feed_service.stop()
+
+
+async def _resume_feature(feature: str) -> None:
+    state.feature_paused[feature] = False
+    if feature == "x_feed":
+        await x_feed_service.start()
+
+
+seika_group = app_commands.Group(name="seika", description="seika operational commands")
+
+
+@seika_group.command(name="status", description="seikaの稼働状態を表示")
+async def seika_status(interaction: discord.Interaction) -> None:
+    if not await _ensure_operator(interaction):
+        return
+
+    status_lines = [
+        f"join: {_feature_state_text('join')}",
+        f"starter: {_feature_state_text('starter')}",
+        f"x_feed: {_feature_state_text('x_feed')} (started={x_feed_service.started})",
+        (
+            "tokens_today: "
+            f"{usage_tracker.tokens_used_today()}/{config.join_daily_token_budget}"
+        ),
+        f"operators: {','.join(str(v) for v in sorted(config.operator_user_ids))}",
+    ]
+    await interaction.response.send_message("\n".join(status_lines), ephemeral=True)
+
+
+FeatureName = Literal["join", "starter", "x_feed"]
+
+
+@seika_group.command(name="pause", description="機能を一時停止")
+@app_commands.describe(feature="停止する機能")
+async def seika_pause(interaction: discord.Interaction, feature: FeatureName) -> None:
+    if not await _ensure_operator(interaction):
+        return
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    if state.feature_paused.get(feature, False):
+        await interaction.followup.send(f"{feature} は既に停止中です。", ephemeral=True)
+        return
+
+    await _pause_feature(feature)
+    logger.info("[command] paused feature=%s user_id=%s", feature, interaction.user.id)
+    await interaction.followup.send(f"{feature} を停止しました。", ephemeral=True)
+
+
+@seika_group.command(name="resume", description="機能を再開")
+@app_commands.describe(feature="再開する機能")
+async def seika_resume(interaction: discord.Interaction, feature: FeatureName) -> None:
+    if not await _ensure_operator(interaction):
+        return
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    if not state.feature_paused.get(feature, False):
+        await interaction.followup.send(f"{feature} は既に稼働中です。", ephemeral=True)
+        return
+
+    try:
+        await _resume_feature(feature)
+    except Exception:
+        state.feature_paused[feature] = True
+        logger.exception("[command] resume failed feature=%s user_id=%s", feature, interaction.user.id)
+        await interaction.followup.send(
+            f"{feature} の再開に失敗しました。ログを確認してください。",
+            ephemeral=True,
+        )
+        return
+
+    logger.info("[command] resumed feature=%s user_id=%s", feature, interaction.user.id)
+    await interaction.followup.send(f"{feature} を再開しました。", ephemeral=True)
+
+
+@seika_group.command(name="codex", description="Codexを単発で実行")
+@app_commands.describe(prompt="Codexへ渡す指示")
+async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
+    if not await _ensure_operator(interaction):
+        return
+
+    if not config.codex_exec_enabled:
+        await interaction.response.send_message(
+            "codex実行は無効化されています。",
+            ephemeral=True,
+        )
+        return
+
+    prompt = prompt.strip()
+    if not prompt:
+        await interaction.response.send_message(
+            "prompt が空です。",
+            ephemeral=True,
+        )
+        return
+
+    if len(prompt) > config.codex_exec_max_prompt_chars:
+        await interaction.response.send_message(
+            (
+                "prompt が長すぎます。"
+                f" {config.codex_exec_max_prompt_chars} 文字以内で指定してください。"
+            ),
+            ephemeral=True,
+        )
+        return
+
+    if codex_exec_lock.locked():
+        await interaction.response.send_message(
+            "現在ほかのcodexジョブを実行中です。完了後に再実行してください。",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    async with codex_exec_lock:
+        try:
+            result = await run_codex_exec(
+                prompt=prompt,
+                config=codex_exec_config,
+                logger=logger,
+            )
+        except Exception:
+            logger.exception("[command] codex crashed user_id=%s", interaction.user.id)
+            await interaction.followup.send(
+                "codexジョブの実行に失敗しました。",
+                ephemeral=True,
+            )
+            return
+
+    if result.ok:
+        logger.info(
+            "[command] codex completed run_id=%s user_id=%s chars=%s",
+            result.run_id,
+            interaction.user.id,
+            len(result.final_message),
+        )
+        await interaction.followup.send(result.final_message, ephemeral=True)
+        return
+
+    logger.warning(
+        "[command] codex failed run_id=%s user_id=%s code=%s timeout=%s",
+        result.run_id,
+        interaction.user.id,
+        result.return_code,
+        result.timed_out,
+    )
+    if result.timed_out:
+        await interaction.followup.send(
+            f"codexジョブがタイムアウトしました。run_id={result.run_id}",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.followup.send(
+        f"codexジョブが失敗しました。run_id={result.run_id}",
+        ephemeral=True,
+    )
+
+
+tree.add_command(seika_group)
 
 
 async def starter_loop() -> None:
@@ -60,41 +276,73 @@ async def starter_loop() -> None:
         try:
             for channel_id in sorted(config.target_channel_ids):
                 await pipeline.handle_starter_tick(channel_id)
-        except Exception as exc:
-            print(f"[starter] loop error: {exc}")
+        except Exception:
+            logger.exception("[starter] loop error")
         await asyncio.sleep(max(10, config.starter_check_interval_seconds))
 
 
 @client.event
 async def on_ready() -> None:
-    print(f"[boot] Logged in as {client.user} ({client.user.id})")
-    print(
-        "[join] Config: "
-        f"guild={config.target_guild_id or 'ALL'} "
-        f"channels={sorted(config.target_channel_ids) if config.target_channel_ids else 'ALL'} "
-        f"cooldown={config.join_cooldown_seconds}s "
-        f"min_msgs={config.join_min_messages} "
-        f"daily_budget={config.join_daily_token_budget}"
+    global commands_synced
+
+    logger.info("[boot] logged in user=%s user_id=%s", client.user, client.user.id)
+    logger.info(
+        "[join] config guild=%s channels=%s cooldown=%ss min_msgs=%s daily_budget=%s",
+        config.target_guild_id or "ALL",
+        sorted(config.target_channel_ids) if config.target_channel_ids else "ALL",
+        config.join_cooldown_seconds,
+        config.join_min_messages,
+        config.join_daily_token_budget,
     )
-    print(
-        "[starter] Config: "
-        f"idle_start={config.starter_idle_start_seconds}s "
-        f"idle_max={config.starter_idle_max_seconds}s "
-        f"p_min={config.starter_probability_min} "
-        f"p_max={config.starter_probability_max} "
-        f"similarity={config.starter_similarity_threshold} "
-        f"attempts={config.starter_generation_attempts} "
-        f"check={config.starter_check_interval_seconds}s"
+    logger.info(
+        (
+            "[starter] config idle_start=%ss idle_max=%ss p_min=%s p_max=%s "
+            "similarity=%s attempts=%s check=%ss"
+        ),
+        config.starter_idle_start_seconds,
+        config.starter_idle_max_seconds,
+        config.starter_probability_min,
+        config.starter_probability_max,
+        config.starter_similarity_threshold,
+        config.starter_generation_attempts,
+        config.starter_check_interval_seconds,
     )
+    logger.info("[command] operators=%s", sorted(config.operator_user_ids))
+    logger.info(
+        "[command] codex enabled=%s workspace=%s sandbox=%s timeout=%ss",
+        config.codex_exec_enabled,
+        config.codex_exec_workspace,
+        config.codex_exec_sandbox,
+        config.codex_exec_timeout_seconds,
+    )
+
+    if not commands_synced:
+        if config.target_guild_id:
+            guild = discord.Object(id=config.target_guild_id)
+            tree.copy_global_to(guild=guild)
+            synced = await tree.sync(guild=guild)
+            logger.info(
+                "[command] synced guild_commands guild_id=%s count=%s",
+                config.target_guild_id,
+                len(synced),
+            )
+        else:
+            synced = await tree.sync()
+            logger.info("[command] synced global_commands count=%s", len(synced))
+        commands_synced = True
 
     await starter_feature.seed_last_human_activity()
     if state.starter_loop_task is None or state.starter_loop_task.done():
         state.starter_loop_task = asyncio.create_task(starter_loop(), name="seika-starter-loop")
 
+    if state.feature_paused.get("x_feed", False):
+        logger.info("[x_feed] startup skipped because paused")
+        return
+
     try:
         await x_feed_service.start()
-    except Exception as exc:
-        print(f"[boot] x_feed startup failed. shutting down seika: {exc}")
+    except Exception:
+        logger.exception("[boot] x_feed startup failed; shutting down")
         await client.close()
 
 

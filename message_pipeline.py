@@ -50,7 +50,11 @@ class MessagePipeline:
             }
         )
         self.state.messages_since_join[channel_id] += 1
+        if self.state.feature_paused.get("join", False):
+            return
         await self.join_feature.handle_message(message, channel_id)
 
     async def handle_starter_tick(self, channel_id: int) -> None:
+        if self.state.feature_paused.get("starter", False):
+            return
         await self.starter_feature.maybe_start(channel_id)

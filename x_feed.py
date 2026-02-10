@@ -3,13 +3,11 @@ import asyncio
 import json
 import logging
 import os
-import re
 import time
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
 
 try:
     import discord
@@ -36,11 +34,13 @@ except ModuleNotFoundError as exc:
     ) from exc
 
 from x_feed_lock import XFeedLockError, XFeedMonitorLock
+from x_feed_parsing import is_pinned_tweet
+from x_feed_parsing import is_reply_tweet
+from x_feed_parsing import parse_accounts
+from x_feed_parsing import parse_status_href
+from x_feed_parsing import x_to_fxtwitter
 
 
-STATUS_URL_RE = re.compile(r"https?://(?:www\.)?x\.com/([^/]+)/status/(\d+)")
-REPLY_HINT_RE = re.compile(r"(Replying to|返信先)", re.IGNORECASE)
-PINNED_HINTS = ("Pinned", "固定")
 DISCORD_MESSAGE_MAX_LENGTH = 2000
 
 
@@ -78,25 +78,6 @@ def env_bool(name: str, default: bool) -> bool:
     if not raw:
         return default
     return raw.lower() in {"1", "true", "yes", "on"}
-
-
-def normalize_handle(handle: str) -> str:
-    return handle.strip().lstrip("@").lower()
-
-
-def parse_accounts(raw: str) -> list[str]:
-    candidates = [normalize_handle(v) for v in re.split(r"[\s,]+", raw) if v.strip()]
-    seen = set()
-    result = []
-    for handle in candidates:
-        if handle and handle not in seen:
-            seen.add(handle)
-            result.append(handle)
-    return result
-
-
-def x_to_fxtwitter(url: str) -> str:
-    return re.sub(r"^https?://(?:www\.)?x\.com", "https://fxtwitter.com", url)
 
 
 @dataclass
@@ -277,8 +258,16 @@ class XScraper:
             await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
             if "/i/flow/login" in page.url:
                 raise RuntimeError("X のログインセッションがありません。")
-
-            await page.wait_for_selector("article[data-testid='tweet']", timeout=self.timeout_ms)
+            try:
+                await page.wait_for_selector(
+                    "article[data-testid='tweet']",
+                    timeout=self.timeout_ms,
+                    state="attached",
+                )
+            except PlaywrightTimeoutError:
+                articles = await page.query_selector_all("article[data-testid='tweet']")
+                if not articles:
+                    raise
             articles = await page.query_selector_all("article[data-testid='tweet']")
 
             tweets: list[Tweet] = []
@@ -304,8 +293,8 @@ class XScraper:
         social_text = (await social_node.inner_text()).strip() if social_node else ""
 
         article_text = (await article.inner_text()).strip()
-        is_reply = bool(REPLY_HINT_RE.search(article_text))
-        is_pinned = any(hint.lower() in (social_text + " " + article_text).lower() for hint in PINNED_HINTS)
+        is_reply = is_reply_tweet(article_text, social_text)
+        is_pinned = is_pinned_tweet(article_text, social_text)
 
         return Tweet(
             account=account,
@@ -320,29 +309,17 @@ class XScraper:
         time_nodes = await article.query_selector_all("a[href*='/status/'] time")
         for node in time_nodes:
             href = await node.evaluate("el => el.closest('a')?.getAttribute('href')")
-            parsed = self._parse_status_href(href)
+            parsed = parse_status_href(href)
             if parsed:
                 return parsed
 
         anchors = await article.query_selector_all("a[href*='/status/']")
         for anchor in anchors:
             href = await anchor.get_attribute("href")
-            parsed = self._parse_status_href(href)
+            parsed = parse_status_href(href)
             if parsed:
                 return parsed
         return None
-
-    def _parse_status_href(self, href: str | None) -> tuple[str, str, str] | None:
-        if not href:
-            return None
-        full = urljoin("https://x.com", href)
-        match = STATUS_URL_RE.search(full)
-        if not match:
-            return None
-        account = normalize_handle(match.group(1))
-        tweet_id = match.group(2)
-        canonical = f"https://x.com/{account}/status/{tweet_id}"
-        return account, tweet_id, canonical
 
 
 class XFeedMonitor:

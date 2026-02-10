@@ -17,6 +17,7 @@ class RuntimeState:
     last_human_message_at: dict[int, dt.datetime]
     starter_last_activity_at: dict[int, dt.datetime]
     starter_recent_topics: dict[int, deque[str]]
+    feature_paused: dict[str, bool]
     generation_lock: asyncio.Lock
     starter_loop_task: Optional[asyncio.Task]
 
@@ -33,6 +34,7 @@ def create_runtime_state(config: SeikaConfig) -> RuntimeState:
         starter_recent_topics=defaultdict(
             lambda: deque(maxlen=config.starter_recent_history_size)
         ),
+        feature_paused={"join": False, "starter": False, "x_feed": False},
         generation_lock=asyncio.Lock(),
         starter_loop_task=None,
     )

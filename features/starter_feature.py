@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import random
 import re
 from collections import deque
@@ -8,6 +9,7 @@ from typing import Optional
 from typing import Any
 
 from features.common import can_call_openai
+from openai_retry import create_chat_completion_with_retry
 from seika_env import SeikaConfig, clamp
 from seika_state import RuntimeState
 from usage_tracker import UsageTracker, utc_now
@@ -34,6 +36,7 @@ class StarterFeature:
         self.usage_tracker = usage_tracker
         self.openai_client = openai_client
         self.discord_client = discord_client
+        self.logger = logging.getLogger(__name__)
 
     def normalize_topic_text(self, text: str) -> str:
         lowered = text.lower()
@@ -135,15 +138,25 @@ class StarterFeature:
     async def generate_starter(
         self,
         channel_name: str,
+        channel_id: int,
         context: deque[dict],
         silence_seconds: float,
         recent_topics: list[str],
     ) -> tuple[str, int]:
-        response = await self.openai_client.chat.completions.create(
+        response = await create_chat_completion_with_retry(
+            openai_client=self.openai_client,
             model=self.config.openai_model,
             messages=self.build_prompt(channel_name, context, silence_seconds, recent_topics),
             temperature=0.9,
             max_completion_tokens=self.config.join_max_completion_tokens,
+            timeout_seconds=self.config.openai_timeout_seconds,
+            retry_count=self.config.openai_retry_count,
+            backoff_base_seconds=self.config.openai_retry_backoff_base_seconds,
+            backoff_max_seconds=self.config.openai_retry_max_backoff_seconds,
+            rate_limit_wait_seconds=self.config.openai_rate_limit_wait_seconds,
+            feature_name="starter",
+            channel_id=channel_id,
+            logger=self.logger,
         )
         text = (response.choices[0].message.content or "").strip()
         used_tokens = int(getattr(response.usage, "total_tokens", 0) or 0)
@@ -230,6 +243,7 @@ class StarterFeature:
                 for attempt in range(1, self.config.starter_generation_attempts + 1):
                     candidate_text, used_tokens = await self.generate_starter(
                         getattr(channel, "name", "unknown"),
+                        channel_id,
                         self.state.recent_messages[channel_id],
                         silence_seconds,
                         list(self.state.starter_recent_topics[channel_id]),
@@ -241,9 +255,11 @@ class StarterFeature:
                         candidate_text,
                         self.state.starter_recent_topics[channel_id],
                     ):
-                        print(
-                            f"[starter] similar topic skipped channel={channel_id} "
-                            f"attempt={attempt}/{self.config.starter_generation_attempts}"
+                        self.logger.info(
+                            "[starter] similar topic skipped channel=%s attempt=%s/%s",
+                            channel_id,
+                            attempt,
+                            self.config.starter_generation_attempts,
                         )
                         continue
                     starter_text = candidate_text
@@ -262,15 +278,16 @@ class StarterFeature:
                 self.state.starter_last_activity_at[channel_id] = now_sent
                 self.state.starter_recent_topics[channel_id].append(starter_text)
                 self.state.messages_since_join[channel_id] = 0
-                print(
-                    f"[starter] sent to channel={channel_id} "
-                    f"silence={int(silence_seconds)}s "
-                    f"p={probability:.3f} "
-                    f"used_tokens={used_tokens_total} "
-                    f"today={self.usage_tracker.tokens_used_today()}/"
-                    f"{self.config.join_daily_token_budget}"
+                self.logger.info(
+                    "[starter] sent channel=%s silence=%ss p=%.3f used_tokens=%s today=%s/%s",
+                    channel_id,
+                    int(silence_seconds),
+                    probability,
+                    used_tokens_total,
+                    self.usage_tracker.tokens_used_today(),
+                    self.config.join_daily_token_budget,
                 )
                 return True
-            except Exception as exc:
-                print(f"[starter] failed: {exc}")
+            except Exception:
+                self.logger.exception("[starter] failed channel=%s", channel_id)
                 return False

@@ -43,7 +43,12 @@ sudo systemctl status seika --no-pager
 
 ```bash
 journalctl -u seika -n 200 --no-pager
+journalctl -u seika -n 200 --no-pager | grep -E 'ERROR|WARNING'
+journalctl -u seika -n 300 --no-pager | grep -E '\[(join|starter|x_feed|command)\]'
 ```
+
+- ログは `[time][seika] LEVEL: ...` 形式で出力されます。
+- 機能別調査時は `join/starter/x_feed/command` のタグで絞り込みます。
 
 ### 1-5. 状態バックアップ（推奨: 週1）
 

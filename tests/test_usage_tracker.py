@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+import datetime as dt
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from usage_tracker import UsageTracker
+
+
+class UsageTrackerTests(unittest.TestCase):
+    def test_add_tokens_writes_usage_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            usage_path = Path(tmpdir) / "reply_usage.json"
+            fixed_now = dt.datetime(2026, 2, 10, tzinfo=dt.timezone.utc)
+            with patch("usage_tracker.utc_now", return_value=fixed_now):
+                tracker = UsageTracker(str(usage_path), retention_days=90)
+                tracker.add_tokens(12)
+
+            saved = json.loads(usage_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["2026-02-10"]["tokens"], 12)
+            self.assertEqual(saved["2026-02-10"]["calls"], 1)
+
+    def test_prunes_old_entries_on_load(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            usage_path = Path(tmpdir) / "reply_usage.json"
+            usage_path.write_text(
+                json.dumps(
+                    {
+                        "2026-02-05": {"tokens": 100, "calls": 2},
+                        "2026-02-09": {"tokens": 30, "calls": 1},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            fixed_now = dt.datetime(2026, 2, 10, tzinfo=dt.timezone.utc)
+            with patch("usage_tracker.utc_now", return_value=fixed_now):
+                UsageTracker(str(usage_path), retention_days=2)
+
+            saved = json.loads(usage_path.read_text(encoding="utf-8"))
+            self.assertNotIn("2026-02-05", saved)
+            self.assertIn("2026-02-09", saved)
+
+    def test_moves_corrupted_file_to_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            usage_path = Path(tmpdir) / "reply_usage.json"
+            usage_path.write_text("{not json", encoding="utf-8")
+
+            UsageTracker(str(usage_path), retention_days=90)
+
+            backups = sorted(Path(tmpdir).glob("reply_usage.json.broken.*"))
+            self.assertTrue(backups)
+            self.assertFalse(usage_path.exists())

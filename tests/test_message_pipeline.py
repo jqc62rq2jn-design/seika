@@ -61,3 +61,20 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.join_feature.handle_message.assert_awaited_once_with(message, 456)
         self.assertEqual(self.state.messages_since_join[456], 1)
         self.assertEqual(len(self.state.recent_messages[456]), 1)
+
+    async def test_pipeline_skips_join_when_join_feature_paused(self) -> None:
+        message = self._build_message(content="普通のメッセージです")
+        self.link_feature.handle_message = AsyncMock(return_value=False)
+        self.state.feature_paused["join"] = True
+
+        await self.pipeline.handle_message(message)
+
+        self.join_feature.handle_message.assert_not_called()
+        self.assertEqual(self.state.messages_since_join[456], 1)
+
+    async def test_handle_starter_tick_skips_when_paused(self) -> None:
+        self.state.feature_paused["starter"] = True
+
+        await self.pipeline.handle_starter_tick(456)
+
+        self.starter_feature.maybe_start.assert_not_called()

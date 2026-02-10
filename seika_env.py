@@ -21,14 +21,18 @@ def first_env(*names: str, default: str = "") -> str:
     return default
 
 
-def env_int(name: str, default: int) -> int:
+def env_int(name: str, default: int, *, minimum: int | None = None) -> int:
     raw = _clean_env(os.getenv(name))
     if not raw:
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        return default
+        value = default
+    else:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = default
+    if minimum is not None:
+        return max(minimum, value)
+    return value
 
 
 def env_float(name: str, default: float) -> float:
@@ -46,6 +50,15 @@ def env_bool(name: str, default: bool) -> bool:
     if not raw:
         return default
     return raw.lower() in {"1", "true", "yes", "on"}
+
+
+def env_choice(name: str, default: str, choices: set[str]) -> str:
+    raw = _clean_env(os.getenv(name)).lower()
+    if not raw:
+        return default
+    if raw in choices:
+        return raw
+    return default
 
 
 def parse_csv_ints(raw: str) -> set[int]:
@@ -78,6 +91,11 @@ class SeikaConfig:
     openai_api_key: str
     openai_org_id: str
     openai_model: str
+    openai_timeout_seconds: float
+    openai_retry_count: int
+    openai_retry_backoff_base_seconds: float
+    openai_retry_max_backoff_seconds: float
+    openai_rate_limit_wait_seconds: float
     target_guild_id: int
     target_channel_ids: set[int]
     join_probability: float
@@ -89,6 +107,7 @@ class SeikaConfig:
     join_max_completion_tokens: int
     join_daily_token_budget: int
     usage_file: str
+    usage_retention_days: int
     starter_idle_start_seconds: int
     starter_idle_max_seconds: int
     starter_probability_min: float
@@ -97,6 +116,14 @@ class SeikaConfig:
     starter_recent_history_size: int
     starter_similarity_threshold: float
     starter_generation_attempts: int
+    operator_user_ids: set[int]
+    codex_exec_enabled: bool
+    codex_exec_workspace: str
+    codex_exec_sandbox: str
+    codex_exec_model: str
+    codex_exec_timeout_seconds: int
+    codex_exec_max_prompt_chars: int
+    codex_exec_max_reply_chars: int
     x_feed_enabled: bool
 
 
@@ -108,6 +135,23 @@ def load_config() -> SeikaConfig:
     openai_org_id = first_env("OPENAI_ORG_ID")
 
     openai_model = first_env("JOIN_OPENAI_MODEL", default="gpt-4.1-mini-2025-04-14")
+    operator_user_ids = env_csv_ints("SEIKA_OPERATOR_USER_IDS")
+    if not operator_user_ids:
+        operator_user_ids = {743527170604924939}
+    codex_exec_enabled = env_bool("SEIKA_CODEX_EXEC_ENABLED", True)
+    codex_exec_workspace = first_env("SEIKA_CODEX_EXEC_WORKSPACE", default=os.getcwd())
+    codex_exec_sandbox = env_choice(
+        "SEIKA_CODEX_EXEC_SANDBOX",
+        "read-only",
+        {"read-only", "workspace-write", "danger-full-access"},
+    )
+    codex_exec_model = first_env("SEIKA_CODEX_EXEC_MODEL")
+    codex_exec_timeout_seconds = env_int("SEIKA_CODEX_EXEC_TIMEOUT_SECONDS", 300, minimum=10)
+    codex_exec_max_prompt_chars = env_int("SEIKA_CODEX_EXEC_MAX_PROMPT_CHARS", 1200, minimum=50)
+    codex_exec_max_reply_chars = min(
+        1900,
+        env_int("SEIKA_CODEX_EXEC_MAX_REPLY_CHARS", 1800, minimum=100),
+    )
 
     target_guild_id = env_int("JOIN_TARGET_GUILD_ID", 0)
     common_channel_id = env_int("JOIN_TARGET_CHANNEL_ID", 0)
@@ -137,11 +181,26 @@ def load_config() -> SeikaConfig:
     if not openai_api_key:
         raise RuntimeError("Missing OPENAI_API_KEY in .env")
 
+    openai_retry_backoff_base_seconds = max(
+        0.2, env_float("SEIKA_OPENAI_RETRY_BACKOFF_BASE_SECONDS", 1.0)
+    )
+    openai_retry_max_backoff_seconds = max(
+        openai_retry_backoff_base_seconds,
+        env_float("SEIKA_OPENAI_RETRY_MAX_BACKOFF_SECONDS", 8.0),
+    )
+
     return SeikaConfig(
         bot_token=bot_token,
         openai_api_key=openai_api_key,
         openai_org_id=openai_org_id,
         openai_model=openai_model,
+        openai_timeout_seconds=max(3.0, env_float("SEIKA_OPENAI_TIMEOUT_SECONDS", 20.0)),
+        openai_retry_count=env_int("SEIKA_OPENAI_RETRY_COUNT", 3, minimum=1),
+        openai_retry_backoff_base_seconds=openai_retry_backoff_base_seconds,
+        openai_retry_max_backoff_seconds=openai_retry_max_backoff_seconds,
+        openai_rate_limit_wait_seconds=max(
+            0.5, env_float("SEIKA_OPENAI_RATE_LIMIT_WAIT_SECONDS", 10.0)
+        ),
         target_guild_id=target_guild_id,
         target_channel_ids=target_channel_ids,
         join_probability=env_float("JOIN_PROBABILITY", 0.07),
@@ -153,6 +212,7 @@ def load_config() -> SeikaConfig:
         join_max_completion_tokens=env_int("JOIN_MAX_COMPLETION_TOKENS", 90),
         join_daily_token_budget=env_int("JOIN_DAILY_TOKEN_BUDGET", 1200),
         usage_file=first_env("JOIN_USAGE_FILE", default="reply_usage.json"),
+        usage_retention_days=env_int("JOIN_USAGE_RETENTION_DAYS", 90, minimum=1),
         starter_idle_start_seconds=starter_idle_start_seconds,
         starter_idle_max_seconds=starter_idle_max_seconds,
         starter_probability_min=0.0,
@@ -165,5 +225,13 @@ def load_config() -> SeikaConfig:
             1.0,
         ),
         starter_generation_attempts=max(1, env_int("STARTER_GENERATION_ATTEMPTS", 3)),
+        operator_user_ids=operator_user_ids,
+        codex_exec_enabled=codex_exec_enabled,
+        codex_exec_workspace=codex_exec_workspace,
+        codex_exec_sandbox=codex_exec_sandbox,
+        codex_exec_model=codex_exec_model,
+        codex_exec_timeout_seconds=codex_exec_timeout_seconds,
+        codex_exec_max_prompt_chars=codex_exec_max_prompt_chars,
+        codex_exec_max_reply_chars=codex_exec_max_reply_chars,
         x_feed_enabled=env_bool("X_FEED_ENABLED", True),
     )
