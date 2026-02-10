@@ -96,6 +96,34 @@ class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.spotify_url, "https://open.spotify.com/track/abc123")
         self.assertEqual(result.apple_url, APPLE_SONG_URL)
 
+    async def test_network_timeout_retries_once_and_recovers(self) -> None:
+        payload = {
+            "linksByPlatform": {
+                "spotify": {"url": "https://open.spotify.com/track/recovered123"},
+            }
+        }
+        with patch("link_translation.asyncio.sleep", new=AsyncMock()) as mock_sleep:
+            with patch(
+                "link_translation._fetch_song_link_json",
+                new=AsyncMock(
+                    side_effect=[
+                        link_translation.SongLinkNetworkError(
+                            "timeout",
+                            "song.link request failed: timed out",
+                        ),
+                        (200, payload),
+                    ]
+                ),
+            ) as mock_fetch:
+                result = await link_translation.translate_apple_url(APPLE_SONG_URL)
+
+        self.assertEqual(result.status, "converted")
+        self.assertEqual(result.spotify_url, "https://open.spotify.com/track/recovered123")
+        self.assertEqual(mock_fetch.await_count, 2)
+        self.assertIsNone(mock_fetch.await_args_list[0].kwargs.get("user_country"))
+        self.assertIsNone(mock_fetch.await_args_list[1].kwargs.get("user_country"))
+        mock_sleep.assert_awaited_once()
+
     async def test_spotify_not_found_when_spotify_entry_missing(self) -> None:
         payload = {
             "linksByPlatform": {
@@ -121,6 +149,26 @@ class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, "rate_limited")
         self.assertIsNone(result.spotify_url)
 
+    async def test_network_timeout_keeps_country_fallback_order_when_all_attempts_timeout(self) -> None:
+        timeout_error = link_translation.SongLinkNetworkError(
+            "timeout",
+            "song.link request failed: timed out",
+        )
+        with patch("link_translation.asyncio.sleep", new=AsyncMock()) as mock_sleep:
+            with patch(
+                "link_translation._fetch_song_link_json",
+                new=AsyncMock(side_effect=timeout_error),
+            ) as mock_fetch:
+                result = await link_translation.translate_apple_url(APPLE_JP_SONG_URL)
+
+        self.assertEqual(result.status, "network_timeout")
+        self.assertEqual(mock_fetch.await_count, 6)
+        self.assertEqual(
+            [call.kwargs.get("user_country") for call in mock_fetch.await_args_list],
+            [None, None, "JP", "JP", "US", "US"],
+        )
+        self.assertEqual(mock_sleep.await_count, 3)
+
     async def test_http_server_error_on_http_503(self) -> None:
         with patch(
             "link_translation._fetch_song_link_json",
@@ -140,6 +188,32 @@ class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result.status, "http_client_error")
         self.assertIn("404", result.error_detail or "")
+
+    async def test_non_timeout_status_does_not_retry_same_country(self) -> None:
+        payload = {
+            "linksByPlatform": {
+                "spotify": {"url": "https://open.spotify.com/track/fallback-country-order"},
+            }
+        }
+        with patch("link_translation.asyncio.sleep", new=AsyncMock()) as mock_sleep:
+            with patch(
+                "link_translation._fetch_song_link_json",
+                new=AsyncMock(
+                    side_effect=[
+                        (503, None),
+                        (503, None),
+                        (200, payload),
+                    ]
+                ),
+            ) as mock_fetch:
+                result = await link_translation.translate_apple_url(APPLE_JP_SONG_URL)
+
+        self.assertEqual(result.status, "converted")
+        self.assertEqual(
+            [call.kwargs.get("user_country") for call in mock_fetch.await_args_list],
+            [None, "JP", "US"],
+        )
+        mock_sleep.assert_not_awaited()
 
     async def test_non_retryable_status_does_not_try_country_fallback(self) -> None:
         with patch(

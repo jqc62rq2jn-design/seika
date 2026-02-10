@@ -12,6 +12,8 @@ SONG_LINK_API_ENDPOINT = "https://api.song.link/v1-alpha.1/links"
 URL_RE = re.compile(r"https?://[^\s<>()]+", re.IGNORECASE)
 TRAILING_PUNCTUATION = ".,!?;:)]}>'\"。、，．！？；：）］｝」』》〉"
 DEFAULT_FALLBACK_USER_COUNTRY = "US"
+NETWORK_TIMEOUT_RETRY_COUNT = 1
+NETWORK_TIMEOUT_RETRY_DELAY_SECONDS = 0.35
 
 LinkTranslationStatus = Literal[
     "no_apple_link",
@@ -263,7 +265,7 @@ async def translate_apple_url(
 
     last_result: LinkTranslationResult | None = None
     for user_country in _build_country_attempt_order(url):
-        last_result = await _translate_apple_url_once(
+        last_result = await _translate_apple_url_with_timeout_retry(
             url,
             timeout_seconds=timeout_seconds,
             user_country=user_country,
@@ -281,6 +283,33 @@ async def translate_apple_url(
             error_detail="song.link translation did not execute",
         )
     return last_result
+
+
+async def _translate_apple_url_with_timeout_retry(
+    url: str,
+    *,
+    timeout_seconds: float,
+    user_country: str | None,
+) -> LinkTranslationResult:
+    result = await _translate_apple_url_once(
+        url,
+        timeout_seconds=timeout_seconds,
+        user_country=user_country,
+    )
+    if result.status != "network_timeout":
+        return result
+
+    for _ in range(NETWORK_TIMEOUT_RETRY_COUNT):
+        await asyncio.sleep(NETWORK_TIMEOUT_RETRY_DELAY_SECONDS)
+        retried = await _translate_apple_url_once(
+            url,
+            timeout_seconds=timeout_seconds,
+            user_country=user_country,
+        )
+        if retried.status != "network_timeout":
+            return retried
+        result = retried
+    return result
 
 
 async def _translate_apple_url_once(
