@@ -7,6 +7,7 @@ import link_translation
 
 
 APPLE_SONG_URL = "https://music.apple.com/us/album/sample-track/123456789?i=987654321"
+APPLE_JP_SONG_URL = "https://music.apple.com/jp/album/sample-track/123456789?i=987654321"
 APPLE_SONG_PATH_URL = "https://music.apple.com/us/song/sample-track/987654321"
 APPLE_ALBUM_URL = "https://music.apple.com/us/album/sample-track/123456789"
 
@@ -56,6 +57,29 @@ class TranslateMessageTextTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
+    async def test_country_fallback_when_primary_spotify_missing(self) -> None:
+        first_payload = {
+            "linksByPlatform": {
+                "appleMusic": {"url": APPLE_JP_SONG_URL},
+            }
+        }
+        second_payload = {
+            "linksByPlatform": {
+                "spotify": {"url": "https://open.spotify.com/track/fallback123"},
+            }
+        }
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(side_effect=[(200, first_payload), (200, second_payload)]),
+        ) as mock_fetch:
+            result = await link_translation.translate_apple_url(APPLE_JP_SONG_URL)
+
+        self.assertEqual(result.status, "converted")
+        self.assertEqual(result.spotify_url, "https://open.spotify.com/track/fallback123")
+        self.assertEqual(mock_fetch.await_count, 2)
+        self.assertIsNone(mock_fetch.await_args_list[0].kwargs.get("user_country"))
+        self.assertEqual(mock_fetch.await_args_list[1].kwargs.get("user_country"), "JP")
+
     async def test_converted_success(self) -> None:
         payload = {
             "linksByPlatform": {
@@ -116,6 +140,16 @@ class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result.status, "http_client_error")
         self.assertIn("404", result.error_detail or "")
+
+    async def test_non_retryable_status_does_not_try_country_fallback(self) -> None:
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(return_value=(404, None)),
+        ) as mock_fetch:
+            result = await link_translation.translate_apple_url(APPLE_SONG_URL)
+
+        self.assertEqual(result.status, "http_client_error")
+        self.assertEqual(mock_fetch.await_count, 1)
 
     async def test_network_timeout_on_request_failure(self) -> None:
         with patch(

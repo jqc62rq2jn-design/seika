@@ -11,6 +11,7 @@ from urllib import error, parse, request
 SONG_LINK_API_ENDPOINT = "https://api.song.link/v1-alpha.1/links"
 URL_RE = re.compile(r"https?://[^\s<>()]+", re.IGNORECASE)
 TRAILING_PUNCTUATION = ".,!?;:)]}>'\"。、，．！？；：）］｝」』》〉"
+DEFAULT_FALLBACK_USER_COUNTRY = "US"
 
 LinkTranslationStatus = Literal[
     "no_apple_link",
@@ -34,6 +35,17 @@ NetworkErrorKind = Literal[
     "connection_error",
     "unknown",
 ]
+
+COUNTRY_FALLBACK_ELIGIBLE_STATUSES: set[LinkTranslationStatus] = {
+    "spotify_not_found",
+    "rate_limited",
+    "http_server_error",
+    "network_timeout",
+    "network_dns_error",
+    "network_connection_error",
+    "network_error",
+    "invalid_response",
+}
 
 
 @dataclass(frozen=True)
@@ -118,6 +130,40 @@ def is_supported_apple_song_url(url: str) -> bool:
         return True
 
     return "/song/" in parsed.path.lower()
+
+
+def _extract_apple_country_code(url: str) -> str | None:
+    parsed = parse.urlparse(url)
+    path_parts = [part for part in parsed.path.split("/") if part]
+    if not path_parts:
+        return None
+
+    country_code = path_parts[0].upper()
+    if len(country_code) != 2 or not country_code.isalpha():
+        return None
+    return country_code
+
+
+def _build_country_attempt_order(url: str) -> list[str | None]:
+    candidates: list[str | None] = [None]
+    apple_country = _extract_apple_country_code(url)
+    if apple_country:
+        candidates.append(apple_country)
+    candidates.append(DEFAULT_FALLBACK_USER_COUNTRY)
+
+    seen: set[str] = set()
+    ordered: list[str | None] = []
+    for candidate in candidates:
+        key = "" if candidate is None else candidate
+        if key in seen:
+            continue
+        seen.add(key)
+        ordered.append(candidate)
+    return ordered
+
+
+def _should_try_country_fallback(status: LinkTranslationStatus) -> bool:
+    return status in COUNTRY_FALLBACK_ELIGIBLE_STATUSES
 
 
 def _build_result(
@@ -215,8 +261,40 @@ async def translate_apple_url(
             apple_url=url,
         )
 
+    last_result: LinkTranslationResult | None = None
+    for user_country in _build_country_attempt_order(url):
+        last_result = await _translate_apple_url_once(
+            url,
+            timeout_seconds=timeout_seconds,
+            user_country=user_country,
+        )
+        if last_result.status == "converted":
+            return last_result
+        if not _should_try_country_fallback(last_result.status):
+            return last_result
+
+    if last_result is None:
+        return _build_result(
+            status="network_error",
+            apple_url_count=1,
+            apple_url=url,
+            error_detail="song.link translation did not execute",
+        )
+    return last_result
+
+
+async def _translate_apple_url_once(
+    url: str,
+    *,
+    timeout_seconds: float,
+    user_country: str | None,
+) -> LinkTranslationResult:
     try:
-        status_code, payload = await _fetch_song_link_json(url, timeout_seconds=timeout_seconds)
+        status_code, payload = await _fetch_song_link_json(
+            url,
+            timeout_seconds=timeout_seconds,
+            user_country=user_country,
+        )
     except SongLinkNetworkError as exc:
         return _build_result(
             status=_network_status_from_kind(exc.kind),
@@ -331,9 +409,15 @@ async def translate_apple_url(
     )
 
 
-def _fetch_song_link_json_sync(url: str, timeout_seconds: float) -> tuple[int, object]:
-    encoded_url = parse.quote(url, safe="")
-    api_url = f"{SONG_LINK_API_ENDPOINT}?url={encoded_url}"
+def _fetch_song_link_json_sync(
+    url: str,
+    timeout_seconds: float,
+    user_country: str | None,
+) -> tuple[int, object]:
+    query_params: dict[str, str] = {"url": url}
+    if user_country:
+        query_params["userCountry"] = user_country
+    api_url = f"{SONG_LINK_API_ENDPOINT}?{parse.urlencode(query_params)}"
 
     req = request.Request(
         api_url,
@@ -375,8 +459,18 @@ def _fetch_song_link_json_sync(url: str, timeout_seconds: float) -> tuple[int, o
     return status_code, payload
 
 
-async def _fetch_song_link_json(url: str, timeout_seconds: float) -> tuple[int, object]:
-    return await asyncio.to_thread(_fetch_song_link_json_sync, url, timeout_seconds)
+async def _fetch_song_link_json(
+    url: str,
+    *,
+    timeout_seconds: float,
+    user_country: str | None,
+) -> tuple[int, object]:
+    return await asyncio.to_thread(
+        _fetch_song_link_json_sync,
+        url,
+        timeout_seconds,
+        user_country,
+    )
 
 
 __all__ = [
