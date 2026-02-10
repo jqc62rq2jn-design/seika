@@ -78,6 +78,10 @@ def _build_resume_command(prompt: str, thread_id: str, config: CodexExecConfig) 
     command = [
         "codex",
         "exec",
+        "--cd",
+        config.workspace,
+        "--sandbox",
+        config.sandbox,
         "resume",
         "--json",
         "--skip-git-repo-check",

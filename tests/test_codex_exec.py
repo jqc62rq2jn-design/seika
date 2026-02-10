@@ -47,7 +47,12 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             thread_state_path="/tmp/threads.json",
         )
         command = _build_resume_command("hello", "thread-123", config=config)
-        self.assertEqual(command[:3], ["codex", "exec", "resume"])
+        self.assertEqual(command[:2], ["codex", "exec"])
+        self.assertIn("--cd", command)
+        self.assertIn("/tmp/workspace", command)
+        self.assertIn("--sandbox", command)
+        self.assertIn("read-only", command)
+        self.assertIn("resume", command)
         self.assertIn("--json", command)
         self.assertIn("thread-123", command)
         self.assertEqual(command[-1], "hello")
