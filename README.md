@@ -1,26 +1,94 @@
 # seika
 
-Discordの会話を監視し、低頻度で自然に会話へ参加するBotです。
-OpenAI APIを使い、トークン浪費を抑える設計（確率・クールダウン・日次予算）を入れています。
+Discordの会話を監視し、複数機能を `pipeline` 経由で処理するBotです。
+
+- `link_translation`: Apple Musicリンク -> Spotifyリンク変換（通常投稿）
+- `join`: 会話に低頻度で参加
+- `starter`: 無言時間に応じて話題を開始
+- `x_feed`: X(Twitter) の監視通知（`seika.py` 起動時に同時起動）
+
+## Architecture
+
+メッセージ処理順は以下です。
+
+1. `link_translation`
+2. low-signal判定
+3. `join`
+
+`starter` は定期ループで別途判定されます。  
+`x_feed` は `on_ready` で起動されます。
 
 ## Setup
 
 1. Python 3.9+ を用意
-2. 依存関係をインストール
+2. 依存関係をインストール（join/starter/link_translation）
 
 ```bash
 pip install -r requirements.txt
 ```
 
-3. `.env` を設定
-4. 実行
+3. `x_feed` を使う場合は追加依存をインストール
+
+```bash
+pip install -r requirements-x-feed.txt
+playwright install chromium
+```
+
+4. `.env` を設定
+5. 実行
 
 ```bash
 python3 seika.py
 ```
 
+## Required Env Vars
+
+- `JOIN_TOKEN` または `TOKEN`
+- `OPENAI_API_KEY`
+
+## Common Env Vars
+
+- `JOIN_TARGET_GUILD_ID`
+- `JOIN_TARGET_CHANNEL_ID`
+- `JOIN_TARGET_CHANNEL_IDS`
+- `JOIN_PROBABILITY`
+- `JOIN_COOLDOWN_SECONDS`
+- `JOIN_DAILY_TOKEN_BUDGET`
+
+## x_feed Env Vars
+
+- `X_FEED_ENABLED` (`true`/`false`, default: `true`)
+- `X_TARGET_USERS` / `TWITTER_TARGET_USERS`
+- `TWITTER_FEED_CHANNEL_ID` または `X_FEED_CHANNEL_ID`
+- 監視先チャンネルは未設定時 `JOIN_TARGET_CHANNEL_ID` を利用
+- `X_FEED_LOCK_PATH` (default: `.x_feed.lock`)
+
+`x_feed.py` 単体起動と `seika.py` 統合起動の二重監視を防ぐため、`X_FEED_LOCK_PATH` のロックファイルで単一起動を強制します。既に他プロセスが保持中なら起動は失敗します。
+
+ログインセッション事前準備が必要な場合:
+
+```bash
+python3 x_feed.py --prepare-login
+```
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -p 'test_*.py'
+```
+
 ## Main Files
 
-- `seika.py`: Bot本体
+- `seika.py`: 起動エントリ（Discordイベント配線）
+- `message_pipeline.py`: メッセージ処理順の制御
+- `features/join_feature.py`: join機能
+- `features/starter_feature.py`: starter機能
+- `features/link_translation_feature.py`: link_translation機能
+- `link_translation.py`: Apple Music -> Spotify 変換ロジック
+- `x_feed_service.py`: x_feed 同時起動サービス
+- `seika_env.py`: 設定ロード
+- `seika_state.py`: ランタイム状態
+- `usage_tracker.py`: 日次トークン使用量管理
 - `.env`: 実行設定
 - `reply_usage.json`: 日次トークン使用量（自動生成）
+- `tests/`: 各機能の単体テスト

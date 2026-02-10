@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from x_feed_service import XFeedService
+from x_feed_lock import XFeedLockError
+
+
+class FakePlaywrightManager:
+    def __init__(self, playwright_obj) -> None:
+        self.playwright_obj = playwright_obj
+        self.exited = False
+
+    async def __aenter__(self):
+        return self.playwright_obj
+
+    async def __aexit__(self, exc_type, exc, tb):
+        self.exited = True
+
+
+class XFeedServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_start_is_noop_when_disabled(self) -> None:
+        service = XFeedService(discord_client=SimpleNamespace(), enabled=False)
+        await service.start()
+        self.assertFalse(service.started)
+
+    async def test_start_and_stop_with_fake_x_feed_module(self) -> None:
+        fake_lock = SimpleNamespace(acquire=lambda: None, release=lambda: None)
+        fake_context = SimpleNamespace(close=AsyncMock())
+        fake_playwright = SimpleNamespace(
+            chromium=SimpleNamespace(
+                launch_persistent_context=AsyncMock(return_value=fake_context)
+            )
+        )
+        fake_manager = FakePlaywrightManager(fake_playwright)
+        fake_monitor = SimpleNamespace(start_once=AsyncMock(), stop=AsyncMock())
+        fake_state_store = SimpleNamespace(save=lambda force=False: None)
+        fake_config = SimpleNamespace(
+            state_path="x_feed_state.json",
+            max_notified_ids=100,
+            user_data_dir=".playwright/x-feed-user-data",
+            headless=True,
+            navigation_timeout_ms=10000,
+            target_accounts=["a", "b"],
+            interval_seconds=60,
+            lock_path=".x_feed.lock",
+        )
+
+        fake_module = SimpleNamespace(
+            MonitorConfig=SimpleNamespace(from_env=lambda: fake_config),
+            JsonStateStore=lambda path, limit: fake_state_store,
+            XScraper=lambda context, timeout: SimpleNamespace(),
+            XFeedMonitor=lambda client, config, scraper, state_store: fake_monitor,
+            async_playwright=lambda: fake_manager,
+            build_browser_args=lambda: ["--no-sandbox"],
+        )
+
+        service = XFeedService(discord_client=SimpleNamespace(), enabled=True)
+        with patch("x_feed_service.XFeedMonitorLock", return_value=fake_lock):
+            with patch("x_feed_service.importlib.import_module", return_value=fake_module):
+                await service.start()
+
+        self.assertTrue(service.started)
+        fake_monitor.start_once.assert_awaited_once()
+
+        await service.stop()
+        fake_monitor.stop.assert_awaited_once()
+        fake_context.close.assert_awaited_once()
+        self.assertTrue(fake_manager.exited)
+
+    async def test_start_raises_when_lock_is_already_held(self) -> None:
+        fake_config = SimpleNamespace(lock_path=".x_feed.lock")
+        fake_module = SimpleNamespace(
+            MonitorConfig=SimpleNamespace(from_env=lambda: fake_config),
+        )
+        fake_lock = SimpleNamespace(
+            acquire=lambda: (_ for _ in ()).throw(XFeedLockError("already running")),
+            release=lambda: None,
+        )
+
+        service = XFeedService(discord_client=SimpleNamespace(), enabled=True)
+        with patch("x_feed_service.XFeedMonitorLock", return_value=fake_lock):
+            with patch("x_feed_service.importlib.import_module", return_value=fake_module):
+                with self.assertRaises(XFeedLockError):
+                    await service.start()
+
+        self.assertFalse(service.started)

@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+import discord
+
+from features.common import in_target_scope, is_low_signal, normalize_text
+from features.join_feature import JoinFeature
+from features.link_translation_feature import LinkTranslationFeature
+from features.starter_feature import StarterFeature
+from seika_env import SeikaConfig
+from seika_state import RuntimeState
+
+
+class MessagePipeline:
+    def __init__(
+        self,
+        *,
+        config: SeikaConfig,
+        state: RuntimeState,
+        join_feature: JoinFeature,
+        starter_feature: StarterFeature,
+        link_translation_feature: LinkTranslationFeature,
+    ) -> None:
+        self.config = config
+        self.state = state
+        self.join_feature = join_feature
+        self.starter_feature = starter_feature
+        self.link_translation_feature = link_translation_feature
+
+    async def handle_message(self, message: discord.Message) -> None:
+        if message.author.bot:
+            return
+        if not in_target_scope(self.config, message):
+            return
+
+        channel_id = message.channel.id
+        self.state.last_human_message_at[channel_id] = message.created_at
+
+        if await self.link_translation_feature.handle_message(message, channel_id):
+            return
+
+        text = normalize_text(self.config.join_max_message_chars, message)
+        if is_low_signal(text):
+            return
+
+        self.state.recent_messages[channel_id].append(
+            {
+                "author_id": message.author.id,
+                "author_name": message.author.display_name,
+                "text": text,
+            }
+        )
+        self.state.messages_since_join[channel_id] += 1
+        await self.join_feature.handle_message(message, channel_id)
+
+    async def handle_starter_tick(self, channel_id: int) -> None:
+        await self.starter_feature.maybe_start(channel_id)
