@@ -12,12 +12,24 @@ fi
 
 sudo apt-get update
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+  apt-transport-https \
   ca-certificates \
+  curl \
   git \
+  gnupg \
   python3 \
   python3-pip \
   python3-venv \
   rsync
+
+# Install Node.js (required by Codex CLI).
+if ! command -v node >/dev/null 2>&1; then
+  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs
+fi
+
+# Install Codex CLI for /seika codex command.
+sudo npm install -g @openai/codex@0.98.0
 
 mkdir -p "${APP_DIR}/data/playwright/x-feed-user-data"
 
@@ -34,4 +46,4 @@ fi
 chmod 600 "${APP_DIR}/.env" || true
 
 echo "Bootstrap completed."
-echo "Next: edit ${APP_DIR}/.env and run ./ops/oracle-always-free/prepare_x_login.sh"
+echo "Next: edit ${APP_DIR}/.env, run 'codex login' on VM, and run ./ops/oracle-always-free/prepare_x_login.sh"

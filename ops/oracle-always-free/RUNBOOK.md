@@ -32,14 +32,26 @@ cd /home/ubuntu/seika
 ./ops/oracle-always-free/bootstrap_vm.sh
 ```
 
-### 1-3. サービス再起動
+### 1-3. `codex` ログイン状態の確認（`/seika codex` 用）
+
+```bash
+codex login status
+```
+
+- `Not logged in` の場合は以下を実行:
+
+```bash
+codex login
+```
+
+### 1-4. サービス再起動
 
 ```bash
 sudo systemctl restart seika
 sudo systemctl status seika --no-pager
 ```
 
-### 1-4. ログ確認
+### 1-5. ログ確認
 
 ```bash
 journalctl -u seika -n 200 --no-pager
@@ -50,7 +62,7 @@ journalctl -u seika -n 300 --no-pager | grep -E '\[(join|starter|x_feed|command)
 - ログは `[time][seika] LEVEL: ...` 形式で出力されます。
 - 機能別調査時は `join/starter/x_feed/command` のタグで絞り込みます。
 
-### 1-5. 状態バックアップ（推奨: 週1）
+### 1-6. 状態バックアップ（推奨: 週1）
 
 ```bash
 cd /Users/tamakuwa/seika

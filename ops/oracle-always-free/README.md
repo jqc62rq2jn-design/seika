@@ -54,19 +54,26 @@ cd /home/ubuntu/seika
 nano /home/ubuntu/seika/.env
 ```
 
-4. X ログインセッションを準備
+4. `codex` を ChatGPT ログイン認証で有効化（`/seika codex` 用）
+
+```bash
+codex login
+codex login status
+```
+
+5. X ログインセッションを準備
 
 ```bash
 ./ops/oracle-always-free/prepare_x_login.sh
 ```
 
-5. systemd 登録と起動
+6. systemd 登録と起動
 
 ```bash
 ./ops/oracle-always-free/install_systemd.sh
 ```
 
-6. 受け入れ確認
+7. 受け入れ確認
 
 ```bash
 ./ops/oracle-always-free/acceptance_tests.sh
