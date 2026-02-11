@@ -126,7 +126,6 @@ class SeikaConfig:
     codex_exec_max_reply_chars: int
     codex_exec_public: bool
     codex_exec_thread_state_path: str
-    codex_restart_notice_path: str
     x_feed_enabled: bool
 
 
@@ -159,10 +158,6 @@ def load_config() -> SeikaConfig:
     codex_exec_thread_state_path = first_env(
         "SEIKA_CODEX_EXEC_THREAD_STATE_PATH",
         default="data/codex_exec_threads.json",
-    )
-    codex_restart_notice_path = first_env(
-        "SEIKA_CODEX_RESTART_NOTICE_PATH",
-        default="data/codex_inflight_requests.json",
     )
 
     target_guild_id = env_int("JOIN_TARGET_GUILD_ID", 0)
@@ -247,6 +242,5 @@ def load_config() -> SeikaConfig:
         codex_exec_max_reply_chars=codex_exec_max_reply_chars,
         codex_exec_public=codex_exec_public,
         codex_exec_thread_state_path=codex_exec_thread_state_path,
-        codex_restart_notice_path=codex_restart_notice_path,
         x_feed_enabled=env_bool("X_FEED_ENABLED", True),
     )

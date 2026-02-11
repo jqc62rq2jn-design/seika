@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -14,7 +13,6 @@ SplitFn = Callable[[str, int], list[str]]
 TryAcquireFn = Callable[[str], Awaitable[object | None]]
 ReleaseFn = Callable[[str, object], Awaitable[None]]
 ExecRunner = Callable[..., Awaitable[CodexExecResult]]
-RequestLifecycleFn = Callable[[str], Awaitable[None]]
 
 
 @asynccontextmanager
@@ -55,17 +53,11 @@ async def run_codex_request(
     logger: logging.Logger,
     typing_cm: Any | None = None,
     exec_runner: ExecRunner = run_codex_exec,
-    request_id: str | None = None,
-    on_started: RequestLifecycleFn | None = None,
-    on_finished: RequestLifecycleFn | None = None,
 ) -> None:
     acquired_lock = await lock_try_acquire(thread_key)
     if acquired_lock is None:
         await send_text(lock_busy_message)
         return
-
-    current_request_id = (request_id or uuid.uuid4().hex[:8]).strip()
-    started = False
 
     async def on_progress(agent_message: str) -> None:
         masked = mask_sensitive_ids(agent_message)
@@ -76,21 +68,6 @@ async def run_codex_request(
     active_typing_cm = typing_cm if typing_cm is not None else _noop_typing()
 
     try:
-        if on_started is not None:
-            try:
-                await on_started(current_request_id)
-            except Exception:
-                logger.warning(
-                    "[%s] failed to mark request start request_id=%s",
-                    log_key,
-                    current_request_id,
-                    exc_info=True,
-                )
-            else:
-                started = True
-
-        await send_text(f"codexジョブを受け付けました。request_id={current_request_id}")
-
         async with active_typing_cm:
             try:
                 result = await exec_runner(
@@ -135,14 +112,4 @@ async def run_codex_request(
 
             await send_text(f"codexジョブが失敗しました。run_id={result.run_id}")
     finally:
-        if started and on_finished is not None:
-            try:
-                await on_finished(current_request_id)
-            except Exception:
-                logger.warning(
-                    "[%s] failed to mark request finish request_id=%s",
-                    log_key,
-                    current_request_id,
-                    exc_info=True,
-                )
         await lock_release(thread_key, acquired_lock)
