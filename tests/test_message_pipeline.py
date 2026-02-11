@@ -60,7 +60,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.join_feature.handle_message.assert_not_called()
 
     async def test_pipeline_stops_when_mention_codex_handler_handles_message(self) -> None:
-        message = self._build_message(content="<@999> codex 状態を確認")
+        message = self._build_message(content="<@999> 状態を確認")
         self.mention_codex_handler = AsyncMock(return_value=True)
         self.pipeline.mention_codex_handler = self.mention_codex_handler
         self.link_feature.handle_message = AsyncMock(return_value=False)
