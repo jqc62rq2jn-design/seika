@@ -108,6 +108,7 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `SEIKA_CODEX_EXEC_MAX_REPLY_CHARS` (default: `1800`, max: `1900`)
 - `SEIKA_CODEX_EXEC_PUBLIC` (`true`/`false`, default: `true`)
 - `SEIKA_CODEX_EXEC_THREAD_STATE_PATH` (default: `data/codex_exec_threads.json`)
+- `SEIKA_CODEX_RESTART_NOTICE_PATH` (default: `data/codex_inflight_requests.json`)
 
 `/seika codex` を使うホストでは、`codex login status` が `Logged in using ChatGPT` になるように
 事前ログインしてください。
@@ -140,6 +141,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `/seika pause <join|starter|x_feed>`: 指定機能を停止
 - `/seika resume <join|starter|x_feed>`: 指定機能を再開
 - `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（`agent_message` を都度リアルタイム送信、返信内の機密情報は自動マスク）
+  - 受付時に `request_id` を返し、再起動/停止で中断した実行は起動後にフォローアップ通知
 - `@seika <prompt>`: 上記 `/seika codex` と同等の実行仕様で起動（後方互換として `@seika codex <prompt>` も可）
   - 例: Discord Snowflake ID、メールアドレス、IPアドレス、APIキー/トークン、password/secret、秘密鍵ブロック
 
