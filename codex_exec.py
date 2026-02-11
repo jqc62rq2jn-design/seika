@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shlex
 import tempfile
 import uuid
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ class CodexExecResult:
     ok: bool
     final_message: str
     progress_message_count: int
+    progress_agent_message_count: int
     return_code: int
     timed_out: bool
 
@@ -137,34 +139,96 @@ def _write_thread_id(path: Path, thread_key: str, thread_id: str) -> None:
     _save_thread_state(path, state)
 
 
-def _parse_json_event_line(line: str) -> tuple[str, str]:
+def _command_preview(value: object) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, list):
+        parts: list[str] = []
+        for item in value:
+            if isinstance(item, str):
+                parts.append(item)
+            else:
+                parts.append(str(item))
+        return shlex.join(parts).strip()
+    return ""
+
+
+def _find_command_candidate(payload: object) -> str:
+    if isinstance(payload, dict):
+        for key in ("command", "cmd", "argv", "args"):
+            value = payload.get(key)
+            preview = _command_preview(value)
+            if preview:
+                return preview
+        for key in (
+            "input",
+            "arguments",
+            "params",
+            "call",
+            "tool_input",
+            "metadata",
+            "payload",
+            "data",
+        ):
+            preview = _find_command_candidate(payload.get(key))
+            if preview:
+                return preview
+    if isinstance(payload, list):
+        for item in payload:
+            preview = _find_command_candidate(item)
+            if preview:
+                return preview
+    return ""
+
+
+def _parse_json_event_line(line: str) -> tuple[str, str, list[str], int]:
     stripped = line.strip()
     if not stripped:
-        return "", ""
+        return "", "", [], 0
     try:
         payload = json.loads(stripped)
     except json.JSONDecodeError:
-        return "", ""
+        return "", "", [], 0
     if not isinstance(payload, dict):
-        return "", ""
+        return "", "", [], 0
 
     if payload.get("type") == "thread.started":
         raw_thread_id = payload.get("thread_id")
         if isinstance(raw_thread_id, str) and raw_thread_id.strip():
-            return raw_thread_id.strip(), ""
-        return "", ""
+            return raw_thread_id.strip(), "", [], 0
+        return "", "", [], 0
 
-    if payload.get("type") != "item.completed":
-        return "", ""
+    event_type = payload.get("type")
+    if event_type not in {"item.started", "item.completed"}:
+        return "", "", [], 0
+
     item = payload.get("item")
     if not isinstance(item, dict):
-        return "", ""
-    if item.get("type") != "agent_message":
-        return "", ""
-    text = item.get("text")
-    if isinstance(text, str) and text.strip():
-        return "", text.strip()
-    return "", ""
+        return "", "", [], 0
+
+    progress_messages: list[str] = []
+    item_type = item.get("type")
+
+    command_like_types = {
+        "exec_command",
+        "shell_command",
+        "terminal_command",
+        "bash",
+    }
+    if event_type == "item.started" and isinstance(item_type, str):
+        if item_type in command_like_types:
+            command_preview = _find_command_candidate(item)
+            if command_preview:
+                progress_messages.append(f"[command] {command_preview}")
+
+    if event_type == "item.completed" and item_type == "agent_message":
+        text = item.get("text")
+        if isinstance(text, str) and text.strip():
+            body = text.strip()
+            progress_messages.append(body)
+            return "", body, progress_messages, 1
+
+    return "", "", progress_messages, 0
 
 
 async def _run_command(
@@ -174,11 +238,13 @@ async def _run_command(
     timeout_seconds: int,
     on_agent_message: Callable[[str], Awaitable[None]] | None = None,
     logger: logging.Logger | None = None,
-) -> tuple[int, bool, str, str, int]:
+) -> tuple[int, bool, str, str, int, int]:
     timed_out = False
     return_code = 1
     thread_id = ""
     messages: list[str] = []
+    agent_message_count = 0
+    progress_message_count = 0
     active_logger = logger or logging.getLogger(__name__)
     start = asyncio.get_running_loop().time()
 
@@ -210,16 +276,22 @@ async def _run_command(
             if not raw_line:
                 break
             line = raw_line.decode("utf-8", errors="replace")
-            parsed_thread_id, parsed_message = _parse_json_event_line(line)
+            parsed_thread_id, parsed_message, progress_updates, agent_count = _parse_json_event_line(
+                line
+            )
             if parsed_thread_id:
                 thread_id = parsed_thread_id
+            if progress_updates:
+                progress_message_count += len(progress_updates)
+                if on_agent_message is not None:
+                    for progress_update in progress_updates:
+                        try:
+                            await on_agent_message(progress_update)
+                        except Exception:
+                            active_logger.warning("[codex] progress callback failed", exc_info=True)
             if parsed_message:
                 messages.append(parsed_message)
-                if on_agent_message is not None:
-                    try:
-                        await on_agent_message(parsed_message)
-                    except Exception:
-                        active_logger.warning("[codex] progress callback failed", exc_info=True)
+                agent_message_count += agent_count
 
         if not timed_out:
             remaining = float(timeout_seconds) - (asyncio.get_running_loop().time() - start)
@@ -237,7 +309,14 @@ async def _run_command(
                     process.kill()
                     await process.wait()
                     return_code = process.returncode if process.returncode is not None else 124
-    return return_code, timed_out, thread_id, "\n\n".join(messages), len(messages)
+    return (
+        return_code,
+        timed_out,
+        thread_id,
+        "\n\n".join(messages),
+        progress_message_count,
+        agent_message_count,
+    )
 
 
 async def run_codex_exec(
@@ -283,7 +362,14 @@ async def run_codex_exec(
             safe_thread_key,
         )
 
-        return_code, timed_out, thread_id, parsed_message, message_count = await _run_command(
+        (
+            return_code,
+            timed_out,
+            thread_id,
+            parsed_message,
+            message_count,
+            agent_message_count,
+        ) = await _run_command(
             command,
             stderr_path=stderr_path,
             timeout_seconds=normalized_config.timeout_seconds,
@@ -310,7 +396,14 @@ async def run_codex_exec(
                     return_code,
                 )
             command = _build_exec_command(prompt, normalized_config)
-            return_code, timed_out, thread_id, parsed_message, message_count = await _run_command(
+            (
+                return_code,
+                timed_out,
+                thread_id,
+                parsed_message,
+                message_count,
+                agent_message_count,
+            ) = await _run_command(
                 command,
                 stderr_path=stderr_path,
                 timeout_seconds=normalized_config.timeout_seconds,
@@ -330,6 +423,7 @@ async def run_codex_exec(
                 ok=False,
                 final_message=final_message,
                 progress_message_count=message_count,
+                progress_agent_message_count=agent_message_count,
                 return_code=return_code,
                 timed_out=True,
             )
@@ -351,6 +445,7 @@ async def run_codex_exec(
                 ok=False,
                 final_message=final_message,
                 progress_message_count=message_count,
+                progress_agent_message_count=agent_message_count,
                 return_code=return_code,
                 timed_out=False,
             )
@@ -377,6 +472,7 @@ async def run_codex_exec(
             ok=True,
             final_message=final_message,
             progress_message_count=message_count,
+            progress_agent_message_count=agent_message_count,
             return_code=return_code,
             timed_out=False,
         )
