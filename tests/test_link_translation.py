@@ -10,6 +10,9 @@ APPLE_SONG_URL = "https://music.apple.com/us/album/sample-track/123456789?i=9876
 APPLE_JP_SONG_URL = "https://music.apple.com/jp/album/sample-track/123456789?i=987654321"
 APPLE_SONG_PATH_URL = "https://music.apple.com/us/song/sample-track/987654321"
 APPLE_ALBUM_URL = "https://music.apple.com/us/album/sample-track/123456789"
+SPOTIFY_TRACK_URL = "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"
+SPOTIFY_INTL_TRACK_URL = "https://open.spotify.com/intl-jp/track/4uLU6hMCjMI75M1A2tKUQC"
+SPOTIFY_ALBUM_URL = "https://open.spotify.com/album/2WT1pbYjLJciAR26yMebkH"
 
 
 class ExtractAppleMusicUrlsTests(unittest.TestCase):
@@ -23,6 +26,19 @@ class ExtractAppleMusicUrlsTests(unittest.TestCase):
         urls = link_translation.extract_apple_music_urls(text)
 
         self.assertEqual(urls, [APPLE_SONG_URL, APPLE_SONG_PATH_URL])
+
+
+class ExtractSpotifyUrlsTests(unittest.TestCase):
+    def test_extract_urls_with_trailing_punctuation_and_dedup(self) -> None:
+        text = (
+            f"listen {SPOTIFY_TRACK_URL}! and again {SPOTIFY_TRACK_URL} "
+            "plus https://example.com/a?b=1 and "
+            f"{SPOTIFY_INTL_TRACK_URL}。"
+        )
+
+        urls = link_translation.extract_spotify_urls(text)
+
+        self.assertEqual(urls, [SPOTIFY_TRACK_URL, SPOTIFY_INTL_TRACK_URL])
 
 
 class TranslateMessageTextTests(unittest.IsolatedAsyncioTestCase):
@@ -46,6 +62,39 @@ class TranslateMessageTextTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, "multiple_apple_links")
         self.assertEqual(result.apple_url_count, 2)
         self.assertIsNone(result.spotify_url)
+
+    async def test_spotify_link_calls_translate_spotify_url(self) -> None:
+        translated = link_translation.LinkTranslationResult(
+            status="converted",
+            apple_url_count=1,
+            apple_url=SPOTIFY_TRACK_URL,
+            spotify_url=None,
+            apple_music_url=APPLE_SONG_URL,
+            error_detail=None,
+        )
+        with patch(
+            "link_translation.translate_spotify_url",
+            new=AsyncMock(return_value=translated),
+        ) as mock_translate_spotify_url:
+            result = await link_translation.translate_message_text(SPOTIFY_TRACK_URL)
+
+        mock_translate_spotify_url.assert_awaited_once_with(
+            SPOTIFY_TRACK_URL,
+            timeout_seconds=6.0,
+        )
+        self.assertEqual(result.status, "converted")
+        self.assertEqual(result.apple_music_url, APPLE_SONG_URL)
+
+    async def test_mixed_links_returns_multiple_status(self) -> None:
+        text = f"{APPLE_SONG_URL} and {SPOTIFY_TRACK_URL}"
+        with patch("link_translation.translate_apple_url", new=AsyncMock()) as mock_apple:
+            with patch("link_translation.translate_spotify_url", new=AsyncMock()) as mock_spotify:
+                result = await link_translation.translate_message_text(text)
+
+        mock_apple.assert_not_called()
+        mock_spotify.assert_not_called()
+        self.assertEqual(result.status, "multiple_apple_links")
+        self.assertEqual(result.apple_url_count, 2)
 
     async def test_unsupported_single_link(self) -> None:
         result = await link_translation.translate_message_text(APPLE_ALBUM_URL)
@@ -333,6 +382,97 @@ class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(result.error_detail)
 
 
+class TranslateSpotifyUrlTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unsupported_spotify_link(self) -> None:
+        result = await link_translation.translate_spotify_url(SPOTIFY_ALBUM_URL)
+
+        self.assertEqual(result.status, "unsupported_spotify_link")
+        self.assertEqual(result.apple_url, SPOTIFY_ALBUM_URL)
+        self.assertIsNone(result.apple_music_url)
+
+    async def test_converted_success(self) -> None:
+        payload = {
+            "linksByPlatform": {
+                "appleMusic": {"url": APPLE_SONG_URL},
+            }
+        }
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(return_value=(200, payload)),
+        ):
+            result = await link_translation.translate_spotify_url(SPOTIFY_TRACK_URL)
+
+        self.assertEqual(result.status, "converted")
+        self.assertEqual(result.apple_music_url, APPLE_SONG_URL)
+        self.assertEqual(result.apple_url, SPOTIFY_TRACK_URL)
+
+    async def test_country_fallback_when_primary_apple_music_missing(self) -> None:
+        first_payload = {
+            "linksByPlatform": {
+                "spotify": {"url": SPOTIFY_INTL_TRACK_URL},
+            }
+        }
+        second_payload = {
+            "linksByPlatform": {
+                "appleMusic": {"url": APPLE_JP_SONG_URL},
+            }
+        }
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(side_effect=[(200, first_payload), (200, second_payload)]),
+        ) as mock_fetch:
+            result = await link_translation.translate_spotify_url(SPOTIFY_INTL_TRACK_URL)
+
+        self.assertEqual(result.status, "converted")
+        self.assertEqual(result.apple_music_url, APPLE_JP_SONG_URL)
+        self.assertEqual(mock_fetch.await_count, 2)
+        self.assertIsNone(mock_fetch.await_args_list[0].kwargs.get("user_country"))
+        self.assertEqual(mock_fetch.await_args_list[1].kwargs.get("user_country"), "JP")
+
+    async def test_apple_music_not_found(self) -> None:
+        payload = {
+            "linksByPlatform": {
+                "spotify": {"url": SPOTIFY_TRACK_URL},
+            }
+        }
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(return_value=(200, payload)),
+        ):
+            result = await link_translation.translate_spotify_url(SPOTIFY_TRACK_URL)
+
+        self.assertEqual(result.status, "apple_music_not_found")
+        self.assertIsNone(result.apple_music_url)
+
+    async def test_network_timeout_retries_once_and_recovers(self) -> None:
+        payload = {
+            "linksByPlatform": {
+                "appleMusic": {"url": APPLE_SONG_URL},
+            }
+        }
+        with patch("link_translation.asyncio.sleep", new=AsyncMock()) as mock_sleep:
+            with patch(
+                "link_translation._fetch_song_link_json",
+                new=AsyncMock(
+                    side_effect=[
+                        link_translation.SongLinkNetworkError(
+                            "timeout",
+                            "song.link request failed: timed out",
+                        ),
+                        (200, payload),
+                    ]
+                ),
+            ) as mock_fetch:
+                result = await link_translation.translate_spotify_url(SPOTIFY_TRACK_URL)
+
+        self.assertEqual(result.status, "converted")
+        self.assertEqual(result.apple_music_url, APPLE_SONG_URL)
+        self.assertEqual(mock_fetch.await_count, 2)
+        self.assertIsNone(mock_fetch.await_args_list[0].kwargs.get("user_country"))
+        self.assertIsNone(mock_fetch.await_args_list[1].kwargs.get("user_country"))
+        mock_sleep.assert_awaited_once()
+
+
 class SendTranslationMessageTests(unittest.IsolatedAsyncioTestCase):
     async def test_send_translation_message_posts_to_channel_send(self) -> None:
         channel = AsyncMock()
@@ -381,6 +521,24 @@ class SendTranslationMessageTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(sent)
         channel.send.assert_awaited_once_with("https://music.youtube.com/watch?v=abc123")
+        channel.reply.assert_not_called()
+
+    async def test_send_translation_message_uses_apple_music_when_spotify_missing(self) -> None:
+        channel = AsyncMock()
+        result = link_translation.LinkTranslationResult(
+            status="converted",
+            apple_url_count=1,
+            apple_url=SPOTIFY_TRACK_URL,
+            spotify_url=None,
+            apple_music_url=APPLE_SONG_URL,
+            error_detail=None,
+            youtube_music_url=None,
+        )
+
+        sent = await link_translation.send_translation_message(channel, result)
+
+        self.assertTrue(sent)
+        channel.send.assert_awaited_once_with(APPLE_SONG_URL)
         channel.reply.assert_not_called()
 
 
