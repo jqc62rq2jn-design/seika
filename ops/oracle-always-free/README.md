@@ -12,6 +12,8 @@
 - `bootstrap_vm.sh`: VM 側セットアップ（Python依存 + Playwright）
 - `install_systemd.sh`: `seika.service` のインストール
 - `seika.service`: systemd ユニットテンプレート
+- `install_systemd_active_standby.sh`: `seika-active.service` / `seika-standby.service` のインストール（standby は停止状態）
+- `seika-instance.service`: active/standby 用 systemd ユニットテンプレート
 - `prepare_x_login.sh`: `x_feed.py --prepare-login` 実行ヘルパー
 - `run_unit_tests.sh`: VM 上で venv 固定のユニットテスト実行
 - `acceptance_tests.sh`: 受け入れ確認コマンド
@@ -81,9 +83,23 @@ codex login status
 ./ops/oracle-always-free/install_systemd.sh
 ```
 
+active/standby の器だけ先に作る場合は次を実行してください（`seika-active` を起動し、`seika-standby` は停止のまま維持）。
+
+```bash
+./ops/oracle-always-free/install_systemd_active_standby.sh
+```
+
 8. 受け入れ確認
 
 ```bash
 ./ops/oracle-always-free/acceptance_tests.sh
 journalctl -u seika -f
+```
+
+active/standby 構成の確認例:
+
+```bash
+systemctl status seika-active --no-pager
+systemctl status seika-standby --no-pager
+journalctl -u seika-active -f
 ```
