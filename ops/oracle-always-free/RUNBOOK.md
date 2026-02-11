@@ -54,14 +54,25 @@ codex login
 ### 1-5. サービス再起動
 
 ```bash
-sudo systemctl restart seika
-sudo systemctl status seika --no-pager
+sudo systemctl restart seika-active
+sudo systemctl status seika-active --no-pager
+sudo systemctl status seika-standby --no-pager
 ```
 
-active/standby 構成を使う場合は `seika-active` を対象にします。
+- active/standby 運用では `seika.service` は使用しません（`install_systemd_active_standby.sh` 実行時に mask されます）。
+
+### 1-5-1. active/standby の手動切替（必要時のみ）
 
 ```bash
-sudo systemctl restart seika-active
+# active -> standby
+sudo systemctl stop seika-active
+sudo systemctl start seika-standby
+sudo systemctl status seika-active --no-pager
+sudo systemctl status seika-standby --no-pager
+
+# standby -> active
+sudo systemctl stop seika-standby
+sudo systemctl start seika-active
 sudo systemctl status seika-active --no-pager
 sudo systemctl status seika-standby --no-pager
 ```
@@ -69,9 +80,9 @@ sudo systemctl status seika-standby --no-pager
 ### 1-6. ログ確認
 
 ```bash
-journalctl -u seika -n 200 --no-pager
-journalctl -u seika -n 200 --no-pager | grep -E 'ERROR|WARNING'
-journalctl -u seika -n 300 --no-pager | grep -E '\[(join|starter|x_feed|command)\]'
+journalctl -u seika-active -n 200 --no-pager
+journalctl -u seika-active -n 200 --no-pager | grep -E 'ERROR|WARNING'
+journalctl -u seika-active -n 300 --no-pager | grep -E '\[(join|starter|x_feed|command)\]'
 ```
 
 - ログは `[time][seika] LEVEL: ...` 形式で出力されます。
@@ -91,16 +102,17 @@ cd /Users/tamakuwa/seika
 ### 2-1. 稼働確認
 
 ```bash
-sudo systemctl is-active seika
-sudo systemctl status seika --no-pager
+sudo systemctl is-active seika-active
+sudo systemctl status seika-active --no-pager
+sudo systemctl status seika-standby --no-pager
 ```
 
 ### 2-2. まず再起動
 
 ```bash
-sudo systemctl restart seika
+sudo systemctl restart seika-active
 sleep 5
-sudo systemctl status seika --no-pager
+sudo systemctl status seika-active --no-pager
 ```
 
 ### 2-3. ユニットテストで依存崩れを確認
@@ -117,7 +129,7 @@ cd /home/ubuntu/seika
 ```bash
 cd /home/ubuntu/seika
 ./ops/oracle-always-free/prepare_x_login.sh
-sudo systemctl restart seika
+sudo systemctl restart seika-active
 ```
 
 ### 2-5. 受け入れ確認
@@ -214,14 +226,14 @@ cd /home/ubuntu/seika
 
 - コマンドはブラウザ操作前提です（GUI セッションが必要）
 - ログイン完了後に Enter を押してセッションを保存
-- 完了後に `sudo systemctl restart seika` で反映
+- 完了後に `sudo systemctl restart seika-active` で反映
 
 ---
 
 ## 受け入れ基準（実運用）
 
 1. `./ops/oracle-always-free/run_unit_tests.sh` が成功する
-2. `systemctl restart seika` 後に `active (running)` を維持
+2. `systemctl restart seika-active` 後に `active (running)` を維持
 3. `RUN_CRASH_TEST=1 ./ops/oracle-always-free/acceptance_tests.sh` で自動復旧
 4. VM 再起動後 5 分以内に Discord でオンライン化
 5. `x_feed` の新規投稿通知が 1 件以上通る

@@ -35,12 +35,9 @@ sudo systemctl daemon-reload
 
 # Migrate from legacy single service if present.
 if systemctl list-unit-files | grep -q '^seika\.service'; then
-  if systemctl is-active --quiet "${LEGACY_SERVICE}"; then
-    sudo systemctl stop "${LEGACY_SERVICE}"
-  fi
-  if systemctl is-enabled --quiet "${LEGACY_SERVICE}"; then
-    sudo systemctl disable "${LEGACY_SERVICE}"
-  fi
+  sudo systemctl disable --now "${LEGACY_SERVICE}" || true
+  # Prevent accidental legacy unit restart during active/standby operation.
+  sudo systemctl mask "${LEGACY_SERVICE}" || true
 fi
 
 sudo systemctl enable --now "${ACTIVE_SERVICE}"
@@ -53,4 +50,5 @@ echo "Installed: /etc/systemd/system/${ACTIVE_SERVICE}.service"
 echo "Installed: /etc/systemd/system/${STANDBY_SERVICE}.service"
 echo "Active started: ${ACTIVE_SERVICE}"
 echo "Standby is installed but not started: ${STANDBY_SERVICE}"
+echo "Legacy single unit masked: ${LEGACY_SERVICE}"
 echo "Logs: journalctl -u ${ACTIVE_SERVICE} -f"

@@ -19,6 +19,7 @@ from codex_exec import CodexExecConfig, run_codex_exec
 from seika_leader_controller import SeikaLeaderController
 from seika_leader_lock import SeikaLeaderLock
 from seika_leader_policy import normalize_instance_role, resolve_leader_eligibility
+from seika_runtime_policy import should_start_codex_worker
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
 from features.starter_feature import StarterFeature
@@ -699,6 +700,16 @@ async def starter_loop() -> None:
 
 
 async def _start_leader_runtime() -> None:
+    global codex_worker_task
+    if should_start_codex_worker(
+        leader=leader_controller.is_leader,
+        worker_enabled=codex_worker_enabled,
+    ) and (codex_worker_task is None or codex_worker_task.done()):
+        codex_worker_task = asyncio.create_task(
+            _codex_worker_loop(),
+            name="seika-codex-worker",
+        )
+
     await starter_feature.seed_last_human_activity()
     if state.starter_loop_task is None or state.starter_loop_task.done():
         state.starter_loop_task = asyncio.create_task(starter_loop(), name="seika-starter-loop")
@@ -749,7 +760,7 @@ async def _leader_probe_loop() -> None:
 
 @client.event
 async def on_ready() -> None:
-    global commands_synced, leader_probe_task, codex_worker_task
+    global commands_synced, leader_probe_task
 
     logger.info(
         "[leader] role=%s eligible=%s leader_lock=%s leader_path=%s",
@@ -812,13 +823,9 @@ async def on_ready() -> None:
             logger.info("[command] synced global_commands count=%s", len(synced))
         commands_synced = True
 
-    if codex_worker_task is None or codex_worker_task.done():
-        codex_worker_task = asyncio.create_task(
-            _codex_worker_loop(),
-            name="seika-codex-worker",
-        )
-
     if not leader_controller.is_leader:
+        if codex_worker_enabled:
+            logger.info("[codex_worker] standby instance: worker startup skipped")
         logger.info("[leader] standby instance: starter/x_feed startup skipped")
         if not leader_eligible:
             logger.info("[leader] promotion disabled for role=%s", instance_role)
