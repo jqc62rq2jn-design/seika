@@ -107,6 +107,68 @@ def _feature_state_text(feature: str) -> str:
     return "paused" if state.feature_paused.get(feature, False) else "running"
 
 
+async def _handle_dm_codex_message(message: discord.Message) -> None:
+    if not _is_operator(message.author.id):
+        logger.warning("[dm_codex] denied user_id=%s", message.author.id)
+        await message.channel.send("このDMでのcodex実行は運用者ユーザーのみ利用できます。")
+        return
+
+    if not config.codex_exec_enabled:
+        await message.channel.send("codex実行は無効化されています。")
+        return
+
+    prompt = message.content.strip()
+    if not prompt:
+        await message.channel.send("指示が空です。Codexへ渡す内容をテキストで送ってください。")
+        return
+
+    if len(prompt) > config.codex_exec_max_prompt_chars:
+        await message.channel.send(
+            f"指示が長すぎます。{config.codex_exec_max_prompt_chars}文字以内で送ってください。"
+        )
+        return
+
+    if codex_exec_lock.locked():
+        await message.channel.send("現在ほかのcodexジョブを実行中です。完了後に再実行してください。")
+        return
+
+    async with codex_exec_lock:
+        try:
+            result = await run_codex_exec(
+                prompt=prompt,
+                config=codex_exec_config,
+                thread_key=f"user:{message.author.id}",
+                logger=logger,
+            )
+        except Exception:
+            logger.exception("[dm_codex] crashed user_id=%s", message.author.id)
+            await message.channel.send("codexジョブの実行に失敗しました。")
+            return
+
+    if result.ok:
+        logger.info(
+            "[dm_codex] completed run_id=%s user_id=%s chars=%s",
+            result.run_id,
+            message.author.id,
+            len(result.final_message),
+        )
+        await message.channel.send(mask_sensitive_ids(result.final_message))
+        return
+
+    logger.warning(
+        "[dm_codex] failed run_id=%s user_id=%s code=%s timeout=%s",
+        result.run_id,
+        message.author.id,
+        result.return_code,
+        result.timed_out,
+    )
+    if result.timed_out:
+        await message.channel.send(f"codexジョブがタイムアウトしました。run_id={result.run_id}")
+        return
+
+    await message.channel.send(f"codexジョブが失敗しました。run_id={result.run_id}")
+
+
 async def _pause_feature(feature: str) -> None:
     state.feature_paused[feature] = True
     if feature == "x_feed":
@@ -282,6 +344,7 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
 
 
 tree.add_command(seika_group)
+pipeline.dm_codex_handler = _handle_dm_codex_message
 
 
 async def starter_loop() -> None:

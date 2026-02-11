@@ -17,12 +17,14 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.join_feature = SimpleNamespace(handle_message=AsyncMock())
         self.starter_feature = SimpleNamespace(maybe_start=AsyncMock())
         self.link_feature = SimpleNamespace(handle_message=AsyncMock())
+        self.dm_codex_handler = AsyncMock()
         self.pipeline = MessagePipeline(
             config=self.config,
             state=self.state,
             join_feature=self.join_feature,  # type: ignore[arg-type]
             starter_feature=self.starter_feature,  # type: ignore[arg-type]
             link_translation_feature=self.link_feature,  # type: ignore[arg-type]
+            dm_codex_handler=self.dm_codex_handler,
         )
 
     def _build_message(self, *, content: str = "hello world") -> SimpleNamespace:
@@ -34,6 +36,25 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
             content=content,
             attachments=[],
         )
+
+    def _build_dm_message(self, *, content: str = "deploy先を見て") -> SimpleNamespace:
+        return SimpleNamespace(
+            author=SimpleNamespace(bot=False, id=10, display_name="alice"),
+            guild=None,
+            channel=SimpleNamespace(id=999),
+            created_at=dt.datetime.now(dt.timezone.utc),
+            content=content,
+            attachments=[],
+        )
+
+    async def test_pipeline_routes_dm_to_codex_handler(self) -> None:
+        message = self._build_dm_message(content="デプロイ先の設定を確認して")
+        self.link_feature.handle_message = AsyncMock(return_value=False)
+
+        await self.pipeline.handle_message(message)
+
+        self.dm_codex_handler.assert_awaited_once_with(message)
+        self.join_feature.handle_message.assert_not_called()
 
     async def test_pipeline_stops_when_link_feature_handles_message(self) -> None:
         message = self._build_message()

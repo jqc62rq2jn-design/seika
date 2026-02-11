@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
+
 import discord
 
 from features.common import in_target_scope, is_low_signal, normalize_text
@@ -19,15 +21,21 @@ class MessagePipeline:
         join_feature: JoinFeature,
         starter_feature: StarterFeature,
         link_translation_feature: LinkTranslationFeature,
+        dm_codex_handler: Callable[[discord.Message], Awaitable[None]] | None = None,
     ) -> None:
         self.config = config
         self.state = state
         self.join_feature = join_feature
         self.starter_feature = starter_feature
         self.link_translation_feature = link_translation_feature
+        self.dm_codex_handler = dm_codex_handler
 
     async def handle_message(self, message: discord.Message) -> None:
         if message.author.bot:
+            return
+        if message.guild is None:
+            if self.dm_codex_handler is not None:
+                await self.dm_codex_handler(message)
             return
         if not in_target_scope(self.config, message):
             return
