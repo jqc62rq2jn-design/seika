@@ -44,11 +44,18 @@ class CodexJobQueue:
                     attempts INTEGER NOT NULL DEFAULT 0,
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL,
+                    final_report_sent_at REAL,
                     worker_id TEXT,
                     last_error TEXT
                 )
                 """
             )
+            columns = {
+                str(row["name"])
+                for row in conn.execute("PRAGMA table_info(codex_jobs)").fetchall()
+            }
+            if "final_report_sent_at" not in columns:
+                conn.execute("ALTER TABLE codex_jobs ADD COLUMN final_report_sent_at REAL")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_codex_jobs_status_created "
                 "ON codex_jobs(status, created_at)"
@@ -74,8 +81,8 @@ class CodexJobQueue:
                 """
                 INSERT INTO codex_jobs (
                     job_id, source, user_id, channel_id, prompt, thread_key,
-                    status, attempts, created_at, updated_at, worker_id, last_error
-                ) VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, NULL, NULL)
+                    status, attempts, created_at, updated_at, final_report_sent_at, worker_id, last_error
+                ) VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, NULL, NULL, NULL)
                 """,
                 (job_id, source, user_id, channel_id, prompt, thread_key, now, now),
             )
@@ -181,3 +188,15 @@ class CodexJobQueue:
                 (time.time(), error_text[:500], job_id, worker_id),
             )
 
+    def try_mark_final_report_sent(self, *, job_id: str) -> bool:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE codex_jobs
+                SET final_report_sent_at = ?
+                WHERE job_id = ?
+                  AND final_report_sent_at IS NULL
+                """,
+                (time.time(), job_id),
+            )
+            return conn.total_changes > 0

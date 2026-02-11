@@ -87,3 +87,50 @@ class CodexJobQueueTests(unittest.TestCase):
             assert reclaimed is not None
             self.assertEqual(reclaimed.job_id, first.job_id)
             self.assertEqual(reclaimed.attempts, 2)
+
+    def test_try_mark_final_report_sent_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            queue = CodexJobQueue(str(Path(tmpdir) / "jobs.sqlite3"))
+            job_id = queue.enqueue(
+                source="mention",
+                user_id=1,
+                channel_id=100,
+                prompt="hello",
+                thread_key="channel:100",
+            )
+
+            self.assertTrue(queue.try_mark_final_report_sent(job_id=job_id))
+            self.assertFalse(queue.try_mark_final_report_sent(job_id=job_id))
+
+    def test_init_db_adds_missing_final_report_sent_column(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "jobs.sqlite3"
+            with sqlite3.connect(str(db_path)) as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE codex_jobs (
+                        job_id TEXT PRIMARY KEY,
+                        source TEXT NOT NULL,
+                        user_id INTEGER NOT NULL,
+                        channel_id INTEGER NOT NULL,
+                        prompt TEXT NOT NULL,
+                        thread_key TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        created_at REAL NOT NULL,
+                        updated_at REAL NOT NULL,
+                        worker_id TEXT,
+                        last_error TEXT
+                    )
+                    """
+                )
+
+            queue = CodexJobQueue(str(db_path))
+            job_id = queue.enqueue(
+                source="mention",
+                user_id=1,
+                channel_id=100,
+                prompt="hello",
+                thread_key="channel:100",
+            )
+            self.assertTrue(queue.try_mark_final_report_sent(job_id=job_id))
