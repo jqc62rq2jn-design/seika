@@ -93,7 +93,7 @@ active/standby の器だけ先に作る場合は次を実行してください�
 
 ```bash
 ./ops/oracle-always-free/acceptance_tests.sh
-journalctl -u seika -f
+journalctl -u seika-active -f
 ```
 
 active/standby 構成の確認例:
