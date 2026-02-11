@@ -82,7 +82,7 @@ codex_exec_config = CodexExecConfig(
     thread_state_path=config.codex_exec_thread_state_path,
 )
 codex_exec_locks = ThreadScopedLockManager()
-codex_restart_notifier = CodexRestartNotifier(config.codex_restart_notice_path)
+codex_restart_notifier = CodexRestartNotifier(getattr(config, "codex_restart_notice_path", first_env("SEIKA_CODEX_RESTART_NOTICE_PATH", default="data/codex_restart_notices.json")))
 commands_synced = False
 x_feed_lock_path = Path(first_env("X_FEED_LOCK_PATH", default=".x_feed.lock"))
 
