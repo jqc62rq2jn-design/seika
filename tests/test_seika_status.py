@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from seika_status import build_status_lines, detect_x_feed_lock_state, summarize_ids
+
+
+class SeikaStatusTests(unittest.TestCase):
+    def test_summarize_ids_compacts_long_lists(self) -> None:
+        summary = summarize_ids({1, 2, 3, 4, 5, 6}, max_items=3)
+        self.assertEqual(summary, "1,2,3,...(+3)")
+
+    def test_detect_x_feed_lock_state_reports_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lock_path = Path(tmp_dir) / ".x_feed.lock"
+            self.assertEqual(detect_x_feed_lock_state(lock_path), "absent")
+
+    def test_detect_x_feed_lock_state_reports_stale_pid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lock_path = Path(tmp_dir) / ".x_feed.lock"
+            lock_path.write_text("pid=999999\n", encoding="utf-8")
+            self.assertEqual(detect_x_feed_lock_state(lock_path), "stale(pid=999999)")
+
+    def test_build_status_lines_includes_verbose_details(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lock_path = Path(tmp_dir) / ".x_feed.lock"
+            lines = build_status_lines(
+                join_state="running",
+                starter_state="paused",
+                x_feed_state="running",
+                x_feed_started=True,
+                x_feed_enabled=True,
+                tokens_today=100,
+                token_budget=1200,
+                operator_user_ids={3, 1},
+                target_channel_ids={20, 10},
+                codex_enabled=True,
+                codex_public=False,
+                codex_sandbox="workspace-write",
+                codex_timeout_seconds=120,
+                codex_locked_keys=2,
+                starter_check_interval_seconds=60,
+                x_feed_lock_path=lock_path,
+                verbose=True,
+            )
+        text = "\n".join(lines)
+        self.assertIn("channels: 2 [10,20]", text)
+        self.assertIn("codex: enabled=True public=False sandbox=workspace-write timeout=120s", text)
+        self.assertIn("starter_check_interval: 60s", text)
+        self.assertIn("x_feed_lock_path:", text)
+        self.assertIn("operators_verbose: 1,3", text)
+
