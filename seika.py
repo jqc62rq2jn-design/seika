@@ -8,6 +8,7 @@ from discord import app_commands
 from openai import AsyncOpenAI
 
 from codex_lock_manager import ThreadScopedLockManager
+from seika_doctor import generate_doctor_checks
 from codex_exec import CodexExecConfig, run_codex_exec
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
@@ -404,6 +405,33 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
         )
     finally:
         await codex_exec_locks.release(thread_key, acquired_lock)
+
+
+@seika_group.command(name="doctor", description="設定・依存関係を自己診断")
+async def seika_doctor(interaction: discord.Interaction) -> None:
+    if not await _ensure_operator(interaction):
+        return
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    checks = await asyncio.to_thread(
+        generate_doctor_checks,
+        config,
+        x_feed_started=x_feed_service.started,
+    )
+    error_count = sum(1 for check in checks if check.level == "ERROR")
+    warn_count = sum(1 for check in checks if check.level == "WARN")
+    ok_count = sum(1 for check in checks if check.level == "OK")
+
+    lines = [
+        f"[{check.level}] {check.name}: {mask_sensitive_ids(check.detail)}"
+        for check in checks
+    ]
+    lines.append(f"summary: OK={ok_count} WARN={warn_count} ERROR={error_count}")
+
+    message = "\n".join(lines)
+    chunks = _split_discord_message(message, 1800)
+    for chunk in chunks:
+        await interaction.followup.send(chunk, ephemeral=True)
 
 
 tree.add_command(seika_group)
