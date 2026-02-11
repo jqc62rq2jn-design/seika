@@ -32,17 +32,11 @@ class CodexExecResult:
     timed_out: bool
 
 
-def _normalize_reply(text: str, max_chars: int) -> str:
+def _normalize_reply(text: str) -> str:
     body = (text or "").strip()
     if not body:
         body = "Codexからの最終メッセージが空でした。"
-
-    if max_chars <= 0 or len(body) <= max_chars:
-        return body
-
-    suffix = "\n...(truncated)"
-    limit = max(0, max_chars - len(suffix))
-    return body[:limit].rstrip() + suffix
+    return body
 
 
 def _read_text(path: Path) -> str:
@@ -143,7 +137,7 @@ def _write_thread_id(path: Path, thread_key: str, thread_id: str) -> None:
 
 def _parse_json_events(stdout_path: Path) -> tuple[str, str]:
     thread_id = ""
-    final_message = ""
+    messages: list[str] = []
     for line in _read_text(stdout_path).splitlines():
         line = line.strip()
         if not line:
@@ -170,8 +164,8 @@ def _parse_json_events(stdout_path: Path) -> tuple[str, str]:
             continue
         text = item.get("text")
         if isinstance(text, str) and text.strip():
-            final_message = text.strip()
-    return thread_id, final_message
+            messages.append(text.strip())
+    return thread_id, "\n\n".join(messages)
 
 
 async def _run_command(
@@ -214,7 +208,6 @@ async def run_codex_exec(
     run_id = uuid.uuid4().hex[:8]
     sandbox = config.sandbox if config.sandbox in VALID_SANDBOX_MODES else "read-only"
     safe_timeout = max(1, config.timeout_seconds)
-    safe_reply_chars = max(100, min(1900, config.max_reply_chars))
     thread_state_path = Path(config.thread_state_path).expanduser()
 
     normalized_config = CodexExecConfig(
@@ -222,7 +215,7 @@ async def run_codex_exec(
         sandbox=sandbox,
         model=config.model,
         timeout_seconds=safe_timeout,
-        max_reply_chars=safe_reply_chars,
+        max_reply_chars=max(100, min(1900, config.max_reply_chars)),
         thread_state_path=str(thread_state_path),
     )
 
@@ -285,7 +278,7 @@ async def run_codex_exec(
         if not thread_id and known_thread_id:
             thread_id = known_thread_id
 
-        final_message = _normalize_reply(parsed_message, normalized_config.max_reply_chars)
+        final_message = _normalize_reply(parsed_message)
 
         if timed_out:
             active_logger.warning("[codex] timeout run_id=%s timeout=%ss", run_id, safe_timeout)
