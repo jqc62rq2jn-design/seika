@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import logging
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from codex_exec import CodexExecConfig, CodexExecResult
 from codex_request import run_codex_request, validate_codex_prompt
@@ -37,6 +39,10 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(prompt)
         self.assertIn("prompt が長すぎます。", error or "")
 
+    @staticmethod
+    def _uuid_stub() -> SimpleNamespace:
+        return SimpleNamespace(hex="00000000deadbeef")
+
     async def test_run_codex_request_sends_busy_message_when_locked(self) -> None:
         sent: list[str] = []
         released: list[tuple[str, object]] = []
@@ -50,22 +56,23 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
         async def release(key: str, lock: object) -> None:
             released.append((key, lock))
 
-        await run_codex_request(
-            log_key="test",
-            user_id=1,
-            prompt="hello",
-            thread_key="channel:1",
-            lock_busy_message="busy",
-            send_text=send_text,
-            split_message=lambda text, _: [text],
-            max_reply_chars=1800,
-            lock_try_acquire=try_acquire,
-            lock_release=release,
-            exec_config=self.config,
-            logger=self.logger,
-        )
+        with patch("codex_request.uuid.uuid4", side_effect=self._uuid_stub):
+            await run_codex_request(
+                log_key="test",
+                user_id=1,
+                prompt="hello",
+                thread_key="channel:1",
+                lock_busy_message="busy",
+                send_text=send_text,
+                split_message=lambda text, _: [text],
+                max_reply_chars=1800,
+                lock_try_acquire=try_acquire,
+                lock_release=release,
+                exec_config=self.config,
+                logger=self.logger,
+            )
 
-        self.assertEqual(sent, ["busy"])
+        self.assertEqual(sent, ["[受付] busy"])
         self.assertEqual(released, [])
 
     async def test_run_codex_request_emits_progress_and_skips_final_fallback(self) -> None:
@@ -95,23 +102,31 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
                 timed_out=False,
             )
 
-        await run_codex_request(
-            log_key="test",
-            user_id=1,
-            prompt="hello",
-            thread_key="channel:1",
-            lock_busy_message="busy",
-            send_text=send_text,
-            split_message=lambda text, _: [text],
-            max_reply_chars=1800,
-            lock_try_acquire=try_acquire,
-            lock_release=release,
-            exec_config=self.config,
-            logger=self.logger,
-            exec_runner=exec_runner,
-        )
+        with patch("codex_request.uuid.uuid4", side_effect=self._uuid_stub):
+            await run_codex_request(
+                log_key="test",
+                user_id=1,
+                prompt="hello",
+                thread_key="channel:1",
+                lock_busy_message="busy",
+                send_text=send_text,
+                split_message=lambda text, _: [text],
+                max_reply_chars=1800,
+                lock_try_acquire=try_acquire,
+                lock_release=release,
+                exec_config=self.config,
+                logger=self.logger,
+                exec_runner=exec_runner,
+            )
 
-        self.assertEqual(sent, ["progress"])
+        self.assertEqual(
+            sent,
+            [
+                "[受付] codexジョブを受け付けました。request_id=00000000",
+                "[途中経過] progress",
+                "[完了報告] codexジョブが完了しました。run_id=run-1",
+            ],
+        )
         self.assertEqual(released, [("channel:1", lock)])
 
     async def test_run_codex_request_sends_final_when_no_progress(self) -> None:
@@ -138,23 +153,30 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
                 timed_out=False,
             )
 
-        await run_codex_request(
-            log_key="test",
-            user_id=1,
-            prompt="hello",
-            thread_key="channel:1",
-            lock_busy_message="busy",
-            send_text=send_text,
-            split_message=lambda text, _: [text],
-            max_reply_chars=1800,
-            lock_try_acquire=try_acquire,
-            lock_release=release,
-            exec_config=self.config,
-            logger=self.logger,
-            exec_runner=exec_runner,
-        )
+        with patch("codex_request.uuid.uuid4", side_effect=self._uuid_stub):
+            await run_codex_request(
+                log_key="test",
+                user_id=1,
+                prompt="hello",
+                thread_key="channel:1",
+                lock_busy_message="busy",
+                send_text=send_text,
+                split_message=lambda text, _: [text],
+                max_reply_chars=1800,
+                lock_try_acquire=try_acquire,
+                lock_release=release,
+                exec_config=self.config,
+                logger=self.logger,
+                exec_runner=exec_runner,
+            )
 
-        self.assertEqual(sent, ["final only"])
+        self.assertEqual(
+            sent,
+            [
+                "[受付] codexジョブを受け付けました。request_id=00000000",
+                "[完了報告] final only",
+            ],
+        )
 
     async def test_run_codex_request_sends_timeout_message(self) -> None:
         sent: list[str] = []
@@ -180,20 +202,79 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
                 timed_out=True,
             )
 
-        await run_codex_request(
-            log_key="test",
-            user_id=1,
-            prompt="hello",
-            thread_key="channel:1",
-            lock_busy_message="busy",
-            send_text=send_text,
-            split_message=lambda text, _: [text],
-            max_reply_chars=1800,
-            lock_try_acquire=try_acquire,
-            lock_release=release,
-            exec_config=self.config,
-            logger=self.logger,
-            exec_runner=exec_runner,
+        with patch("codex_request.uuid.uuid4", side_effect=self._uuid_stub):
+            await run_codex_request(
+                log_key="test",
+                user_id=1,
+                prompt="hello",
+                thread_key="channel:1",
+                lock_busy_message="busy",
+                send_text=send_text,
+                split_message=lambda text, _: [text],
+                max_reply_chars=1800,
+                lock_try_acquire=try_acquire,
+                lock_release=release,
+                exec_config=self.config,
+                logger=self.logger,
+                exec_runner=exec_runner,
+            )
+
+        self.assertEqual(
+            sent,
+            [
+                "[受付] codexジョブを受け付けました。request_id=00000000",
+                "[完了報告] codexジョブがタイムアウトしました。run_id=run-timeout",
+            ],
         )
 
-        self.assertEqual(sent, ["codexジョブがタイムアウトしました。run_id=run-timeout"])
+    async def test_run_codex_request_tags_command_progress(self) -> None:
+        sent: list[str] = []
+        lock = object()
+
+        async def send_text(text: str) -> None:
+            sent.append(text)
+
+        async def try_acquire(_: str) -> object | None:
+            return lock
+
+        async def release(_: str, __: object) -> None:
+            return
+
+        async def exec_runner(**kwargs: object) -> CodexExecResult:
+            on_agent_message = kwargs["on_agent_message"]
+            await on_agent_message("[command] echo hello")
+            return CodexExecResult(
+                run_id="run-cmd",
+                ok=True,
+                final_message="done",
+                progress_message_count=1,
+                progress_agent_message_count=0,
+                return_code=0,
+                timed_out=False,
+            )
+
+        with patch("codex_request.uuid.uuid4", side_effect=self._uuid_stub):
+            await run_codex_request(
+                log_key="test",
+                user_id=1,
+                prompt="hello",
+                thread_key="channel:1",
+                lock_busy_message="busy",
+                send_text=send_text,
+                split_message=lambda text, _: [text],
+                max_reply_chars=1800,
+                lock_try_acquire=try_acquire,
+                lock_release=release,
+                exec_config=self.config,
+                logger=self.logger,
+                exec_runner=exec_runner,
+            )
+
+        self.assertEqual(
+            sent,
+            [
+                "[受付] codexジョブを受け付けました。request_id=00000000",
+                "[コード実行] echo hello",
+                "[完了報告] done",
+            ],
+        )
