@@ -1,0 +1,199 @@
+from __future__ import annotations
+
+import logging
+import unittest
+
+from codex_exec import CodexExecConfig, CodexExecResult
+from codex_request import run_codex_request, validate_codex_prompt
+
+
+class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.config = CodexExecConfig(
+            workspace="/tmp/workspace",
+            sandbox="read-only",
+            model="",
+            timeout_seconds=30,
+            max_reply_chars=1800,
+            thread_state_path="/tmp/threads.json",
+        )
+        self.logger = logging.getLogger("test_codex_request")
+
+    def test_validate_codex_prompt_rejects_empty(self) -> None:
+        prompt, error = validate_codex_prompt(
+            prompt_raw="   ",
+            max_prompt_chars=100,
+            empty_message="empty",
+        )
+        self.assertIsNone(prompt)
+        self.assertEqual(error, "empty")
+
+    def test_validate_codex_prompt_rejects_too_long(self) -> None:
+        prompt, error = validate_codex_prompt(
+            prompt_raw="x" * 6,
+            max_prompt_chars=5,
+            empty_message="empty",
+        )
+        self.assertIsNone(prompt)
+        self.assertIn("prompt が長すぎます。", error or "")
+
+    async def test_run_codex_request_sends_busy_message_when_locked(self) -> None:
+        sent: list[str] = []
+        released: list[tuple[str, object]] = []
+
+        async def send_text(text: str) -> None:
+            sent.append(text)
+
+        async def try_acquire(_: str) -> object | None:
+            return None
+
+        async def release(key: str, lock: object) -> None:
+            released.append((key, lock))
+
+        await run_codex_request(
+            log_key="test",
+            user_id=1,
+            prompt="hello",
+            thread_key="channel:1",
+            lock_busy_message="busy",
+            send_text=send_text,
+            split_message=lambda text, _: [text],
+            max_reply_chars=1800,
+            lock_try_acquire=try_acquire,
+            lock_release=release,
+            exec_config=self.config,
+            logger=self.logger,
+        )
+
+        self.assertEqual(sent, ["busy"])
+        self.assertEqual(released, [])
+
+    async def test_run_codex_request_emits_progress_and_skips_final_fallback(self) -> None:
+        sent: list[str] = []
+        released: list[tuple[str, object]] = []
+        lock = object()
+
+        async def send_text(text: str) -> None:
+            sent.append(text)
+
+        async def try_acquire(_: str) -> object | None:
+            return lock
+
+        async def release(key: str, acquired_lock: object) -> None:
+            released.append((key, acquired_lock))
+
+        async def exec_runner(**kwargs: object) -> CodexExecResult:
+            on_agent_message = kwargs["on_agent_message"]
+            await on_agent_message("progress")
+            return CodexExecResult(
+                run_id="run-1",
+                ok=True,
+                final_message="final",
+                progress_message_count=1,
+                progress_agent_message_count=1,
+                return_code=0,
+                timed_out=False,
+            )
+
+        await run_codex_request(
+            log_key="test",
+            user_id=1,
+            prompt="hello",
+            thread_key="channel:1",
+            lock_busy_message="busy",
+            send_text=send_text,
+            split_message=lambda text, _: [text],
+            max_reply_chars=1800,
+            lock_try_acquire=try_acquire,
+            lock_release=release,
+            exec_config=self.config,
+            logger=self.logger,
+            exec_runner=exec_runner,
+        )
+
+        self.assertEqual(sent, ["progress"])
+        self.assertEqual(released, [("channel:1", lock)])
+
+    async def test_run_codex_request_sends_final_when_no_progress(self) -> None:
+        sent: list[str] = []
+        lock = object()
+
+        async def send_text(text: str) -> None:
+            sent.append(text)
+
+        async def try_acquire(_: str) -> object | None:
+            return lock
+
+        async def release(_: str, __: object) -> None:
+            return
+
+        async def exec_runner(**_: object) -> CodexExecResult:
+            return CodexExecResult(
+                run_id="run-2",
+                ok=True,
+                final_message="final only",
+                progress_message_count=0,
+                progress_agent_message_count=0,
+                return_code=0,
+                timed_out=False,
+            )
+
+        await run_codex_request(
+            log_key="test",
+            user_id=1,
+            prompt="hello",
+            thread_key="channel:1",
+            lock_busy_message="busy",
+            send_text=send_text,
+            split_message=lambda text, _: [text],
+            max_reply_chars=1800,
+            lock_try_acquire=try_acquire,
+            lock_release=release,
+            exec_config=self.config,
+            logger=self.logger,
+            exec_runner=exec_runner,
+        )
+
+        self.assertEqual(sent, ["final only"])
+
+    async def test_run_codex_request_sends_timeout_message(self) -> None:
+        sent: list[str] = []
+        lock = object()
+
+        async def send_text(text: str) -> None:
+            sent.append(text)
+
+        async def try_acquire(_: str) -> object | None:
+            return lock
+
+        async def release(_: str, __: object) -> None:
+            return
+
+        async def exec_runner(**_: object) -> CodexExecResult:
+            return CodexExecResult(
+                run_id="run-timeout",
+                ok=False,
+                final_message="",
+                progress_message_count=0,
+                progress_agent_message_count=0,
+                return_code=124,
+                timed_out=True,
+            )
+
+        await run_codex_request(
+            log_key="test",
+            user_id=1,
+            prompt="hello",
+            thread_key="channel:1",
+            lock_busy_message="busy",
+            send_text=send_text,
+            split_message=lambda text, _: [text],
+            max_reply_chars=1800,
+            lock_try_acquire=try_acquire,
+            lock_release=release,
+            exec_config=self.config,
+            logger=self.logger,
+            exec_runner=exec_runner,
+        )
+
+        self.assertEqual(sent, ["codexジョブがタイムアウトしました。run_id=run-timeout"])
