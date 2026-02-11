@@ -18,6 +18,7 @@ from seika_doctor import generate_doctor_checks
 from codex_exec import CodexExecConfig, run_codex_exec
 from seika_leader_controller import SeikaLeaderController
 from seika_leader_lock import SeikaLeaderLock
+from seika_leader_policy import normalize_instance_role, resolve_leader_eligibility
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
 from features.starter_feature import StarterFeature
@@ -91,7 +92,11 @@ codex_exec_locks = ThreadScopedLockManager()
 codex_restart_notifier = CodexRestartNotifier(getattr(config, "codex_restart_notice_path", first_env("SEIKA_CODEX_RESTART_NOTICE_PATH", default="data/codex_restart_notices.json")))
 commands_synced = False
 x_feed_lock_path = Path(first_env("X_FEED_LOCK_PATH", default=".x_feed.lock"))
-instance_role = first_env("SEIKA_INSTANCE_ROLE", default="active").lower()
+instance_role = normalize_instance_role(first_env("SEIKA_INSTANCE_ROLE", default="legacy"))
+leader_eligible = resolve_leader_eligibility(
+    instance_role=instance_role,
+    env_override=first_env("SEIKA_LEADER_ELIGIBLE", default=""),
+)
 leader_lock_path = Path(first_env("SEIKA_LEADER_LOCK_PATH", default="data/.seika_leader.lock"))
 leader_lock = SeikaLeaderLock(leader_lock_path)
 is_leader_instance = False
@@ -688,6 +693,8 @@ async def _start_leader_runtime() -> None:
 async def _leader_probe_loop() -> None:
     await client.wait_until_ready()
     while not client.is_closed():
+        if not leader_eligible:
+            return
         if leader_controller.is_leader:
             await asyncio.sleep(leader_retry_seconds)
             continue
@@ -718,8 +725,9 @@ async def on_ready() -> None:
     global commands_synced, leader_probe_task, codex_worker_task
 
     logger.info(
-        "[leader] role=%s leader_lock=%s leader_path=%s",
+        "[leader] role=%s eligible=%s leader_lock=%s leader_path=%s",
         instance_role,
+        leader_eligible,
         is_leader_instance,
         leader_lock_path,
     )
@@ -785,6 +793,9 @@ async def on_ready() -> None:
 
     if not leader_controller.is_leader:
         logger.info("[leader] standby instance: starter/x_feed startup skipped")
+        if not leader_eligible:
+            logger.info("[leader] promotion disabled for role=%s", instance_role)
+            return
         if leader_probe_task is None or leader_probe_task.done():
             leader_probe_task = asyncio.create_task(
                 _leader_probe_loop(),
@@ -835,11 +846,17 @@ async def shutdown() -> None:
 
 async def main() -> None:
     global is_leader_instance
-    initial_leader = leader_lock.acquire()
+    initial_leader = leader_eligible and leader_lock.acquire()
     leader_controller.set_initial_state(initial_leader)
     is_leader_instance = leader_controller.is_leader
     if leader_controller.is_leader:
         logger.info("[leader] acquired lock path=%s role=%s", leader_lock_path, instance_role)
+    elif not leader_eligible:
+        logger.warning(
+            "[leader] disabled path=%s role=%s; running as standby",
+            leader_lock_path,
+            instance_role,
+        )
     else:
         logger.warning(
             "[leader] lock unavailable path=%s role=%s; running as standby",
