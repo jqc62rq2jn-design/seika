@@ -9,7 +9,7 @@ from openai import AsyncOpenAI
 
 from codex_lock_manager import ThreadScopedLockManager
 from codex_request import run_codex_request, validate_codex_prompt
-from codex_mention import extract_mention_codex_prompt
+from codex_mention import extract_mention_or_reply_codex_prompt
 from seika_doctor import generate_doctor_checks
 from codex_exec import CodexExecConfig
 from features.join_feature import JoinFeature
@@ -175,7 +175,19 @@ def _extract_mention_codex_prompt(message: discord.Message) -> str | None:
     if client.user is None:
         return None
 
-    return extract_mention_codex_prompt(message.content or "", client.user.id)
+    is_reply_to_bot = False
+    reference = getattr(message, "reference", None)
+    resolved = getattr(reference, "resolved", None)
+    if resolved is not None:
+        author = getattr(resolved, "author", None)
+        resolved_author_id = getattr(author, "id", None)
+        is_reply_to_bot = resolved_author_id == client.user.id
+
+    return extract_mention_or_reply_codex_prompt(
+        message.content or "",
+        client.user.id,
+        is_reply_to_bot=is_reply_to_bot,
+    )
 
 
 async def _handle_mention_codex_message(message: discord.Message) -> bool:

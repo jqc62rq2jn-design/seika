@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from codex_mention import extract_mention_codex_prompt
+from codex_mention import extract_mention_codex_prompt, extract_mention_or_reply_codex_prompt
 
 
 class CodexMentionTests(unittest.TestCase):
@@ -24,4 +24,28 @@ class CodexMentionTests(unittest.TestCase):
 
     def test_extract_ignores_non_mention_message(self) -> None:
         prompt = extract_mention_codex_prompt("codex 状態を確認", 123)
+        self.assertIsNone(prompt)
+
+    def test_extract_from_reply_to_bot(self) -> None:
+        prompt = extract_mention_or_reply_codex_prompt(
+            "状態を確認",
+            123,
+            is_reply_to_bot=True,
+        )
+        self.assertEqual(prompt, "状態を確認")
+
+    def test_extract_from_reply_to_bot_with_codex_prefix(self) -> None:
+        prompt = extract_mention_or_reply_codex_prompt(
+            "codex 状態を確認",
+            123,
+            is_reply_to_bot=True,
+        )
+        self.assertEqual(prompt, "状態を確認")
+
+    def test_extract_ignores_non_reply_non_mention(self) -> None:
+        prompt = extract_mention_or_reply_codex_prompt(
+            "状態を確認",
+            123,
+            is_reply_to_bot=False,
+        )
         self.assertIsNone(prompt)
