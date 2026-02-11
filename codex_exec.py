@@ -13,6 +13,10 @@ from typing import Awaitable, Callable
 from sensitive_masking import mask_sensitive_ids
 
 VALID_SANDBOX_MODES = {"read-only", "workspace-write", "danger-full-access"}
+TASK_HANDOFF_RATIO = 2.0 / 3.0
+TASK_HANDOFF_NOTICE = (
+    "[handoff] 実行時間が上限の2/3に達したため、残タスク整理モードへ移行します。"
+)
 
 
 @dataclass(frozen=True)
@@ -91,6 +95,16 @@ def _build_resume_command(prompt: str, thread_id: str, config: CodexExecConfig) 
     command.append(thread_id)
     command.append(prompt)
     return command
+
+
+def _build_task_handoff_prompt() -> str:
+    return (
+        "実行時間上限に近づいたため、この時点で作業を整理して終了してください。"
+        "次の形式で日本語で簡潔に出力してください。\n"
+        "完了事項:\n- ...\n"
+        "残タスク(優先順):\n1. ...\n2. ...\n"
+        "再開時の最初の一手:\n- ..."
+    )
 
 
 def _load_thread_state(path: Path) -> dict[str, str]:
@@ -331,6 +345,8 @@ async def run_codex_exec(
     run_id = uuid.uuid4().hex[:8]
     sandbox = config.sandbox if config.sandbox in VALID_SANDBOX_MODES else "read-only"
     safe_timeout = max(1, config.timeout_seconds)
+    first_phase_timeout = max(1, int(safe_timeout * TASK_HANDOFF_RATIO))
+    second_phase_timeout = max(0, safe_timeout - first_phase_timeout)
     thread_state_path = Path(config.thread_state_path).expanduser()
 
     normalized_config = CodexExecConfig(
@@ -372,7 +388,7 @@ async def run_codex_exec(
         ) = await _run_command(
             command,
             stderr_path=stderr_path,
-            timeout_seconds=normalized_config.timeout_seconds,
+            timeout_seconds=first_phase_timeout,
             on_agent_message=on_agent_message,
             logger=active_logger,
         )
@@ -406,10 +422,53 @@ async def run_codex_exec(
             ) = await _run_command(
                 command,
                 stderr_path=stderr_path,
-                timeout_seconds=normalized_config.timeout_seconds,
+                timeout_seconds=first_phase_timeout,
                 on_agent_message=on_agent_message,
                 logger=active_logger,
             )
+
+        if timed_out and second_phase_timeout > 0:
+            handoff_thread_id = thread_id or known_thread_id
+            if handoff_thread_id:
+                if on_agent_message is not None:
+                    try:
+                        await on_agent_message(TASK_HANDOFF_NOTICE)
+                    except Exception:
+                        active_logger.warning("[codex] handoff callback failed", exc_info=True)
+                handoff_command = _build_resume_command(
+                    _build_task_handoff_prompt(),
+                    handoff_thread_id,
+                    normalized_config,
+                )
+                (
+                    handoff_return_code,
+                    handoff_timed_out,
+                    handoff_thread_id_from_result,
+                    handoff_parsed_message,
+                    handoff_message_count,
+                    handoff_agent_message_count,
+                ) = await _run_command(
+                    handoff_command,
+                    stderr_path=stderr_path,
+                    timeout_seconds=second_phase_timeout,
+                    on_agent_message=on_agent_message,
+                    logger=active_logger,
+                )
+                message_count += handoff_message_count
+                agent_message_count += handoff_agent_message_count
+                if handoff_thread_id_from_result:
+                    thread_id = handoff_thread_id_from_result
+                else:
+                    thread_id = handoff_thread_id
+
+                if handoff_parsed_message.strip():
+                    parsed_message = handoff_parsed_message
+                if not handoff_timed_out and handoff_return_code == 0:
+                    timed_out = False
+                    return_code = 0
+                else:
+                    timed_out = handoff_timed_out or timed_out
+                    return_code = handoff_return_code
 
         if not thread_id and known_thread_id:
             thread_id = known_thread_id
