@@ -12,7 +12,7 @@ Environment=SEIKA_INSTANCE_ROLE=__INSTANCE__
 ExecStart=__APP_DIR__/.venv/bin/python __APP_DIR__/seika.py
 Restart=always
 RestartSec=10
-TimeoutStopSec=30
+TimeoutStopSec=900
 
 [Install]
 WantedBy=multi-user.target
