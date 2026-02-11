@@ -22,6 +22,7 @@ class MessagePipeline:
         starter_feature: StarterFeature,
         link_translation_feature: LinkTranslationFeature,
         dm_codex_handler: Callable[[discord.Message], Awaitable[None]] | None = None,
+        mention_codex_handler: Callable[[discord.Message], Awaitable[bool]] | None = None,
     ) -> None:
         self.config = config
         self.state = state
@@ -29,6 +30,7 @@ class MessagePipeline:
         self.starter_feature = starter_feature
         self.link_translation_feature = link_translation_feature
         self.dm_codex_handler = dm_codex_handler
+        self.mention_codex_handler = mention_codex_handler
 
     async def handle_message(self, message: discord.Message) -> None:
         if message.author.bot:
@@ -37,6 +39,12 @@ class MessagePipeline:
             if self.dm_codex_handler is not None:
                 await self.dm_codex_handler(message)
             return
+
+        if self.mention_codex_handler is not None:
+            handled = await self.mention_codex_handler(message)
+            if handled:
+                return
+
         if not in_target_scope(self.config, message):
             return
 
