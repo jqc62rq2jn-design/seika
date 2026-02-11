@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -70,9 +69,6 @@ async def run_codex_request(
     if acquired_lock is None:
         await send_tagged("[受付]", lock_busy_message)
         return
-
-    request_id = uuid.uuid4().hex[:8]
-    await send_tagged("[受付]", f"codexジョブを受け付けました。request_id={request_id}")
 
     async def on_progress(agent_message: str) -> None:
         masked = mask_sensitive_ids(agent_message)
