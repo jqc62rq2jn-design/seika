@@ -68,7 +68,7 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent, ["[受付] busy"])
         self.assertEqual(released, [])
 
-    async def test_run_codex_request_emits_progress_and_skips_final_fallback(self) -> None:
+    async def test_run_codex_request_emits_progress_and_final_report(self) -> None:
         sent: list[str] = []
         released: list[tuple[str, object]] = []
         lock = object()
@@ -115,6 +115,7 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
             sent,
             [
                 "[途中経過] progress",
+                "[最終報告] final",
             ],
         )
         self.assertEqual(released, [("channel:1", lock)])
@@ -162,7 +163,7 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             sent,
             [
-                "[完了報告] final only",
+                "[最終報告] final only",
             ],
         )
 
@@ -209,7 +210,7 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             sent,
             [
-                "[完了報告] codexジョブがタイムアウトしました。run_id=run-timeout",
+                "[最終報告] codexジョブがタイムアウトしました。run_id=run-timeout",
             ],
         )
 
@@ -259,7 +260,7 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
             sent,
             [
                 "[コード実行] echo hello",
-                "[完了報告] done",
+                "[最終報告] done",
             ],
         )
 
@@ -313,7 +314,7 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
             on_finished=on_finished,
         )
 
-        self.assertEqual(sent, ["[完了報告] done"])
+        self.assertEqual(sent, ["[最終報告] done"])
         self.assertEqual(len(started_ids), 1)
         self.assertEqual(finished_ids, started_ids)
         self.assertTrue(started_ids[0])
