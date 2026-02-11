@@ -10,6 +10,7 @@ from openai import AsyncOpenAI
 from codex_lock_manager import ThreadScopedLockManager
 from codex_request import run_codex_request, validate_codex_prompt
 from codex_mention import extract_mention_or_reply_codex_prompt
+from codex_restart_notifier import CodexRestartNotifier
 from seika_doctor import generate_doctor_checks
 from codex_exec import CodexExecConfig
 from features.join_feature import JoinFeature
@@ -81,6 +82,7 @@ codex_exec_config = CodexExecConfig(
     thread_state_path=config.codex_exec_thread_state_path,
 )
 codex_exec_locks = ThreadScopedLockManager()
+codex_restart_notifier = CodexRestartNotifier(config.codex_restart_notice_path)
 commands_synced = False
 x_feed_lock_path = Path(first_env("X_FEED_LOCK_PATH", default=".x_feed.lock"))
 
@@ -154,6 +156,17 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
         return
 
     thread_key = f"user:{message.author.id}"
+    async def on_started(request_id: str) -> None:
+        await codex_restart_notifier.mark_started(
+            request_id=request_id,
+            source="dm_codex",
+            user_id=message.author.id,
+            destination="dm",
+        )
+
+    async def on_finished(request_id: str) -> None:
+        await codex_restart_notifier.mark_finished(request_id)
+
     await run_codex_request(
         log_key="dm_codex",
         user_id=message.author.id,
@@ -168,10 +181,12 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
         exec_config=codex_exec_config,
         logger=logger,
         typing_cm=message.channel.typing(),
+        on_started=on_started,
+        on_finished=on_finished,
     )
 
 
-def _extract_mention_codex_prompt(message: discord.Message) -> str | None:
+async def _extract_mention_codex_prompt(message: discord.Message) -> str | None:
     if client.user is None:
         return None
 
@@ -182,6 +197,15 @@ def _extract_mention_codex_prompt(message: discord.Message) -> str | None:
         author = getattr(resolved, "author", None)
         resolved_author_id = getattr(author, "id", None)
         is_reply_to_bot = resolved_author_id == client.user.id
+    elif reference is not None:
+        referenced_message_id = getattr(reference, "message_id", None)
+        if referenced_message_id and hasattr(message.channel, "fetch_message"):
+            try:
+                referenced_message = await message.channel.fetch_message(referenced_message_id)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                referenced_message = None
+            if referenced_message is not None and referenced_message.author is not None:
+                is_reply_to_bot = referenced_message.author.id == client.user.id
 
     return extract_mention_or_reply_codex_prompt(
         message.content or "",
@@ -191,7 +215,7 @@ def _extract_mention_codex_prompt(message: discord.Message) -> str | None:
 
 
 async def _handle_mention_codex_message(message: discord.Message) -> bool:
-    prompt = _extract_mention_codex_prompt(message)
+    prompt = await _extract_mention_codex_prompt(message)
     if prompt is None:
         return False
 
@@ -219,6 +243,18 @@ async def _handle_mention_codex_message(message: discord.Message) -> bool:
     elif message.author and message.author.id:
         thread_key = f"user:{message.author.id}"
 
+    async def on_started(request_id: str) -> None:
+        await codex_restart_notifier.mark_started(
+            request_id=request_id,
+            source="mention",
+            user_id=message.author.id,
+            destination="channel",
+            channel_id=getattr(message.channel, "id", None),
+        )
+
+    async def on_finished(request_id: str) -> None:
+        await codex_restart_notifier.mark_finished(request_id)
+
     await run_codex_request(
         log_key="mention",
         user_id=message.author.id,
@@ -233,6 +269,8 @@ async def _handle_mention_codex_message(message: discord.Message) -> bool:
         exec_config=codex_exec_config,
         logger=logger,
         typing_cm=message.channel.typing(),
+        on_started=on_started,
+        on_finished=on_finished,
     )
     return True
 
@@ -357,6 +395,25 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
         thread_key = f"channel:{interaction.channel_id}"
     elif interaction.user and interaction.user.id:
         thread_key = f"user:{interaction.user.id}"
+
+    destination = "channel"
+    channel_id = interaction.channel_id
+    if ephemeral or not channel_id:
+        destination = "dm"
+        channel_id = None
+
+    async def on_started(request_id: str) -> None:
+        await codex_restart_notifier.mark_started(
+            request_id=request_id,
+            source="command",
+            user_id=interaction.user.id,
+            destination=destination,
+            channel_id=channel_id,
+        )
+
+    async def on_finished(request_id: str) -> None:
+        await codex_restart_notifier.mark_finished(request_id)
+
     await interaction.response.defer(ephemeral=ephemeral, thinking=True)
     await run_codex_request(
         log_key="command",
@@ -371,6 +428,8 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
         lock_release=codex_exec_locks.release,
         exec_config=codex_exec_config,
         logger=logger,
+        on_started=on_started,
+        on_finished=on_finished,
     )
 
 
@@ -452,6 +511,10 @@ async def on_ready() -> None:
         config.codex_exec_timeout_seconds,
         config.codex_exec_thread_state_path,
     )
+    try:
+        await codex_restart_notifier.notify_pending_restarts(client=client, logger=logger)
+    except Exception:
+        logger.exception("[codex_restart] notify pending failed")
 
     if not commands_synced:
         if config.target_guild_id:
