@@ -179,7 +179,7 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
             len(result.final_message),
             result.progress_message_count,
         )
-        if result.progress_message_count == 0:
+        if result.progress_agent_message_count == 0:
             masked_reply = mask_sensitive_ids(result.final_message)
             chunks = _split_discord_message(masked_reply, config.codex_exec_max_reply_chars)
             for chunk in chunks:
@@ -356,7 +356,7 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
             len(result.final_message),
             result.progress_message_count,
         )
-        if result.progress_message_count == 0:
+        if result.progress_agent_message_count == 0:
             masked_reply = mask_sensitive_ids(result.final_message)
             chunks = _split_discord_message(masked_reply, config.codex_exec_max_reply_chars)
             for chunk in chunks:
