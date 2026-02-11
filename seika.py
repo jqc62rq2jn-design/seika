@@ -8,9 +8,10 @@ from discord import app_commands
 from openai import AsyncOpenAI
 
 from codex_lock_manager import ThreadScopedLockManager
+from codex_request import run_codex_request, validate_codex_prompt
 from codex_mention import extract_mention_codex_prompt
 from seika_doctor import generate_doctor_checks
-from codex_exec import CodexExecConfig, run_codex_exec
+from codex_exec import CodexExecConfig
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
 from features.starter_feature import StarterFeature
@@ -143,73 +144,31 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
         await message.channel.send("codex実行は無効化されています。")
         return
 
-    prompt = message.content.strip()
-    if not prompt:
-        await message.channel.send("指示が空です。Codexへ渡す内容をテキストで送ってください。")
-        return
-
-    if len(prompt) > config.codex_exec_max_prompt_chars:
-        await message.channel.send(
-            f"指示が長すぎます。{config.codex_exec_max_prompt_chars}文字以内で送ってください。"
-        )
+    prompt, error = validate_codex_prompt(
+        prompt_raw=message.content,
+        max_prompt_chars=config.codex_exec_max_prompt_chars,
+        empty_message="指示が空です。Codexへ渡す内容をテキストで送ってください。",
+    )
+    if error:
+        await message.channel.send(error)
         return
 
     thread_key = f"user:{message.author.id}"
-    acquired_lock = await codex_exec_locks.try_acquire(thread_key)
-    if acquired_lock is None:
-        await message.channel.send("このDMでは現在codexジョブを実行中です。完了後に再実行してください。")
-        return
-
-    async def on_progress(agent_message: str) -> None:
-        masked = mask_sensitive_ids(agent_message)
-        chunks = _split_discord_message(masked, config.codex_exec_max_reply_chars)
-        for chunk in chunks:
-            await message.channel.send(chunk)
-
-    try:
-        async with message.channel.typing():
-            try:
-                result = await run_codex_exec(
-                    prompt=prompt,
-                    config=codex_exec_config,
-                    thread_key=thread_key,
-                    logger=logger,
-                    on_agent_message=on_progress,
-                )
-            except Exception:
-                logger.exception("[dm_codex] crashed user_id=%s", message.author.id)
-                await message.channel.send("codexジョブの実行に失敗しました。")
-                return
-
-            if result.ok:
-                logger.info(
-                    "[dm_codex] completed run_id=%s user_id=%s chars=%s progress_msgs=%s",
-                    result.run_id,
-                    message.author.id,
-                    len(result.final_message),
-                    result.progress_message_count,
-                )
-                if result.progress_agent_message_count == 0:
-                    masked_reply = mask_sensitive_ids(result.final_message)
-                    chunks = _split_discord_message(masked_reply, config.codex_exec_max_reply_chars)
-                    for chunk in chunks:
-                        await message.channel.send(chunk)
-                return
-
-            logger.warning(
-                "[dm_codex] failed run_id=%s user_id=%s code=%s timeout=%s",
-                result.run_id,
-                message.author.id,
-                result.return_code,
-                result.timed_out,
-            )
-            if result.timed_out:
-                await message.channel.send(f"codexジョブがタイムアウトしました。run_id={result.run_id}")
-                return
-
-            await message.channel.send(f"codexジョブが失敗しました。run_id={result.run_id}")
-    finally:
-        await codex_exec_locks.release(thread_key, acquired_lock)
+    await run_codex_request(
+        log_key="dm_codex",
+        user_id=message.author.id,
+        prompt=prompt or "",
+        thread_key=thread_key,
+        lock_busy_message="このDMでは現在codexジョブを実行中です。完了後に再実行してください。",
+        send_text=message.channel.send,
+        split_message=_split_discord_message,
+        max_reply_chars=config.codex_exec_max_reply_chars,
+        lock_try_acquire=codex_exec_locks.try_acquire,
+        lock_release=codex_exec_locks.release,
+        exec_config=codex_exec_config,
+        logger=logger,
+        typing_cm=message.channel.typing(),
+    )
 
 
 def _extract_mention_codex_prompt(message: discord.Message) -> str | None:
@@ -233,17 +192,13 @@ async def _handle_mention_codex_message(message: discord.Message) -> bool:
         await message.channel.send("codex実行は無効化されています。")
         return True
 
-    if not prompt:
-        await message.channel.send("prompt が空です。")
-        return True
-
-    if len(prompt) > config.codex_exec_max_prompt_chars:
-        await message.channel.send(
-            (
-                "prompt が長すぎます。"
-                f" {config.codex_exec_max_prompt_chars} 文字以内で指定してください。"
-            )
-        )
+    validated_prompt, error = validate_codex_prompt(
+        prompt_raw=prompt,
+        max_prompt_chars=config.codex_exec_max_prompt_chars,
+        empty_message="prompt が空です。",
+    )
+    if error:
+        await message.channel.send(error)
         return True
 
     thread_key = ""
@@ -252,62 +207,22 @@ async def _handle_mention_codex_message(message: discord.Message) -> bool:
     elif message.author and message.author.id:
         thread_key = f"user:{message.author.id}"
 
-    acquired_lock = await codex_exec_locks.try_acquire(thread_key)
-    if acquired_lock is None:
-        await message.channel.send("このチャンネルでは現在codexジョブを実行中です。完了後に再実行してください。")
-        return True
-
-    async def on_progress(agent_message: str) -> None:
-        masked = mask_sensitive_ids(agent_message)
-        chunks = _split_discord_message(masked, config.codex_exec_max_reply_chars)
-        for chunk in chunks:
-            await message.channel.send(chunk)
-
-    try:
-        async with message.channel.typing():
-            try:
-                result = await run_codex_exec(
-                    prompt=prompt,
-                    config=codex_exec_config,
-                    thread_key=thread_key,
-                    logger=logger,
-                    on_agent_message=on_progress,
-                )
-            except Exception:
-                logger.exception("[mention] codex crashed user_id=%s", message.author.id)
-                await message.channel.send("codexジョブの実行に失敗しました。")
-                return True
-
-            if result.ok:
-                logger.info(
-                    "[mention] codex completed run_id=%s user_id=%s chars=%s progress_msgs=%s",
-                    result.run_id,
-                    message.author.id,
-                    len(result.final_message),
-                    result.progress_message_count,
-                )
-                if result.progress_agent_message_count == 0:
-                    masked_reply = mask_sensitive_ids(result.final_message)
-                    chunks = _split_discord_message(masked_reply, config.codex_exec_max_reply_chars)
-                    for chunk in chunks:
-                        await message.channel.send(chunk)
-                return True
-
-            logger.warning(
-                "[mention] codex failed run_id=%s user_id=%s code=%s timeout=%s",
-                result.run_id,
-                message.author.id,
-                result.return_code,
-                result.timed_out,
-            )
-            if result.timed_out:
-                await message.channel.send(f"codexジョブがタイムアウトしました。run_id={result.run_id}")
-                return True
-
-            await message.channel.send(f"codexジョブが失敗しました。run_id={result.run_id}")
-            return True
-    finally:
-        await codex_exec_locks.release(thread_key, acquired_lock)
+    await run_codex_request(
+        log_key="mention",
+        user_id=message.author.id,
+        prompt=validated_prompt or "",
+        thread_key=thread_key,
+        lock_busy_message="このチャンネルでは現在codexジョブを実行中です。完了後に再実行してください。",
+        send_text=message.channel.send,
+        split_message=_split_discord_message,
+        max_reply_chars=config.codex_exec_max_reply_chars,
+        lock_try_acquire=codex_exec_locks.try_acquire,
+        lock_release=codex_exec_locks.release,
+        exec_config=codex_exec_config,
+        logger=logger,
+        typing_cm=message.channel.typing(),
+    )
+    return True
 
 
 async def _pause_feature(feature: str) -> None:
@@ -413,20 +328,14 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
         )
         return
 
-    prompt = prompt.strip()
-    if not prompt:
+    validated_prompt, error = validate_codex_prompt(
+        prompt_raw=prompt,
+        max_prompt_chars=config.codex_exec_max_prompt_chars,
+        empty_message="prompt が空です。",
+    )
+    if error:
         await interaction.response.send_message(
-            "prompt が空です。",
-            ephemeral=ephemeral,
-        )
-        return
-
-    if len(prompt) > config.codex_exec_max_prompt_chars:
-        await interaction.response.send_message(
-            (
-                "prompt が長すぎます。"
-                f" {config.codex_exec_max_prompt_chars} 文字以内で指定してください。"
-            ),
+            error,
             ephemeral=ephemeral,
         )
         return
@@ -436,74 +345,21 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
         thread_key = f"channel:{interaction.channel_id}"
     elif interaction.user and interaction.user.id:
         thread_key = f"user:{interaction.user.id}"
-    acquired_lock = await codex_exec_locks.try_acquire(thread_key)
-    if acquired_lock is None:
-        await interaction.response.send_message(
-            "このチャンネルでは現在codexジョブを実行中です。完了後に再実行してください。",
-            ephemeral=ephemeral,
-        )
-        return
-
     await interaction.response.defer(ephemeral=ephemeral, thinking=True)
-
-    async def on_progress(agent_message: str) -> None:
-        masked = mask_sensitive_ids(agent_message)
-        chunks = _split_discord_message(masked, config.codex_exec_max_reply_chars)
-        for chunk in chunks:
-            await interaction.followup.send(chunk, ephemeral=ephemeral)
-
-    try:
-        try:
-            result = await run_codex_exec(
-                prompt=prompt,
-                config=codex_exec_config,
-                thread_key=thread_key,
-                logger=logger,
-                on_agent_message=on_progress,
-            )
-        except Exception:
-            logger.exception("[command] codex crashed user_id=%s", interaction.user.id)
-            await interaction.followup.send(
-                "codexジョブの実行に失敗しました。",
-                ephemeral=ephemeral,
-            )
-            return
-
-        if result.ok:
-            logger.info(
-                "[command] codex completed run_id=%s user_id=%s chars=%s progress_msgs=%s",
-                result.run_id,
-                interaction.user.id,
-                len(result.final_message),
-                result.progress_message_count,
-            )
-            if result.progress_agent_message_count == 0:
-                masked_reply = mask_sensitive_ids(result.final_message)
-                chunks = _split_discord_message(masked_reply, config.codex_exec_max_reply_chars)
-                for chunk in chunks:
-                    await interaction.followup.send(chunk, ephemeral=ephemeral)
-            return
-
-        logger.warning(
-            "[command] codex failed run_id=%s user_id=%s code=%s timeout=%s",
-            result.run_id,
-            interaction.user.id,
-            result.return_code,
-            result.timed_out,
-        )
-        if result.timed_out:
-            await interaction.followup.send(
-                f"codexジョブがタイムアウトしました。run_id={result.run_id}",
-                ephemeral=ephemeral,
-            )
-            return
-
-        await interaction.followup.send(
-            f"codexジョブが失敗しました。run_id={result.run_id}",
-            ephemeral=ephemeral,
-        )
-    finally:
-        await codex_exec_locks.release(thread_key, acquired_lock)
+    await run_codex_request(
+        log_key="command",
+        user_id=interaction.user.id,
+        prompt=validated_prompt or "",
+        thread_key=thread_key,
+        lock_busy_message="このチャンネルでは現在codexジョブを実行中です。完了後に再実行してください。",
+        send_text=lambda text: interaction.followup.send(text, ephemeral=ephemeral),
+        split_message=_split_discord_message,
+        max_reply_chars=config.codex_exec_max_reply_chars,
+        lock_try_acquire=codex_exec_locks.try_acquire,
+        lock_release=codex_exec_locks.release,
+        exec_config=codex_exec_config,
+        logger=logger,
+    )
 
 
 @seika_group.command(name="doctor", description="設定・依存関係を自己診断")
