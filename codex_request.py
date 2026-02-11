@@ -104,7 +104,7 @@ async def run_codex_request(
                 )
             except Exception:
                 logger.exception("[%s] codex crashed user_id=%s", log_key, user_id)
-                await send_tagged("[完了報告]", "codexジョブの実行に失敗しました。")
+                await send_tagged("[最終報告]", "codexジョブの実行に失敗しました。")
                 return
 
             if result.ok:
@@ -116,10 +116,8 @@ async def run_codex_request(
                     len(result.final_message),
                     result.progress_message_count,
                 )
-                if result.progress_agent_message_count == 0:
-                    masked_reply = mask_sensitive_ids(result.final_message)
-                    await send_tagged_chunks("[完了報告]", masked_reply)
-                    return
+                masked_reply = mask_sensitive_ids(result.final_message)
+                await send_tagged_chunks("[最終報告]", masked_reply)
                 return
 
             logger.warning(
@@ -131,10 +129,10 @@ async def run_codex_request(
                 result.timed_out,
             )
             if result.timed_out:
-                await send_tagged("[完了報告]", f"codexジョブがタイムアウトしました。run_id={result.run_id}")
+                await send_tagged("[最終報告]", f"codexジョブがタイムアウトしました。run_id={result.run_id}")
                 return
 
-            await send_tagged("[完了報告]", f"codexジョブが失敗しました。run_id={result.run_id}")
+            await send_tagged("[最終報告]", f"codexジョブが失敗しました。run_id={result.run_id}")
     finally:
         if lifecycle_started and on_finished is not None:
             try:
