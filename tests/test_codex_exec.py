@@ -16,10 +16,9 @@ from codex_exec import (
 
 
 class CodexExecTests(unittest.IsolatedAsyncioTestCase):
-    def test_normalize_reply_truncates_long_text(self) -> None:
-        text = _normalize_reply("a" * 40, max_chars=20)
-        self.assertIn("...(truncated)", text)
-        self.assertLessEqual(len(text), 20)
+    def test_normalize_reply_returns_fallback_for_empty_text(self) -> None:
+        text = _normalize_reply("  ")
+        self.assertEqual(text, "Codexからの最終メッセージが空でした。")
 
     def test_build_exec_command_includes_model(self) -> None:
         config = CodexExecConfig(
@@ -57,7 +56,7 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("thread-123", command)
         self.assertEqual(command[-1], "hello")
 
-    async def test_run_codex_exec_success_reads_last_message(self) -> None:
+    async def test_run_codex_exec_success_reads_all_agent_messages(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             thread_state_path = Path(tmp_dir) / "threads.json"
             config = CodexExecConfig(
@@ -73,6 +72,7 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
                 code = (
                     "import json; "
                     "print(json.dumps({'type':'thread.started','thread_id':'thread-1'})); "
+                    "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'step 1'}})); "
                     "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'done'}}))"
                 )
                 return ["python3", "-c", code]
@@ -87,7 +87,7 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result.ok)
             self.assertFalse(result.timed_out)
             self.assertEqual(result.return_code, 0)
-            self.assertEqual(result.final_message, "done")
+            self.assertEqual(result.final_message, "step 1\n\ndone")
             state = json.loads(thread_state_path.read_text(encoding="utf-8"))
             self.assertEqual(state["channel:123"], "thread-1")
 
