@@ -116,6 +116,10 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `SEIKA_CODEX_EXEC_MAX_REPLY_CHARS` (default: `1800`, max: `1900`)
 - `SEIKA_CODEX_EXEC_PUBLIC` (`true`/`false`, default: `true`)
 - `SEIKA_CODEX_EXEC_THREAD_STATE_PATH` (default: `data/codex_exec_threads.json`)
+- `SEIKA_CODEX_WORKER_ENABLED` (`true`/`false`, default: `true`)
+- `SEIKA_CODEX_JOB_QUEUE_PATH` (default: `data/codex_jobs.sqlite3`)
+- `SEIKA_CODEX_WORKER_STALE_SECONDS` (default: `120`)
+- `SEIKA_CODEX_WORKER_POLL_SECONDS` (default: `2`)
 
 `/seika codex` を使うホストでは、`codex login status` が `Logged in using ChatGPT` になるように
 事前ログインしてください。
@@ -155,6 +159,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 
 - `seika.py`: 起動エントリ（Discordイベント配線）
 - `seika_leader_lock.py`: seikaインスタンスの leader lock (`flock`) 管理
+- `codex_job_queue.py`: codexジョブの永続キュー（SQLite）
 - `codex_request.py`: slash/mention/DM 共通の codex 実行フロー（入力検証 + ロック + progress/結果送信）
 - `codex_exec.py`: `codex exec/resume` 実行ラッパー（`thread_id` 永続化 + 途中経過を含む `agent_message` 全件抽出）
 - `message_pipeline.py`: メッセージ処理順の制御

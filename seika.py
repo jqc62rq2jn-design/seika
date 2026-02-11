@@ -1,18 +1,21 @@
 import asyncio
+import contextlib
 import logging
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 import discord
 from discord import app_commands
 from openai import AsyncOpenAI
 
 from codex_lock_manager import ThreadScopedLockManager
+from codex_job_queue import CodexJob, CodexJobQueue
 from codex_request import run_codex_request, validate_codex_prompt
 from codex_mention import extract_mention_or_reply_codex_prompt
 from codex_restart_notifier import CodexRestartNotifier
 from seika_doctor import generate_doctor_checks
-from codex_exec import CodexExecConfig
+from codex_exec import CodexExecConfig, run_codex_exec
 from seika_leader_controller import SeikaLeaderController
 from seika_leader_lock import SeikaLeaderLock
 from features.join_feature import JoinFeature
@@ -94,6 +97,19 @@ leader_lock = SeikaLeaderLock(leader_lock_path)
 is_leader_instance = False
 leader_retry_seconds = max(3, env_int("SEIKA_LEADER_RETRY_SECONDS", 10, minimum=1))
 leader_probe_task: asyncio.Task | None = None
+codex_worker_enabled = config.codex_exec_enabled and first_env(
+    "SEIKA_CODEX_WORKER_ENABLED",
+    default="1",
+).lower() in {"1", "true", "yes", "on"}
+codex_job_queue = CodexJobQueue(
+    first_env("SEIKA_CODEX_JOB_QUEUE_PATH", default="data/codex_jobs.sqlite3")
+)
+codex_worker_stale_seconds = max(
+    30, env_int("SEIKA_CODEX_WORKER_STALE_SECONDS", 120, minimum=30)
+)
+codex_worker_poll_seconds = max(1, env_int("SEIKA_CODEX_WORKER_POLL_SECONDS", 2, minimum=1))
+codex_worker_task: asyncio.Task | None = None
+codex_worker_id = f"{instance_role}-{uuid4().hex[:8]}"
 
 
 async def _noop_on_promoted() -> None:
@@ -164,6 +180,126 @@ def _split_discord_message(text: str, max_chars: int) -> list[str]:
     return chunks
 
 
+async def _send_tagged_chunks_to_channel(channel: discord.abc.Messageable, tag: str, text: str) -> None:
+    chunks = _split_discord_message(mask_sensitive_ids(text), config.codex_exec_max_reply_chars)
+    for chunk in chunks:
+        await channel.send(f"{tag} {chunk}")
+
+
+async def _enqueue_codex_job(
+    *,
+    source: str,
+    user_id: int,
+    channel_id: int,
+    prompt: str,
+    thread_key: str,
+) -> str:
+    return await asyncio.to_thread(
+        codex_job_queue.enqueue,
+        source=source,
+        user_id=user_id,
+        channel_id=channel_id,
+        prompt=prompt,
+        thread_key=thread_key,
+    )
+
+
+async def _process_captured_codex_job(job: CodexJob) -> None:
+    channel = client.get_channel(job.channel_id)
+    if channel is None:
+        channel = await client.fetch_channel(job.channel_id)
+
+    if job.attempts > 1:
+        await _send_tagged_chunks_to_channel(
+            channel,
+            "[途中経過]",
+            "前回実行インスタンス停止を検知したため、ジョブを再開します。",
+        )
+
+    async def on_progress(agent_message: str) -> None:
+        masked = mask_sensitive_ids(agent_message)
+        if masked.startswith("[command] "):
+            await _send_tagged_chunks_to_channel(channel, "[コード実行]", masked[len("[command] ") :].strip())
+            return
+        if masked.startswith("[handoff] "):
+            await _send_tagged_chunks_to_channel(channel, "[途中経過]", masked[len("[handoff] ") :].strip())
+            return
+        await _send_tagged_chunks_to_channel(channel, "[途中経過]", masked)
+
+    result = await run_codex_exec(
+        prompt=job.prompt,
+        config=codex_exec_config,
+        thread_key=job.thread_key,
+        logger=logger,
+        on_agent_message=on_progress,
+    )
+    if result.ok:
+        await _send_tagged_chunks_to_channel(channel, "[最終報告]", result.final_message)
+        return
+    if result.timed_out:
+        await channel.send(f"[最終報告] codexジョブがタイムアウトしました。run_id={result.run_id}")
+        return
+    await channel.send(f"[最終報告] codexジョブが失敗しました。run_id={result.run_id}")
+
+
+async def _codex_worker_loop() -> None:
+    await client.wait_until_ready()
+    while not client.is_closed():
+        if not codex_worker_enabled:
+            await asyncio.sleep(codex_worker_poll_seconds)
+            continue
+        job = await asyncio.to_thread(
+            codex_job_queue.claim_next,
+            worker_id=codex_worker_id,
+            stale_after_seconds=codex_worker_stale_seconds,
+        )
+        if job is None:
+            await asyncio.sleep(codex_worker_poll_seconds)
+            continue
+        try:
+            logger.info(
+                "[codex_worker] claimed job_id=%s source=%s attempts=%s thread_key=%s",
+                job.job_id,
+                job.source,
+                job.attempts,
+                mask_sensitive_ids(job.thread_key),
+            )
+            keepalive_task = asyncio.create_task(
+                _codex_worker_keepalive(job.job_id),
+                name=f"seika-codex-keepalive-{job.job_id}",
+            )
+            try:
+                await _process_captured_codex_job(job)
+            finally:
+                keepalive_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await keepalive_task
+            await asyncio.to_thread(
+                codex_job_queue.complete,
+                job_id=job.job_id,
+                worker_id=codex_worker_id,
+            )
+        except Exception as exc:
+            logger.exception("[codex_worker] failed job_id=%s", job.job_id)
+            await asyncio.to_thread(
+                codex_job_queue.requeue,
+                job_id=job.job_id,
+                worker_id=codex_worker_id,
+                error_text=str(exc),
+            )
+            await asyncio.sleep(codex_worker_poll_seconds)
+
+
+async def _codex_worker_keepalive(job_id: str) -> None:
+    while True:
+        await asyncio.sleep(max(5, codex_worker_poll_seconds))
+        await asyncio.to_thread(
+            codex_job_queue.touch_running,
+            job_id=job_id,
+            worker_id=codex_worker_id,
+        )
+
+
 async def _handle_dm_codex_message(message: discord.Message) -> None:
     if not _is_operator(message.author.id):
         logger.warning("[dm_codex] denied user_id=%s", message.author.id)
@@ -184,6 +320,16 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
         return
 
     thread_key = f"user:{message.author.id}"
+    if codex_worker_enabled:
+        await _enqueue_codex_job(
+            source="dm_codex",
+            user_id=message.author.id,
+            channel_id=message.channel.id,
+            prompt=prompt or "",
+            thread_key=thread_key,
+        )
+        return
+
     async def on_started(request_id: str) -> None:
         await codex_restart_notifier.mark_started(
             request_id=request_id,
@@ -270,6 +416,16 @@ async def _handle_mention_codex_message(message: discord.Message) -> bool:
         thread_key = f"channel:{message.channel.id}"
     elif message.author and message.author.id:
         thread_key = f"user:{message.author.id}"
+
+    if codex_worker_enabled:
+        await _enqueue_codex_job(
+            source="mention",
+            user_id=message.author.id,
+            channel_id=message.channel.id,
+            prompt=validated_prompt or "",
+            thread_key=thread_key,
+        )
+        return True
 
     async def on_started(request_id: str) -> None:
         await codex_restart_notifier.mark_started(
@@ -559,7 +715,7 @@ async def _leader_probe_loop() -> None:
 
 @client.event
 async def on_ready() -> None:
-    global commands_synced, leader_probe_task
+    global commands_synced, leader_probe_task, codex_worker_task
 
     logger.info(
         "[leader] role=%s leader_lock=%s leader_path=%s",
@@ -621,6 +777,12 @@ async def on_ready() -> None:
             logger.info("[command] synced global_commands count=%s", len(synced))
         commands_synced = True
 
+    if codex_worker_task is None or codex_worker_task.done():
+        codex_worker_task = asyncio.create_task(
+            _codex_worker_loop(),
+            name="seika-codex-worker",
+        )
+
     if not leader_controller.is_leader:
         logger.info("[leader] standby instance: starter/x_feed startup skipped")
         if leader_probe_task is None or leader_probe_task.done():
@@ -641,7 +803,7 @@ async def on_message(message: discord.Message) -> None:
 
 
 async def shutdown() -> None:
-    global leader_probe_task
+    global leader_probe_task, codex_worker_task
     task = state.starter_loop_task
     state.starter_loop_task = None
     if task is not None:
@@ -657,6 +819,14 @@ async def shutdown() -> None:
         probe_task.cancel()
         try:
             await probe_task
+        except asyncio.CancelledError:
+            pass
+    worker_task = codex_worker_task
+    codex_worker_task = None
+    if worker_task is not None:
+        worker_task.cancel()
+        try:
+            await worker_task
         except asyncio.CancelledError:
             pass
     if leader_controller.is_leader:
