@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from pathlib import Path
 from typing import Literal
 
 import discord
@@ -13,6 +14,8 @@ from features.link_translation_feature import LinkTranslationFeature
 from features.starter_feature import StarterFeature
 from message_pipeline import MessagePipeline
 from seika_env import load_config
+from seika_env import first_env
+from seika_status import build_status_lines
 from seika_state import create_runtime_state
 from sensitive_masking import mask_sensitive_ids
 from usage_tracker import UsageTracker
@@ -76,6 +79,7 @@ codex_exec_config = CodexExecConfig(
 )
 codex_exec_locks = ThreadScopedLockManager()
 commands_synced = False
+x_feed_lock_path = Path(first_env("X_FEED_LOCK_PATH", default=".x_feed.lock"))
 
 
 def _is_operator(user_id: int) -> bool:
@@ -222,20 +226,30 @@ seika_group = app_commands.Group(name="seika", description="seika operational co
 
 
 @seika_group.command(name="status", description="seikaの稼働状態を表示")
-async def seika_status(interaction: discord.Interaction) -> None:
+@app_commands.describe(verbose="詳細表示を有効にする")
+async def seika_status(interaction: discord.Interaction, verbose: bool = False) -> None:
     if not await _ensure_operator(interaction):
         return
 
-    status_lines = [
-        f"join: {_feature_state_text('join')}",
-        f"starter: {_feature_state_text('starter')}",
-        f"x_feed: {_feature_state_text('x_feed')} (started={x_feed_service.started})",
-        (
-            "tokens_today: "
-            f"{usage_tracker.tokens_used_today()}/{config.join_daily_token_budget}"
-        ),
-        f"operators: {','.join(str(v) for v in sorted(config.operator_user_ids))}",
-    ]
+    status_lines = build_status_lines(
+        join_state=_feature_state_text("join"),
+        starter_state=_feature_state_text("starter"),
+        x_feed_state=_feature_state_text("x_feed"),
+        x_feed_started=x_feed_service.started,
+        x_feed_enabled=config.x_feed_enabled,
+        tokens_today=usage_tracker.tokens_used_today(),
+        token_budget=config.join_daily_token_budget,
+        operator_user_ids=config.operator_user_ids,
+        target_channel_ids=config.target_channel_ids,
+        codex_enabled=config.codex_exec_enabled,
+        codex_public=config.codex_exec_public,
+        codex_sandbox=config.codex_exec_sandbox,
+        codex_timeout_seconds=config.codex_exec_timeout_seconds,
+        codex_locked_keys=await codex_exec_locks.locked_key_count(),
+        starter_check_interval_seconds=config.starter_check_interval_seconds,
+        x_feed_lock_path=x_feed_lock_path,
+        verbose=verbose,
+    )
     await interaction.response.send_message("\n".join(status_lines), ephemeral=True)
 
 
