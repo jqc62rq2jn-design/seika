@@ -113,8 +113,13 @@ codex_worker_stale_seconds = max(
     30, env_int("SEIKA_CODEX_WORKER_STALE_SECONDS", 120, minimum=30)
 )
 codex_worker_poll_seconds = max(1, env_int("SEIKA_CODEX_WORKER_POLL_SECONDS", 2, minimum=1))
+codex_worker_drain_timeout_seconds = max(
+    10, env_int("SEIKA_CODEX_WORKER_DRAIN_TIMEOUT_SECONDS", 900, minimum=10)
+)
 codex_worker_task: asyncio.Task | None = None
 codex_worker_id = f"{instance_role}-{uuid4().hex[:8]}"
+codex_worker_draining = False
+codex_worker_inflight_job_id: str | None = None
 
 
 async def _noop_on_promoted() -> None:
@@ -238,6 +243,17 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
         logger=logger,
         on_agent_message=on_progress,
     )
+    final_marked = await asyncio.to_thread(
+        codex_job_queue.try_mark_final_report_sent,
+        job_id=job.job_id,
+    )
+    if not final_marked:
+        logger.info(
+            "[codex_worker] skip duplicate final report job_id=%s attempts=%s",
+            job.job_id,
+            job.attempts,
+        )
+        return
     if result.ok:
         await _send_tagged_chunks_to_channel(channel, "[最終報告]", result.final_message)
         return
@@ -248,20 +264,28 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
 
 
 async def _codex_worker_loop() -> None:
+    global codex_worker_inflight_job_id
     await client.wait_until_ready()
     while not client.is_closed():
         if not codex_worker_enabled:
             await asyncio.sleep(codex_worker_poll_seconds)
             continue
+        if codex_worker_draining and codex_worker_inflight_job_id is None:
+            logger.info("[codex_worker] drain completed; stop polling")
+            return
         job = await asyncio.to_thread(
             codex_job_queue.claim_next,
             worker_id=codex_worker_id,
             stale_after_seconds=codex_worker_stale_seconds,
         )
         if job is None:
+            if codex_worker_draining:
+                logger.info("[codex_worker] no job during drain; exiting")
+                return
             await asyncio.sleep(codex_worker_poll_seconds)
             continue
         try:
+            codex_worker_inflight_job_id = job.job_id
             logger.info(
                 "[codex_worker] claimed job_id=%s source=%s attempts=%s thread_key=%s",
                 job.job_id,
@@ -293,6 +317,9 @@ async def _codex_worker_loop() -> None:
                 error_text=str(exc),
             )
             await asyncio.sleep(codex_worker_poll_seconds)
+        finally:
+            if codex_worker_inflight_job_id == job.job_id:
+                codex_worker_inflight_job_id = None
 
 
 async def _codex_worker_keepalive(job_id: str) -> None:
@@ -814,7 +841,7 @@ async def on_message(message: discord.Message) -> None:
 
 
 async def shutdown() -> None:
-    global leader_probe_task, codex_worker_task
+    global leader_probe_task, codex_worker_task, codex_worker_draining
     task = state.starter_loop_task
     state.starter_loop_task = None
     if task is not None:
@@ -835,11 +862,21 @@ async def shutdown() -> None:
     worker_task = codex_worker_task
     codex_worker_task = None
     if worker_task is not None:
-        worker_task.cancel()
         try:
-            await worker_task
-        except asyncio.CancelledError:
-            pass
+            codex_worker_draining = True
+            await asyncio.wait_for(worker_task, timeout=codex_worker_drain_timeout_seconds)
+        except TimeoutError:
+            logger.warning(
+                "[codex_worker] drain timeout reached (%ss); cancelling task",
+                codex_worker_drain_timeout_seconds,
+            )
+            worker_task.cancel()
+            try:
+                await worker_task
+            except asyncio.CancelledError:
+                pass
+        finally:
+            codex_worker_draining = False
     if leader_controller.is_leader:
         leader_controller.release()
 
