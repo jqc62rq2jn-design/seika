@@ -4,6 +4,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
+from uuid import uuid4
 
 from codex_exec import CodexExecConfig, CodexExecResult, run_codex_exec
 from sensitive_masking import mask_sensitive_ids
@@ -13,6 +14,7 @@ SplitFn = Callable[[str, int], list[str]]
 TryAcquireFn = Callable[[str], Awaitable[object | None]]
 ReleaseFn = Callable[[str, object], Awaitable[None]]
 ExecRunner = Callable[..., Awaitable[CodexExecResult]]
+LifecycleHook = Callable[[str], Awaitable[None]]
 
 
 @asynccontextmanager
@@ -53,6 +55,8 @@ async def run_codex_request(
     logger: logging.Logger,
     typing_cm: Any | None = None,
     exec_runner: ExecRunner = run_codex_exec,
+    on_started: LifecycleHook | None = None,
+    on_finished: LifecycleHook | None = None,
 ) -> None:
     def with_tag(tag: str, text: str) -> str:
         return f"{tag} {text}"
@@ -69,6 +73,15 @@ async def run_codex_request(
     if acquired_lock is None:
         await send_tagged("[受付]", lock_busy_message)
         return
+    request_id = uuid4().hex[:12]
+    lifecycle_started = False
+
+    if on_started is not None:
+        try:
+            await on_started(request_id)
+            lifecycle_started = True
+        except Exception:
+            logger.exception("[%s] codex lifecycle start failed user_id=%s", log_key, user_id)
 
     async def on_progress(agent_message: str) -> None:
         masked = mask_sensitive_ids(agent_message)
@@ -107,7 +120,6 @@ async def run_codex_request(
                     masked_reply = mask_sensitive_ids(result.final_message)
                     await send_tagged_chunks("[完了報告]", masked_reply)
                     return
-                await send_tagged("[完了報告]", f"codexジョブが完了しました。run_id={result.run_id}")
                 return
 
             logger.warning(
@@ -124,4 +136,14 @@ async def run_codex_request(
 
             await send_tagged("[完了報告]", f"codexジョブが失敗しました。run_id={result.run_id}")
     finally:
+        if lifecycle_started and on_finished is not None:
+            try:
+                await on_finished(request_id)
+            except Exception:
+                logger.exception(
+                    "[%s] codex lifecycle finish failed user_id=%s request_id=%s",
+                    log_key,
+                    user_id,
+                    request_id,
+                )
         await lock_release(thread_key, acquired_lock)

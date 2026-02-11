@@ -115,7 +115,6 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
             sent,
             [
                 "[途中経過] progress",
-                "[完了報告] codexジョブが完了しました。run_id=run-1",
             ],
         )
         self.assertEqual(released, [("channel:1", lock)])
@@ -263,3 +262,58 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
                 "[完了報告] done",
             ],
         )
+
+    async def test_run_codex_request_calls_lifecycle_hooks(self) -> None:
+        sent: list[str] = []
+        lock = object()
+        started_ids: list[str] = []
+        finished_ids: list[str] = []
+
+        async def send_text(text: str) -> None:
+            sent.append(text)
+
+        async def try_acquire(_: str) -> object | None:
+            return lock
+
+        async def release(_: str, __: object) -> None:
+            return
+
+        async def exec_runner(**_: object) -> CodexExecResult:
+            return CodexExecResult(
+                run_id="run-hooks",
+                ok=True,
+                final_message="done",
+                progress_message_count=0,
+                progress_agent_message_count=0,
+                return_code=0,
+                timed_out=False,
+            )
+
+        async def on_started(request_id: str) -> None:
+            started_ids.append(request_id)
+
+        async def on_finished(request_id: str) -> None:
+            finished_ids.append(request_id)
+
+        await run_codex_request(
+            log_key="test",
+            user_id=1,
+            prompt="hello",
+            thread_key="channel:1",
+            lock_busy_message="busy",
+            send_text=send_text,
+            split_message=lambda text, _: [text],
+            max_reply_chars=1800,
+            lock_try_acquire=try_acquire,
+            lock_release=release,
+            exec_config=self.config,
+            logger=self.logger,
+            exec_runner=exec_runner,
+            on_started=on_started,
+            on_finished=on_finished,
+        )
+
+        self.assertEqual(sent, ["[完了報告] done"])
+        self.assertEqual(len(started_ids), 1)
+        self.assertEqual(finished_ids, started_ids)
+        self.assertTrue(started_ids[0])
