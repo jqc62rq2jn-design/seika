@@ -13,6 +13,7 @@ from codex_mention import extract_mention_or_reply_codex_prompt
 from codex_restart_notifier import CodexRestartNotifier
 from seika_doctor import generate_doctor_checks
 from codex_exec import CodexExecConfig
+from seika_leader_lock import SeikaLeaderLock
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
 from features.starter_feature import StarterFeature
@@ -85,6 +86,10 @@ codex_exec_locks = ThreadScopedLockManager()
 codex_restart_notifier = CodexRestartNotifier(getattr(config, "codex_restart_notice_path", first_env("SEIKA_CODEX_RESTART_NOTICE_PATH", default="data/codex_restart_notices.json")))
 commands_synced = False
 x_feed_lock_path = Path(first_env("X_FEED_LOCK_PATH", default=".x_feed.lock"))
+instance_role = first_env("SEIKA_INSTANCE_ROLE", default="active").lower()
+leader_lock_path = Path(first_env("SEIKA_LEADER_LOCK_PATH", default="data/.seika_leader.lock"))
+leader_lock = SeikaLeaderLock(leader_lock_path)
+is_leader_instance = False
 
 
 def _is_operator(user_id: int) -> bool:
@@ -110,6 +115,18 @@ async def _ensure_operator(interaction: discord.Interaction) -> bool:
             "このコマンドは運用者ユーザーのみ実行できます。",
             ephemeral=True,
         )
+    return False
+
+
+async def _ensure_leader(interaction: discord.Interaction) -> bool:
+    if is_leader_instance:
+        return True
+
+    message = "このインスタンスはstandbyです。activeインスタンスで再実行してください。"
+    if interaction.response.is_done():
+        await interaction.followup.send(message, ephemeral=True)
+    else:
+        await interaction.response.send_message(message, ephemeral=True)
     return False
 
 
@@ -326,6 +343,8 @@ FeatureName = Literal["join", "starter", "x_feed"]
 async def seika_pause(interaction: discord.Interaction, feature: FeatureName) -> None:
     if not await _ensure_operator(interaction):
         return
+    if not await _ensure_leader(interaction):
+        return
 
     await interaction.response.defer(ephemeral=True, thinking=True)
     if state.feature_paused.get(feature, False):
@@ -341,6 +360,8 @@ async def seika_pause(interaction: discord.Interaction, feature: FeatureName) ->
 @app_commands.describe(feature="再開する機能")
 async def seika_resume(interaction: discord.Interaction, feature: FeatureName) -> None:
     if not await _ensure_operator(interaction):
+        return
+    if not await _ensure_leader(interaction):
         return
 
     await interaction.response.defer(ephemeral=True, thinking=True)
@@ -367,6 +388,8 @@ async def seika_resume(interaction: discord.Interaction, feature: FeatureName) -
 @app_commands.describe(prompt="Codexへ渡す指示")
 async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
     if not await _ensure_operator(interaction):
+        return
+    if not await _ensure_leader(interaction):
         return
 
     ephemeral = not config.codex_exec_public
@@ -480,6 +503,12 @@ async def starter_loop() -> None:
 async def on_ready() -> None:
     global commands_synced
 
+    logger.info(
+        "[leader] role=%s leader_lock=%s leader_path=%s",
+        instance_role,
+        is_leader_instance,
+        leader_lock_path,
+    )
     logger.info("[boot] logged in user=%s user_id=%s", client.user, client.user.id)
     logger.info(
         "[join] config guild=%s channels=%s cooldown=%ss min_msgs=%s daily_budget=%s",
@@ -511,10 +540,13 @@ async def on_ready() -> None:
         config.codex_exec_timeout_seconds,
         config.codex_exec_thread_state_path,
     )
-    try:
-        await codex_restart_notifier.notify_pending_restarts(client=client, logger=logger)
-    except Exception:
-        logger.exception("[codex_restart] notify pending failed")
+    if is_leader_instance:
+        try:
+            await codex_restart_notifier.notify_pending_restarts(client=client, logger=logger)
+        except Exception:
+            logger.exception("[codex_restart] notify pending failed")
+    else:
+        logger.info("[codex_restart] skipped because standby instance")
 
     if not commands_synced:
         if config.target_guild_id:
@@ -530,6 +562,10 @@ async def on_ready() -> None:
             synced = await tree.sync()
             logger.info("[command] synced global_commands count=%s", len(synced))
         commands_synced = True
+
+    if not is_leader_instance:
+        logger.info("[leader] standby instance: starter/x_feed startup skipped")
+        return
 
     await starter_feature.seed_last_human_activity()
     if state.starter_loop_task is None or state.starter_loop_task.done():
@@ -548,6 +584,8 @@ async def on_ready() -> None:
 
 @client.event
 async def on_message(message: discord.Message) -> None:
+    if not is_leader_instance:
+        return
     await pipeline.handle_message(message)
 
 
@@ -561,9 +599,21 @@ async def shutdown() -> None:
         except asyncio.CancelledError:
             pass
     await x_feed_service.stop()
+    if is_leader_instance:
+        leader_lock.release()
 
 
 async def main() -> None:
+    global is_leader_instance
+    is_leader_instance = leader_lock.acquire()
+    if is_leader_instance:
+        logger.info("[leader] acquired lock path=%s role=%s", leader_lock_path, instance_role)
+    else:
+        logger.warning(
+            "[leader] lock unavailable path=%s role=%s; running as standby",
+            leader_lock_path,
+            instance_role,
+        )
     try:
         await client.start(config.bot_token)
     finally:
