@@ -264,6 +264,56 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
+    async def test_run_codex_request_tags_handoff_progress(self) -> None:
+        sent: list[str] = []
+        lock = object()
+
+        async def send_text(text: str) -> None:
+            sent.append(text)
+
+        async def try_acquire(_: str) -> object | None:
+            return lock
+
+        async def release(_: str, __: object) -> None:
+            return
+
+        async def exec_runner(**kwargs: object) -> CodexExecResult:
+            on_agent_message = kwargs["on_agent_message"]
+            await on_agent_message("[handoff] 残タスク整理モードへ移行します。")
+            return CodexExecResult(
+                run_id="run-handoff",
+                ok=True,
+                final_message="完了事項...",
+                progress_message_count=1,
+                progress_agent_message_count=0,
+                return_code=0,
+                timed_out=False,
+            )
+
+        await run_codex_request(
+            log_key="test",
+            user_id=1,
+            prompt="hello",
+            thread_key="channel:1",
+            lock_busy_message="busy",
+            send_text=send_text,
+            split_message=lambda text, _: [text],
+            max_reply_chars=1800,
+            lock_try_acquire=try_acquire,
+            lock_release=release,
+            exec_config=self.config,
+            logger=self.logger,
+            exec_runner=exec_runner,
+        )
+
+        self.assertEqual(
+            sent,
+            [
+                "[途中経過] 残タスク整理モードへ移行します。",
+                "[最終報告] 完了事項...",
+            ],
+        )
+
     async def test_run_codex_request_calls_lifecycle_hooks(self) -> None:
         sent: list[str] = []
         lock = object()
