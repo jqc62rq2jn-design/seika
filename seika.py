@@ -13,12 +13,14 @@ from codex_mention import extract_mention_or_reply_codex_prompt
 from codex_restart_notifier import CodexRestartNotifier
 from seika_doctor import generate_doctor_checks
 from codex_exec import CodexExecConfig
+from seika_leader_controller import SeikaLeaderController
 from seika_leader_lock import SeikaLeaderLock
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
 from features.starter_feature import StarterFeature
 from message_pipeline import MessagePipeline
 from seika_env import load_config
+from seika_env import env_int
 from seika_env import first_env
 from seika_status import build_status_lines
 from seika_state import create_runtime_state
@@ -90,6 +92,15 @@ instance_role = first_env("SEIKA_INSTANCE_ROLE", default="active").lower()
 leader_lock_path = Path(first_env("SEIKA_LEADER_LOCK_PATH", default="data/.seika_leader.lock"))
 leader_lock = SeikaLeaderLock(leader_lock_path)
 is_leader_instance = False
+leader_retry_seconds = max(3, env_int("SEIKA_LEADER_RETRY_SECONDS", 10, minimum=1))
+leader_probe_task: asyncio.Task | None = None
+
+
+async def _noop_on_promoted() -> None:
+    return
+
+
+leader_controller = SeikaLeaderController(lock=leader_lock, on_promoted=_noop_on_promoted)
 
 
 def _is_operator(user_id: int) -> bool:
@@ -119,7 +130,7 @@ async def _ensure_operator(interaction: discord.Interaction) -> bool:
 
 
 async def _ensure_leader(interaction: discord.Interaction) -> bool:
-    if is_leader_instance:
+    if leader_controller.is_leader:
         return True
 
     message = "このインスタンスはstandbyです。activeインスタンスで再実行してください。"
@@ -499,9 +510,56 @@ async def starter_loop() -> None:
         await asyncio.sleep(max(10, config.starter_check_interval_seconds))
 
 
+async def _start_leader_runtime() -> None:
+    await starter_feature.seed_last_human_activity()
+    if state.starter_loop_task is None or state.starter_loop_task.done():
+        state.starter_loop_task = asyncio.create_task(starter_loop(), name="seika-starter-loop")
+
+    if state.feature_paused.get("x_feed", False):
+        logger.info("[x_feed] startup skipped because paused")
+        return
+
+    if x_feed_service.started:
+        return
+
+    try:
+        await x_feed_service.start()
+    except Exception:
+        logger.exception("[boot] x_feed startup failed; shutting down")
+        await client.close()
+
+
+async def _leader_probe_loop() -> None:
+    await client.wait_until_ready()
+    while not client.is_closed():
+        if leader_controller.is_leader:
+            await asyncio.sleep(leader_retry_seconds)
+            continue
+        promoted = False
+        try:
+            promoted = await leader_controller.promote_if_possible()
+        except Exception:
+            logger.exception("[leader] promotion probe failed")
+        if promoted:
+            global is_leader_instance
+            is_leader_instance = True
+            logger.info(
+                "[leader] promotion succeeded path=%s role=%s",
+                leader_lock_path,
+                instance_role,
+            )
+            try:
+                await codex_restart_notifier.notify_pending_restarts(client=client, logger=logger)
+            except Exception:
+                logger.exception("[codex_restart] notify pending failed after promotion")
+            await _start_leader_runtime()
+            return
+        await asyncio.sleep(leader_retry_seconds)
+
+
 @client.event
 async def on_ready() -> None:
-    global commands_synced
+    global commands_synced, leader_probe_task
 
     logger.info(
         "[leader] role=%s leader_lock=%s leader_path=%s",
@@ -540,7 +598,7 @@ async def on_ready() -> None:
         config.codex_exec_timeout_seconds,
         config.codex_exec_thread_state_path,
     )
-    if is_leader_instance:
+    if leader_controller.is_leader:
         try:
             await codex_restart_notifier.notify_pending_restarts(client=client, logger=logger)
         except Exception:
@@ -563,33 +621,27 @@ async def on_ready() -> None:
             logger.info("[command] synced global_commands count=%s", len(synced))
         commands_synced = True
 
-    if not is_leader_instance:
+    if not leader_controller.is_leader:
         logger.info("[leader] standby instance: starter/x_feed startup skipped")
+        if leader_probe_task is None or leader_probe_task.done():
+            leader_probe_task = asyncio.create_task(
+                _leader_probe_loop(),
+                name="seika-leader-probe",
+            )
         return
 
-    await starter_feature.seed_last_human_activity()
-    if state.starter_loop_task is None or state.starter_loop_task.done():
-        state.starter_loop_task = asyncio.create_task(starter_loop(), name="seika-starter-loop")
-
-    if state.feature_paused.get("x_feed", False):
-        logger.info("[x_feed] startup skipped because paused")
-        return
-
-    try:
-        await x_feed_service.start()
-    except Exception:
-        logger.exception("[boot] x_feed startup failed; shutting down")
-        await client.close()
+    await _start_leader_runtime()
 
 
 @client.event
 async def on_message(message: discord.Message) -> None:
-    if not is_leader_instance:
+    if not leader_controller.is_leader:
         return
     await pipeline.handle_message(message)
 
 
 async def shutdown() -> None:
+    global leader_probe_task
     task = state.starter_loop_task
     state.starter_loop_task = None
     if task is not None:
@@ -599,14 +651,24 @@ async def shutdown() -> None:
         except asyncio.CancelledError:
             pass
     await x_feed_service.stop()
-    if is_leader_instance:
-        leader_lock.release()
+    probe_task = leader_probe_task
+    leader_probe_task = None
+    if probe_task is not None:
+        probe_task.cancel()
+        try:
+            await probe_task
+        except asyncio.CancelledError:
+            pass
+    if leader_controller.is_leader:
+        leader_controller.release()
 
 
 async def main() -> None:
     global is_leader_instance
-    is_leader_instance = leader_lock.acquire()
-    if is_leader_instance:
+    initial_leader = leader_lock.acquire()
+    leader_controller.set_initial_state(initial_leader)
+    is_leader_instance = leader_controller.is_leader
+    if leader_controller.is_leader:
         logger.info("[leader] acquired lock path=%s role=%s", leader_lock_path, instance_role)
     else:
         logger.warning(
