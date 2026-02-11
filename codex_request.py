@@ -88,6 +88,9 @@ async def run_codex_request(
         if masked.startswith("[command] "):
             await send_tagged_chunks("[コード実行]", masked[len("[command] ") :].strip())
             return
+        if masked.startswith("[handoff] "):
+            await send_tagged_chunks("[途中経過]", masked[len("[handoff] ") :].strip())
+            return
         await send_tagged_chunks("[途中経過]", masked)
 
     active_typing_cm = typing_cm if typing_cm is not None else _noop_typing()

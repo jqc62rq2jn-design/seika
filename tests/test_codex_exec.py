@@ -254,3 +254,63 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.timed_out)
         self.assertEqual(result.progress_message_count, 0)
         self.assertEqual(result.progress_agent_message_count, 0)
+
+    async def test_run_codex_exec_timeout_switches_to_handoff_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+            config = CodexExecConfig(
+                workspace="/tmp/workspace",
+                sandbox="read-only",
+                model="",
+                timeout_seconds=6,
+                max_reply_chars=1800,
+                thread_state_path=str(thread_state_path),
+            )
+
+            def fake_build_exec_command(prompt: str, cfg: CodexExecConfig) -> list[str]:
+                code = (
+                    "import json,time; "
+                    "print(json.dumps({'type':'thread.started','thread_id':'thread-1'}), flush=True); "
+                    "time.sleep(10)"
+                )
+                return ["python3", "-c", code]
+
+            def fake_build_resume_command(
+                prompt: str,
+                thread_id: str,
+                cfg: CodexExecConfig,
+            ) -> list[str]:
+                self.assertEqual(thread_id, "thread-1")
+                self.assertIn("残タスク(優先順)", prompt)
+                code = (
+                    "import json; "
+                    "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'完了事項: - A\\n残タスク(優先順): 1. B'}}))"
+                )
+                return ["python3", "-c", code]
+
+            progress_messages: list[str] = []
+
+            async def on_progress(text: str) -> None:
+                progress_messages.append(text)
+
+            with (
+                patch("codex_exec._build_exec_command", side_effect=fake_build_exec_command),
+                patch("codex_exec._build_resume_command", side_effect=fake_build_resume_command),
+            ):
+                result = await run_codex_exec(
+                    prompt="anything",
+                    config=config,
+                    thread_key="channel:123",
+                    on_agent_message=on_progress,
+                )
+
+            self.assertTrue(result.ok)
+            self.assertFalse(result.timed_out)
+            self.assertEqual(result.return_code, 0)
+            self.assertIn("残タスク(優先順)", result.final_message)
+            self.assertGreaterEqual(result.progress_message_count, 1)
+            self.assertGreaterEqual(result.progress_agent_message_count, 1)
+            self.assertIn(
+                "[handoff] 実行時間が上限の2/3に達したため、残タスク整理モードへ移行します。",
+                progress_messages,
+            )
