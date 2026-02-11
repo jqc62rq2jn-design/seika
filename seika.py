@@ -107,6 +107,25 @@ def _feature_state_text(feature: str) -> str:
     return "paused" if state.feature_paused.get(feature, False) else "running"
 
 
+def _split_discord_message(text: str, max_chars: int) -> list[str]:
+    body = (text or "").strip()
+    if not body:
+        return ["Codexからの最終メッセージが空でした。"]
+
+    limit = max(100, min(1900, max_chars))
+    chunks: list[str] = []
+    remaining = body
+    while len(remaining) > limit:
+        split_at = remaining.rfind("\n", 0, limit + 1)
+        if split_at <= 0:
+            split_at = limit
+        chunks.append(remaining[:split_at].rstrip())
+        remaining = remaining[split_at:].lstrip()
+    if remaining:
+        chunks.append(remaining)
+    return chunks
+
+
 async def _handle_dm_codex_message(message: discord.Message) -> None:
     if not _is_operator(message.author.id):
         logger.warning("[dm_codex] denied user_id=%s", message.author.id)
@@ -146,13 +165,17 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
             return
 
     if result.ok:
+        masked_reply = mask_sensitive_ids(result.final_message)
+        chunks = _split_discord_message(masked_reply, config.codex_exec_max_reply_chars)
         logger.info(
-            "[dm_codex] completed run_id=%s user_id=%s chars=%s",
+            "[dm_codex] completed run_id=%s user_id=%s chars=%s chunks=%s",
             result.run_id,
             message.author.id,
-            len(result.final_message),
+            len(masked_reply),
+            len(chunks),
         )
-        await message.channel.send(mask_sensitive_ids(result.final_message))
+        for chunk in chunks:
+            await message.channel.send(chunk)
         return
 
     logger.warning(
@@ -311,16 +334,17 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
             return
 
     if result.ok:
+        masked_reply = mask_sensitive_ids(result.final_message)
+        chunks = _split_discord_message(masked_reply, config.codex_exec_max_reply_chars)
         logger.info(
-            "[command] codex completed run_id=%s user_id=%s chars=%s",
+            "[command] codex completed run_id=%s user_id=%s chars=%s chunks=%s",
             result.run_id,
             interaction.user.id,
-            len(result.final_message),
+            len(masked_reply),
+            len(chunks),
         )
-        await interaction.followup.send(
-            mask_sensitive_ids(result.final_message),
-            ephemeral=ephemeral,
-        )
+        for chunk in chunks:
+            await interaction.followup.send(chunk, ephemeral=ephemeral)
         return
 
     logger.warning(
