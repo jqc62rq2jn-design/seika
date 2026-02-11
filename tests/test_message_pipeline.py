@@ -18,6 +18,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.starter_feature = SimpleNamespace(maybe_start=AsyncMock())
         self.link_feature = SimpleNamespace(handle_message=AsyncMock())
         self.dm_codex_handler = AsyncMock()
+        self.mention_codex_handler = AsyncMock(return_value=False)
         self.pipeline = MessagePipeline(
             config=self.config,
             state=self.state,
@@ -25,6 +26,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
             starter_feature=self.starter_feature,  # type: ignore[arg-type]
             link_translation_feature=self.link_feature,  # type: ignore[arg-type]
             dm_codex_handler=self.dm_codex_handler,
+            mention_codex_handler=self.mention_codex_handler,
         )
 
     def _build_message(self, *, content: str = "hello world") -> SimpleNamespace:
@@ -54,7 +56,31 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         await self.pipeline.handle_message(message)
 
         self.dm_codex_handler.assert_awaited_once_with(message)
+        self.mention_codex_handler.assert_not_called()
         self.join_feature.handle_message.assert_not_called()
+
+    async def test_pipeline_stops_when_mention_codex_handler_handles_message(self) -> None:
+        message = self._build_message(content="<@999> codex 状態を確認")
+        self.mention_codex_handler = AsyncMock(return_value=True)
+        self.pipeline.mention_codex_handler = self.mention_codex_handler
+        self.link_feature.handle_message = AsyncMock(return_value=False)
+
+        await self.pipeline.handle_message(message)
+
+        self.mention_codex_handler.assert_awaited_once_with(message)
+        self.link_feature.handle_message.assert_not_called()
+        self.join_feature.handle_message.assert_not_called()
+
+    async def test_pipeline_continues_when_mention_codex_handler_does_not_handle(self) -> None:
+        message = self._build_message(content="今日はいい天気ですね")
+        self.mention_codex_handler = AsyncMock(return_value=False)
+        self.pipeline.mention_codex_handler = self.mention_codex_handler
+        self.link_feature.handle_message = AsyncMock(return_value=False)
+
+        await self.pipeline.handle_message(message)
+
+        self.mention_codex_handler.assert_awaited_once_with(message)
+        self.join_feature.handle_message.assert_awaited_once_with(message, 456)
 
     async def test_pipeline_stops_when_link_feature_handles_message(self) -> None:
         message = self._build_message()
