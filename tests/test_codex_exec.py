@@ -77,17 +77,25 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
                 )
                 return ["python3", "-c", code]
 
+            progress_messages: list[str] = []
+
+            async def on_progress(text: str) -> None:
+                progress_messages.append(text)
+
             with patch("codex_exec._build_exec_command", side_effect=fake_build_exec_command):
                 result = await run_codex_exec(
                     prompt="anything",
                     config=config,
                     thread_key="channel:123",
+                    on_agent_message=on_progress,
                 )
 
             self.assertTrue(result.ok)
             self.assertFalse(result.timed_out)
             self.assertEqual(result.return_code, 0)
             self.assertEqual(result.final_message, "step 1\n\ndone")
+            self.assertEqual(result.progress_message_count, 2)
+            self.assertEqual(progress_messages, ["step 1", "done"])
             state = json.loads(thread_state_path.read_text(encoding="utf-8"))
             self.assertEqual(state["channel:123"], "thread-1")
 
@@ -133,6 +141,7 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             exec_mock.assert_not_called()
             self.assertTrue(result.ok)
             self.assertEqual(result.final_message, "resumed")
+            self.assertEqual(result.progress_message_count, 1)
 
     async def test_run_codex_exec_resume_failure_falls_back_to_exec(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -178,6 +187,7 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             exec_mock.assert_called_once()
             self.assertTrue(result.ok)
             self.assertEqual(result.final_message, "fresh")
+            self.assertEqual(result.progress_message_count, 1)
             state = json.loads(thread_state_path.read_text(encoding="utf-8"))
             self.assertEqual(state["channel:123"], "thread-new")
 
@@ -199,3 +209,4 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(result.ok)
         self.assertTrue(result.timed_out)
+        self.assertEqual(result.progress_message_count, 0)
