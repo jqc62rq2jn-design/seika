@@ -1,0 +1,183 @@
+from __future__ import annotations
+
+import sqlite3
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class CodexJob:
+    job_id: str
+    source: str
+    user_id: int
+    channel_id: int
+    prompt: str
+    thread_key: str
+    attempts: int
+
+
+class CodexJobQueue:
+    def __init__(self, db_path: str) -> None:
+        self._path = Path(db_path).expanduser()
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_db()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self._path), timeout=5.0)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_db(self) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS codex_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    source TEXT NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    channel_id INTEGER NOT NULL,
+                    prompt TEXT NOT NULL,
+                    thread_key TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    worker_id TEXT,
+                    last_error TEXT
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_codex_jobs_status_created "
+                "ON codex_jobs(status, created_at)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_codex_jobs_thread_status "
+                "ON codex_jobs(thread_key, status)"
+            )
+
+    def enqueue(
+        self,
+        *,
+        source: str,
+        user_id: int,
+        channel_id: int,
+        prompt: str,
+        thread_key: str,
+    ) -> str:
+        now = time.time()
+        job_id = uuid.uuid4().hex[:12]
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO codex_jobs (
+                    job_id, source, user_id, channel_id, prompt, thread_key,
+                    status, attempts, created_at, updated_at, worker_id, last_error
+                ) VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, NULL, NULL)
+                """,
+                (job_id, source, user_id, channel_id, prompt, thread_key, now, now),
+            )
+        return job_id
+
+    def claim_next(self, *, worker_id: str, stale_after_seconds: int) -> CodexJob | None:
+        now = time.time()
+        stale_before = now - max(1, stale_after_seconds)
+        with self._connect() as conn:
+            conn.isolation_level = None
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    """
+                    SELECT *
+                    FROM codex_jobs j
+                    WHERE j.status = 'queued'
+                      AND NOT EXISTS (
+                        SELECT 1
+                        FROM codex_jobs r
+                        WHERE r.status = 'running'
+                          AND r.thread_key = j.thread_key
+                      )
+                    ORDER BY j.created_at ASC
+                    LIMIT 1
+                    """
+                ).fetchone()
+                if row is None:
+                    row = conn.execute(
+                        """
+                        SELECT *
+                        FROM codex_jobs
+                        WHERE status = 'running'
+                          AND updated_at < ?
+                        ORDER BY updated_at ASC
+                        LIMIT 1
+                        """,
+                        (stale_before,),
+                    ).fetchone()
+                if row is None:
+                    conn.execute("COMMIT")
+                    return None
+
+                attempts = int(row["attempts"]) + 1
+                conn.execute(
+                    """
+                    UPDATE codex_jobs
+                    SET status = 'running',
+                        attempts = ?,
+                        updated_at = ?,
+                        worker_id = ?,
+                        last_error = NULL
+                    WHERE job_id = ?
+                    """,
+                    (attempts, now, worker_id, row["job_id"]),
+                )
+                conn.execute("COMMIT")
+                return CodexJob(
+                    job_id=str(row["job_id"]),
+                    source=str(row["source"]),
+                    user_id=int(row["user_id"]),
+                    channel_id=int(row["channel_id"]),
+                    prompt=str(row["prompt"]),
+                    thread_key=str(row["thread_key"]),
+                    attempts=attempts,
+                )
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+
+    def touch_running(self, *, job_id: str, worker_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE codex_jobs
+                SET updated_at = ?
+                WHERE job_id = ?
+                  AND status = 'running'
+                  AND worker_id = ?
+                """,
+                (time.time(), job_id, worker_id),
+            )
+
+    def complete(self, *, job_id: str, worker_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM codex_jobs WHERE job_id = ? AND worker_id = ?",
+                (job_id, worker_id),
+            )
+
+    def requeue(self, *, job_id: str, worker_id: str, error_text: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE codex_jobs
+                SET status = 'queued',
+                    updated_at = ?,
+                    worker_id = NULL,
+                    last_error = ?
+                WHERE job_id = ?
+                  AND worker_id = ?
+                """,
+                (time.time(), error_text[:500], job_id, worker_id),
+            )
+
