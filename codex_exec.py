@@ -7,6 +7,7 @@ import tempfile
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Awaitable, Callable
 
 from sensitive_masking import mask_sensitive_ids
 
@@ -28,6 +29,7 @@ class CodexExecResult:
     run_id: str
     ok: bool
     final_message: str
+    progress_message_count: int
     return_code: int
     timed_out: bool
 
@@ -135,66 +137,107 @@ def _write_thread_id(path: Path, thread_key: str, thread_id: str) -> None:
     _save_thread_state(path, state)
 
 
-def _parse_json_events(stdout_path: Path) -> tuple[str, str]:
-    thread_id = ""
-    messages: list[str] = []
-    for line in _read_text(stdout_path).splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            payload = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(payload, dict):
-            continue
+def _parse_json_event_line(line: str) -> tuple[str, str]:
+    stripped = line.strip()
+    if not stripped:
+        return "", ""
+    try:
+        payload = json.loads(stripped)
+    except json.JSONDecodeError:
+        return "", ""
+    if not isinstance(payload, dict):
+        return "", ""
 
-        if payload.get("type") == "thread.started":
-            raw_thread_id = payload.get("thread_id")
-            if isinstance(raw_thread_id, str) and raw_thread_id.strip():
-                thread_id = raw_thread_id.strip()
-            continue
+    if payload.get("type") == "thread.started":
+        raw_thread_id = payload.get("thread_id")
+        if isinstance(raw_thread_id, str) and raw_thread_id.strip():
+            return raw_thread_id.strip(), ""
+        return "", ""
 
-        if payload.get("type") != "item.completed":
-            continue
-        item = payload.get("item")
-        if not isinstance(item, dict):
-            continue
-        if item.get("type") != "agent_message":
-            continue
-        text = item.get("text")
-        if isinstance(text, str) and text.strip():
-            messages.append(text.strip())
-    return thread_id, "\n\n".join(messages)
+    if payload.get("type") != "item.completed":
+        return "", ""
+    item = payload.get("item")
+    if not isinstance(item, dict):
+        return "", ""
+    if item.get("type") != "agent_message":
+        return "", ""
+    text = item.get("text")
+    if isinstance(text, str) and text.strip():
+        return "", text.strip()
+    return "", ""
 
 
 async def _run_command(
     command: list[str],
     *,
-    stdout_path: Path,
     stderr_path: Path,
     timeout_seconds: int,
-) -> tuple[int, bool]:
+    on_agent_message: Callable[[str], Awaitable[None]] | None = None,
+    logger: logging.Logger | None = None,
+) -> tuple[int, bool, str, str, int]:
     timed_out = False
     return_code = 1
-    with stdout_path.open("wb") as stdout_file, stderr_path.open("wb") as stderr_file:
+    thread_id = ""
+    messages: list[str] = []
+    active_logger = logger or logging.getLogger(__name__)
+    start = asyncio.get_running_loop().time()
+
+    with stderr_path.open("wb") as stderr_file:
         process = await asyncio.create_subprocess_exec(
             *command,
-            stdout=stdout_file,
+            stdout=asyncio.subprocess.PIPE,
             stderr=stderr_file,
         )
-        try:
-            await asyncio.wait_for(
-                process.wait(),
-                timeout=float(timeout_seconds),
-            )
-            return_code = process.returncode if process.returncode is not None else 1
-        except asyncio.TimeoutError:
-            timed_out = True
-            process.kill()
-            await process.wait()
-            return_code = process.returncode if process.returncode is not None else 124
-    return return_code, timed_out
+        assert process.stdout is not None
+
+        while True:
+            remaining = float(timeout_seconds) - (asyncio.get_running_loop().time() - start)
+            if remaining <= 0:
+                timed_out = True
+                process.kill()
+                await process.wait()
+                return_code = process.returncode if process.returncode is not None else 124
+                break
+            try:
+                raw_line = await asyncio.wait_for(process.stdout.readline(), timeout=remaining)
+            except asyncio.TimeoutError:
+                timed_out = True
+                process.kill()
+                await process.wait()
+                return_code = process.returncode if process.returncode is not None else 124
+                break
+
+            if not raw_line:
+                break
+            line = raw_line.decode("utf-8", errors="replace")
+            parsed_thread_id, parsed_message = _parse_json_event_line(line)
+            if parsed_thread_id:
+                thread_id = parsed_thread_id
+            if parsed_message:
+                messages.append(parsed_message)
+                if on_agent_message is not None:
+                    try:
+                        await on_agent_message(parsed_message)
+                    except Exception:
+                        active_logger.warning("[codex] progress callback failed", exc_info=True)
+
+        if not timed_out:
+            remaining = float(timeout_seconds) - (asyncio.get_running_loop().time() - start)
+            if remaining <= 0:
+                timed_out = True
+                process.kill()
+                await process.wait()
+                return_code = process.returncode if process.returncode is not None else 124
+            else:
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=remaining)
+                    return_code = process.returncode if process.returncode is not None else 1
+                except asyncio.TimeoutError:
+                    timed_out = True
+                    process.kill()
+                    await process.wait()
+                    return_code = process.returncode if process.returncode is not None else 124
+    return return_code, timed_out, thread_id, "\n\n".join(messages), len(messages)
 
 
 async def run_codex_exec(
@@ -203,6 +246,7 @@ async def run_codex_exec(
     config: CodexExecConfig,
     thread_key: str = "",
     logger: logging.Logger | None = None,
+    on_agent_message: Callable[[str], Awaitable[None]] | None = None,
 ) -> CodexExecResult:
     active_logger = logger or logging.getLogger(__name__)
     run_id = uuid.uuid4().hex[:8]
@@ -221,7 +265,6 @@ async def run_codex_exec(
 
     with tempfile.TemporaryDirectory(prefix=f"seika-codex-{run_id}-") as tmp_dir:
         tmp_path = Path(tmp_dir)
-        stdout_path = tmp_path / "stdout.log"
         stderr_path = tmp_path / "stderr.log"
         known_thread_id = _read_thread_id(thread_state_path, thread_key)
         is_resume = bool(known_thread_id)
@@ -240,13 +283,13 @@ async def run_codex_exec(
             safe_thread_key,
         )
 
-        return_code, timed_out = await _run_command(
+        return_code, timed_out, thread_id, parsed_message, message_count = await _run_command(
             command,
-            stdout_path=stdout_path,
             stderr_path=stderr_path,
             timeout_seconds=normalized_config.timeout_seconds,
+            on_agent_message=on_agent_message,
+            logger=active_logger,
         )
-        thread_id, parsed_message = _parse_json_events(stdout_path)
 
         if is_resume and not timed_out and return_code != 0:
             stderr_tail = _read_tail(stderr_path)
@@ -267,13 +310,13 @@ async def run_codex_exec(
                     return_code,
                 )
             command = _build_exec_command(prompt, normalized_config)
-            return_code, timed_out = await _run_command(
+            return_code, timed_out, thread_id, parsed_message, message_count = await _run_command(
                 command,
-                stdout_path=stdout_path,
                 stderr_path=stderr_path,
                 timeout_seconds=normalized_config.timeout_seconds,
+                on_agent_message=on_agent_message,
+                logger=active_logger,
             )
-            thread_id, parsed_message = _parse_json_events(stdout_path)
 
         if not thread_id and known_thread_id:
             thread_id = known_thread_id
@@ -286,6 +329,7 @@ async def run_codex_exec(
                 run_id=run_id,
                 ok=False,
                 final_message=final_message,
+                progress_message_count=message_count,
                 return_code=return_code,
                 timed_out=True,
             )
@@ -306,6 +350,7 @@ async def run_codex_exec(
                 run_id=run_id,
                 ok=False,
                 final_message=final_message,
+                progress_message_count=message_count,
                 return_code=return_code,
                 timed_out=False,
             )
@@ -331,6 +376,7 @@ async def run_codex_exec(
             run_id=run_id,
             ok=True,
             final_message=final_message,
+            progress_message_count=message_count,
             return_code=return_code,
             timed_out=False,
         )

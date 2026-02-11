@@ -151,6 +151,12 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
         await message.channel.send("現在ほかのcodexジョブを実行中です。完了後に再実行してください。")
         return
 
+    async def on_progress(agent_message: str) -> None:
+        masked = mask_sensitive_ids(agent_message)
+        chunks = _split_discord_message(masked, config.codex_exec_max_reply_chars)
+        for chunk in chunks:
+            await message.channel.send(chunk)
+
     async with codex_exec_lock:
         try:
             result = await run_codex_exec(
@@ -158,6 +164,7 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
                 config=codex_exec_config,
                 thread_key=f"user:{message.author.id}",
                 logger=logger,
+                on_agent_message=on_progress,
             )
         except Exception:
             logger.exception("[dm_codex] crashed user_id=%s", message.author.id)
@@ -165,17 +172,18 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
             return
 
     if result.ok:
-        masked_reply = mask_sensitive_ids(result.final_message)
-        chunks = _split_discord_message(masked_reply, config.codex_exec_max_reply_chars)
         logger.info(
-            "[dm_codex] completed run_id=%s user_id=%s chars=%s chunks=%s",
+            "[dm_codex] completed run_id=%s user_id=%s chars=%s progress_msgs=%s",
             result.run_id,
             message.author.id,
-            len(masked_reply),
-            len(chunks),
+            len(result.final_message),
+            result.progress_message_count,
         )
-        for chunk in chunks:
-            await message.channel.send(chunk)
+        if result.progress_message_count == 0:
+            masked_reply = mask_sensitive_ids(result.final_message)
+            chunks = _split_discord_message(masked_reply, config.codex_exec_max_reply_chars)
+            for chunk in chunks:
+                await message.channel.send(chunk)
         return
 
     logger.warning(
@@ -317,6 +325,12 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
     elif interaction.user and interaction.user.id:
         thread_key = f"user:{interaction.user.id}"
 
+    async def on_progress(agent_message: str) -> None:
+        masked = mask_sensitive_ids(agent_message)
+        chunks = _split_discord_message(masked, config.codex_exec_max_reply_chars)
+        for chunk in chunks:
+            await interaction.followup.send(chunk, ephemeral=ephemeral)
+
     async with codex_exec_lock:
         try:
             result = await run_codex_exec(
@@ -324,6 +338,7 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
                 config=codex_exec_config,
                 thread_key=thread_key,
                 logger=logger,
+                on_agent_message=on_progress,
             )
         except Exception:
             logger.exception("[command] codex crashed user_id=%s", interaction.user.id)
@@ -334,17 +349,18 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
             return
 
     if result.ok:
-        masked_reply = mask_sensitive_ids(result.final_message)
-        chunks = _split_discord_message(masked_reply, config.codex_exec_max_reply_chars)
         logger.info(
-            "[command] codex completed run_id=%s user_id=%s chars=%s chunks=%s",
+            "[command] codex completed run_id=%s user_id=%s chars=%s progress_msgs=%s",
             result.run_id,
             interaction.user.id,
-            len(masked_reply),
-            len(chunks),
+            len(result.final_message),
+            result.progress_message_count,
         )
-        for chunk in chunks:
-            await interaction.followup.send(chunk, ephemeral=ephemeral)
+        if result.progress_message_count == 0:
+            masked_reply = mask_sensitive_ids(result.final_message)
+            chunks = _split_discord_message(masked_reply, config.codex_exec_max_reply_chars)
+            for chunk in chunks:
+                await interaction.followup.send(chunk, ephemeral=ephemeral)
         return
 
     logger.warning(
