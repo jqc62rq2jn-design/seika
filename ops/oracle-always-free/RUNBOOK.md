@@ -58,6 +58,14 @@ sudo systemctl restart seika
 sudo systemctl status seika --no-pager
 ```
 
+active/standby 構成を使う場合は `seika-active` を対象にします。
+
+```bash
+sudo systemctl restart seika-active
+sudo systemctl status seika-active --no-pager
+sudo systemctl status seika-standby --no-pager
+```
+
 ### 1-6. ログ確認
 
 ```bash
@@ -180,6 +188,16 @@ cd /home/ubuntu/seika
 ./ops/oracle-always-free/install_systemd.sh
 ./ops/oracle-always-free/acceptance_tests.sh
 ```
+
+active/standby の器を用意する場合:
+
+```bash
+cd /home/ubuntu/seika
+./ops/oracle-always-free/install_systemd_active_standby.sh
+```
+
+- この時点では `seika-active` のみ起動し、`seika-standby` は停止状態です。
+- leader lock 未導入の間は `seika-standby` を起動しないでください。
 
 ---
 
