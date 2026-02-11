@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -54,16 +55,31 @@ async def run_codex_request(
     typing_cm: Any | None = None,
     exec_runner: ExecRunner = run_codex_exec,
 ) -> None:
+    def with_tag(tag: str, text: str) -> str:
+        return f"{tag} {text}"
+
+    async def send_tagged(tag: str, text: str) -> None:
+        await send_text(with_tag(tag, text))
+
+    async def send_tagged_chunks(tag: str, text: str) -> None:
+        chunks = split_message(text, max_reply_chars)
+        for chunk in chunks:
+            await send_text(with_tag(tag, chunk))
+
     acquired_lock = await lock_try_acquire(thread_key)
     if acquired_lock is None:
-        await send_text(lock_busy_message)
+        await send_tagged("[受付]", lock_busy_message)
         return
+
+    request_id = uuid.uuid4().hex[:8]
+    await send_tagged("[受付]", f"codexジョブを受け付けました。request_id={request_id}")
 
     async def on_progress(agent_message: str) -> None:
         masked = mask_sensitive_ids(agent_message)
-        chunks = split_message(masked, max_reply_chars)
-        for chunk in chunks:
-            await send_text(chunk)
+        if masked.startswith("[command] "):
+            await send_tagged_chunks("[コード実行]", masked[len("[command] ") :].strip())
+            return
+        await send_tagged_chunks("[途中経過]", masked)
 
     active_typing_cm = typing_cm if typing_cm is not None else _noop_typing()
 
@@ -79,7 +95,7 @@ async def run_codex_request(
                 )
             except Exception:
                 logger.exception("[%s] codex crashed user_id=%s", log_key, user_id)
-                await send_text("codexジョブの実行に失敗しました。")
+                await send_tagged("[完了報告]", "codexジョブの実行に失敗しました。")
                 return
 
             if result.ok:
@@ -93,9 +109,9 @@ async def run_codex_request(
                 )
                 if result.progress_agent_message_count == 0:
                     masked_reply = mask_sensitive_ids(result.final_message)
-                    chunks = split_message(masked_reply, max_reply_chars)
-                    for chunk in chunks:
-                        await send_text(chunk)
+                    await send_tagged_chunks("[完了報告]", masked_reply)
+                    return
+                await send_tagged("[完了報告]", f"codexジョブが完了しました。run_id={result.run_id}")
                 return
 
             logger.warning(
@@ -107,9 +123,9 @@ async def run_codex_request(
                 result.timed_out,
             )
             if result.timed_out:
-                await send_text(f"codexジョブがタイムアウトしました。run_id={result.run_id}")
+                await send_tagged("[完了報告]", f"codexジョブがタイムアウトしました。run_id={result.run_id}")
                 return
 
-            await send_text(f"codexジョブが失敗しました。run_id={result.run_id}")
+            await send_tagged("[完了報告]", f"codexジョブが失敗しました。run_id={result.run_id}")
     finally:
         await lock_release(thread_key, acquired_lock)
