@@ -35,7 +35,17 @@ sudo systemctl daemon-reload
 
 # Migrate from legacy single service if present.
 if systemctl list-unit-files | grep -q '^seika\.service'; then
+  legacy_service_path="/etc/systemd/system/${LEGACY_SERVICE}.service"
+  legacy_backup_path="${legacy_service_path}.legacy.bak"
   sudo systemctl disable --now "${LEGACY_SERVICE}" || true
+  if [[ -f "${legacy_service_path}" && ! -L "${legacy_service_path}" ]]; then
+    if [[ ! -f "${legacy_backup_path}" ]]; then
+      sudo mv "${legacy_service_path}" "${legacy_backup_path}"
+    else
+      sudo rm -f "${legacy_service_path}"
+    fi
+    sudo systemctl daemon-reload
+  fi
   # Prevent accidental legacy unit restart during active/standby operation.
   sudo systemctl mask "${LEGACY_SERVICE}" || true
 fi
