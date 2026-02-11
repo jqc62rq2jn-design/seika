@@ -157,47 +157,48 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
         for chunk in chunks:
             await message.channel.send(chunk)
 
-    async with codex_exec_lock:
-        try:
-            result = await run_codex_exec(
-                prompt=prompt,
-                config=codex_exec_config,
-                thread_key=f"user:{message.author.id}",
-                logger=logger,
-                on_agent_message=on_progress,
+    async with message.channel.typing():
+        async with codex_exec_lock:
+            try:
+                result = await run_codex_exec(
+                    prompt=prompt,
+                    config=codex_exec_config,
+                    thread_key=f"user:{message.author.id}",
+                    logger=logger,
+                    on_agent_message=on_progress,
+                )
+            except Exception:
+                logger.exception("[dm_codex] crashed user_id=%s", message.author.id)
+                await message.channel.send("codexジョブの実行に失敗しました。")
+                return
+
+        if result.ok:
+            logger.info(
+                "[dm_codex] completed run_id=%s user_id=%s chars=%s progress_msgs=%s",
+                result.run_id,
+                message.author.id,
+                len(result.final_message),
+                result.progress_message_count,
             )
-        except Exception:
-            logger.exception("[dm_codex] crashed user_id=%s", message.author.id)
-            await message.channel.send("codexジョブの実行に失敗しました。")
+            if result.progress_agent_message_count == 0:
+                masked_reply = mask_sensitive_ids(result.final_message)
+                chunks = _split_discord_message(masked_reply, config.codex_exec_max_reply_chars)
+                for chunk in chunks:
+                    await message.channel.send(chunk)
             return
 
-    if result.ok:
-        logger.info(
-            "[dm_codex] completed run_id=%s user_id=%s chars=%s progress_msgs=%s",
+        logger.warning(
+            "[dm_codex] failed run_id=%s user_id=%s code=%s timeout=%s",
             result.run_id,
             message.author.id,
-            len(result.final_message),
-            result.progress_message_count,
+            result.return_code,
+            result.timed_out,
         )
-        if result.progress_agent_message_count == 0:
-            masked_reply = mask_sensitive_ids(result.final_message)
-            chunks = _split_discord_message(masked_reply, config.codex_exec_max_reply_chars)
-            for chunk in chunks:
-                await message.channel.send(chunk)
-        return
+        if result.timed_out:
+            await message.channel.send(f"codexジョブがタイムアウトしました。run_id={result.run_id}")
+            return
 
-    logger.warning(
-        "[dm_codex] failed run_id=%s user_id=%s code=%s timeout=%s",
-        result.run_id,
-        message.author.id,
-        result.return_code,
-        result.timed_out,
-    )
-    if result.timed_out:
-        await message.channel.send(f"codexジョブがタイムアウトしました。run_id={result.run_id}")
-        return
-
-    await message.channel.send(f"codexジョブが失敗しました。run_id={result.run_id}")
+        await message.channel.send(f"codexジョブが失敗しました。run_id={result.run_id}")
 
 
 async def _pause_feature(feature: str) -> None:
