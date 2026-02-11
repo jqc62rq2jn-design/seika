@@ -146,6 +146,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 ## Main Files
 
 - `seika.py`: 起動エントリ（Discordイベント配線）
+- `codex_request.py`: slash/mention/DM 共通の codex 実行フロー（入力検証 + ロック + progress/結果送信）
 - `codex_exec.py`: `codex exec/resume` 実行ラッパー（`thread_id` 永続化 + 途中経過を含む `agent_message` 全件抽出）
 - `message_pipeline.py`: メッセージ処理順の制御
 - `features/join_feature.py`: join機能
