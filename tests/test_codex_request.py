@@ -115,7 +115,6 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
             sent,
             [
                 "[途中経過] progress",
-                "[完了報告] codexジョブが完了しました。run_id=run-1",
             ],
         )
         self.assertEqual(released, [("channel:1", lock)])

@@ -120,7 +120,6 @@ async def run_codex_request(
                     masked_reply = mask_sensitive_ids(result.final_message)
                     await send_tagged_chunks("[完了報告]", masked_reply)
                     return
-                await send_tagged("[完了報告]", f"codexジョブが完了しました。run_id={result.run_id}")
                 return
 
             logger.warning(
