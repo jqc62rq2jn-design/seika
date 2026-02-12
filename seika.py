@@ -750,7 +750,12 @@ async def _leader_probe_loop() -> None:
                 instance_role,
             )
             try:
-                await codex_restart_notifier.notify_pending_restarts(client=client, logger=logger)
+                await codex_restart_notifier.notify_pending_restarts(
+                    client=client,
+                    logger=logger,
+                    instance_role=instance_role,
+                    is_leader=leader_controller.is_leader,
+                )
             except Exception:
                 logger.exception("[codex_restart] notify pending failed after promotion")
             await _start_leader_runtime()
@@ -802,7 +807,12 @@ async def on_ready() -> None:
     )
     if leader_controller.is_leader:
         try:
-            await codex_restart_notifier.notify_pending_restarts(client=client, logger=logger)
+            await codex_restart_notifier.notify_pending_restarts(
+                client=client,
+                logger=logger,
+                instance_role=instance_role,
+                is_leader=leader_controller.is_leader,
+            )
         except Exception:
             logger.exception("[codex_restart] notify pending failed")
     else:
