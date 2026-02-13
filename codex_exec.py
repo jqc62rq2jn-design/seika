@@ -195,6 +195,38 @@ def _find_command_candidate(payload: object) -> str:
     return ""
 
 
+def _is_event_type(event_type: object, exact: str) -> bool:
+    if not isinstance(event_type, str):
+        return False
+    normalized = event_type.strip()
+    return normalized == exact or normalized.endswith(f".{exact}")
+
+
+def _has_command_marker(payload: object) -> bool:
+    markers = ("exec_command", "shell", "bash", "terminal", "command")
+    if isinstance(payload, dict):
+        for key in ("type", "name", "tool", "tool_name", "function", "function_name"):
+            value = payload.get(key)
+            if isinstance(value, str):
+                lowered = value.strip().lower()
+                if lowered and any(marker in lowered for marker in markers):
+                    return True
+        for value in payload.values():
+            if _has_command_marker(value):
+                return True
+    if isinstance(payload, list):
+        for item in payload:
+            if _has_command_marker(item):
+                return True
+    return False
+
+
+def _is_command_item(item: dict[str, object]) -> bool:
+    if _find_command_candidate(item):
+        return True
+    return _has_command_marker(item)
+
+
 def _parse_json_event_line(line: str) -> tuple[str, str, list[str], int]:
     stripped = line.strip()
     if not stripped:
@@ -206,14 +238,15 @@ def _parse_json_event_line(line: str) -> tuple[str, str, list[str], int]:
     if not isinstance(payload, dict):
         return "", "", [], 0
 
-    if payload.get("type") == "thread.started":
+    event_type = payload.get("type")
+
+    if _is_event_type(event_type, "thread.started"):
         raw_thread_id = payload.get("thread_id")
         if isinstance(raw_thread_id, str) and raw_thread_id.strip():
             return raw_thread_id.strip(), "", [], 0
         return "", "", [], 0
 
-    event_type = payload.get("type")
-    if event_type not in {"item.started", "item.completed"}:
+    if not (_is_event_type(event_type, "item.started") or _is_event_type(event_type, "item.completed")):
         return "", "", [], 0
 
     item = payload.get("item")
@@ -223,19 +256,12 @@ def _parse_json_event_line(line: str) -> tuple[str, str, list[str], int]:
     progress_messages: list[str] = []
     item_type = item.get("type")
 
-    command_like_types = {
-        "exec_command",
-        "shell_command",
-        "terminal_command",
-        "bash",
-    }
-    if event_type == "item.started" and isinstance(item_type, str):
-        if item_type in command_like_types:
-            command_preview = _find_command_candidate(item)
-            if command_preview:
-                progress_messages.append(f"[command] {command_preview}")
+    if _is_event_type(event_type, "item.started") and _is_command_item(item):
+        command_preview = _find_command_candidate(item)
+        if command_preview:
+            progress_messages.append(f"[command] {command_preview}")
 
-    if event_type == "item.completed" and item_type == "agent_message":
+    if _is_event_type(event_type, "item.completed") and item_type == "agent_message":
         text = item.get("text")
         if isinstance(text, str) and text.strip():
             body = text.strip()

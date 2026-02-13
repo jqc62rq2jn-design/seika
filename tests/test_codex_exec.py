@@ -140,6 +140,46 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.progress_agent_message_count, 1)
             self.assertEqual(progress_messages, ["[command] echo hello", "done"])
 
+    async def test_run_codex_exec_progress_supports_response_item_event_shape(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+            config = CodexExecConfig(
+                workspace="/tmp/workspace",
+                sandbox="read-only",
+                model="",
+                timeout_seconds=30,
+                max_reply_chars=1800,
+                thread_state_path=str(thread_state_path),
+            )
+
+            def fake_build_exec_command(prompt: str, cfg: CodexExecConfig) -> list[str]:
+                code = (
+                    "import json; "
+                    "print(json.dumps({'type':'response.thread.started','thread_id':'thread-1'})); "
+                    "print(json.dumps({'type':'response.item.started','item':{'type':'tool_call','call':{'tool_name':'exec_command'},'arguments':{'cmd':'ls -la'}}})); "
+                    "print(json.dumps({'type':'response.item.completed','item':{'type':'agent_message','text':'done'}}))"
+                )
+                return ["python3", "-c", code]
+
+            progress_messages: list[str] = []
+
+            async def on_progress(text: str) -> None:
+                progress_messages.append(text)
+
+            with patch("codex_exec._build_exec_command", side_effect=fake_build_exec_command):
+                result = await run_codex_exec(
+                    prompt="anything",
+                    config=config,
+                    thread_key="channel:123",
+                    on_agent_message=on_progress,
+                )
+
+            self.assertTrue(result.ok)
+            self.assertEqual(result.final_message, "done")
+            self.assertEqual(result.progress_message_count, 2)
+            self.assertEqual(result.progress_agent_message_count, 1)
+            self.assertEqual(progress_messages, ["[command] ls -la", "done"])
+
     async def test_run_codex_exec_resume_uses_saved_thread_id(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             thread_state_path = Path(tmp_dir) / "threads.json"
