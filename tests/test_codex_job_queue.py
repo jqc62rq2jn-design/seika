@@ -134,3 +134,59 @@ class CodexJobQueueTests(unittest.TestCase):
                 thread_key="channel:100",
             )
             self.assertTrue(queue.try_mark_final_report_sent(job_id=job_id))
+
+    def test_requeue_deletes_job_when_final_report_was_sent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            queue = CodexJobQueue(str(Path(tmpdir) / "jobs.sqlite3"))
+            job_id = queue.enqueue(
+                source="mention",
+                user_id=1,
+                channel_id=100,
+                prompt="hello",
+                thread_key="channel:100",
+            )
+            claimed = queue.claim_next(worker_id="w1", stale_after_seconds=60)
+            self.assertIsNotNone(claimed)
+            assert claimed is not None
+
+            self.assertTrue(queue.try_mark_final_report_sent(job_id=job_id))
+            self.assertTrue(queue.has_final_report_sent(job_id=job_id))
+
+            queue.requeue(job_id=job_id, worker_id="w1", error_text="post-complete error")
+            self.assertIsNone(queue.claim_next(worker_id="w2", stale_after_seconds=60))
+
+    def test_claim_next_cleans_stale_finalized_running_job(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "jobs.sqlite3"
+            queue = CodexJobQueue(str(db_path))
+            first_job_id = queue.enqueue(
+                source="mention",
+                user_id=1,
+                channel_id=100,
+                prompt="hello",
+                thread_key="channel:100",
+            )
+            first_claim = queue.claim_next(worker_id="w1", stale_after_seconds=60)
+            self.assertIsNotNone(first_claim)
+            assert first_claim is not None
+            self.assertEqual(first_claim.job_id, first_job_id)
+
+            self.assertTrue(queue.try_mark_final_report_sent(job_id=first_job_id))
+            with sqlite3.connect(str(db_path)) as conn:
+                conn.execute(
+                    "UPDATE codex_jobs SET updated_at = 0 WHERE job_id = ?",
+                    (first_job_id,),
+                )
+
+            second_job_id = queue.enqueue(
+                source="mention",
+                user_id=2,
+                channel_id=100,
+                prompt="next",
+                thread_key="channel:100",
+            )
+            second_claim = queue.claim_next(worker_id="w2", stale_after_seconds=30)
+            self.assertIsNotNone(second_claim)
+            assert second_claim is not None
+            self.assertEqual(second_claim.job_id, second_job_id)
+            self.assertEqual(second_claim.attempts, 1)

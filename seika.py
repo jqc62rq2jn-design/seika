@@ -221,6 +221,16 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
         channel = await client.fetch_channel(job.channel_id)
 
     if job.attempts > 1:
+        if await asyncio.to_thread(
+            codex_job_queue.has_final_report_sent,
+            job_id=job.job_id,
+        ):
+            logger.info(
+                "[codex_worker] skip reclaimed job after final report already sent job_id=%s attempts=%s",
+                job.job_id,
+                job.attempts,
+            )
+            return
         await _send_tagged_chunks_to_channel(
             channel,
             "[途中経過]",
