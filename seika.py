@@ -14,6 +14,8 @@ from codex_job_queue import CodexJob, CodexJobQueue
 from codex_request import run_codex_request, validate_codex_prompt
 from codex_mention import extract_mention_or_reply_codex_prompt
 from codex_restart_notifier import CodexRestartNotifier
+from seika_restart_notifier import SeikaRestartNotifier
+from seika_restart_scheduler import schedule_service_restart
 from codex_typing import maybe_typing
 from seika_doctor import generate_doctor_checks
 from codex_exec import CodexExecConfig, run_codex_exec
@@ -92,6 +94,13 @@ codex_exec_config = CodexExecConfig(
 )
 codex_exec_locks = ThreadScopedLockManager()
 codex_restart_notifier = CodexRestartNotifier(getattr(config, "codex_restart_notice_path", first_env("SEIKA_CODEX_RESTART_NOTICE_PATH", default="data/codex_restart_notices.json")))
+seika_service_name = first_env("SEIKA_SYSTEMD_SERVICE", default="seika")
+seika_restart_delay_seconds = max(1, env_int("SEIKA_RESTART_DELAY_SECONDS", 3, minimum=1))
+seika_restart_notifier = SeikaRestartNotifier(
+    notice_path=first_env("SEIKA_RESTART_NOTICE_PATH", default="data/seika_restart_notices.json"),
+    style_path=first_env("SEIKA_STYLE_RULES_PATH", default="AGENTS.md"),
+    service_name=seika_service_name,
+)
 commands_synced = False
 x_feed_lock_path = Path(first_env("X_FEED_LOCK_PATH", default=".x_feed.lock"))
 instance_role = normalize_instance_role(first_env("SEIKA_INSTANCE_ROLE", default="legacy"))
@@ -717,6 +726,72 @@ async def seika_doctor(interaction: discord.Interaction) -> None:
         await interaction.followup.send(chunk, ephemeral=True)
 
 
+@seika_group.command(name="restart", description="seikaを安全に再起動")
+async def seika_restart(interaction: discord.Interaction) -> None:
+    if not await _ensure_operator(interaction):
+        return
+    if not await _ensure_leader(interaction):
+        return
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    request_id = uuid4().hex[:12]
+    destination = "channel" if interaction.channel_id else "dm"
+    channel_id = interaction.channel_id if destination == "channel" else None
+
+    await seika_restart_notifier.mark_scheduled(
+        request_id=request_id,
+        destination=destination,
+        user_id=interaction.user.id,
+        channel_id=channel_id,
+    )
+    try:
+        ok, detail = await schedule_service_restart(
+            service_name=seika_service_name,
+            delay_seconds=seika_restart_delay_seconds,
+        )
+    except Exception as exc:
+        await seika_restart_notifier.mark_finished(request_id)
+        logger.exception(
+            "[restart] schedule raised request_id=%s service=%s",
+            request_id,
+            seika_service_name,
+        )
+        await interaction.followup.send(
+            f"再起動予約に失敗しました。詳細: {mask_sensitive_ids(str(exc))}",
+            ephemeral=True,
+        )
+        return
+    if not ok:
+        await seika_restart_notifier.mark_finished(request_id)
+        logger.error(
+            "[restart] schedule failed request_id=%s service=%s detail=%s",
+            request_id,
+            seika_service_name,
+            mask_sensitive_ids(detail),
+        )
+        await interaction.followup.send(
+            "再起動予約に失敗しました。運用ログを確認してください。",
+            ephemeral=True,
+        )
+        return
+
+    logger.info(
+        "[restart] scheduled request_id=%s service=%s delay=%ss unit=%s user_id=%s",
+        request_id,
+        seika_service_name,
+        seika_restart_delay_seconds,
+        detail,
+        interaction.user.id,
+    )
+    await interaction.followup.send(
+        (
+            f"再起動を予約しました。{seika_restart_delay_seconds} 秒後に `{seika_service_name}` を再起動します。\n"
+            "完了後は [最終報告] を通知します。"
+        ),
+        ephemeral=True,
+    )
+
+
 tree.add_command(seika_group)
 pipeline.dm_codex_handler = _handle_dm_codex_message
 pipeline.mention_codex_handler = _handle_mention_codex_message
@@ -792,6 +867,13 @@ async def _leader_probe_loop() -> None:
                 )
             except Exception:
                 logger.exception("[codex_restart] notify pending failed after promotion")
+            try:
+                await seika_restart_notifier.notify_pending(
+                    client=client,
+                    logger=logger,
+                )
+            except Exception:
+                logger.exception("[restart] notify pending failed after promotion")
             await _start_leader_runtime()
             return
         await asyncio.sleep(leader_retry_seconds)
@@ -849,6 +931,13 @@ async def on_ready() -> None:
             )
         except Exception:
             logger.exception("[codex_restart] notify pending failed")
+        try:
+            await seika_restart_notifier.notify_pending(
+                client=client,
+                logger=logger,
+            )
+        except Exception:
+            logger.exception("[restart] notify pending failed")
     else:
         logger.info("[codex_restart] skipped because standby instance")
 
