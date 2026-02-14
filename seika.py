@@ -14,6 +14,7 @@ from codex_job_queue import CodexJob, CodexJobQueue
 from codex_request import run_codex_request, validate_codex_prompt
 from codex_mention import extract_mention_or_reply_codex_prompt
 from codex_restart_notifier import CodexRestartNotifier
+from codex_typing import maybe_typing
 from seika_doctor import generate_doctor_checks
 from codex_exec import CodexExecConfig, run_codex_exec
 from seika_leader_controller import SeikaLeaderController
@@ -247,13 +248,14 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
             return
         await _send_tagged_chunks_to_channel(channel, "[途中経過]", masked)
 
-    result = await run_codex_exec(
-        prompt=job.prompt,
-        config=codex_exec_config,
-        thread_key=job.thread_key,
-        logger=logger,
-        on_agent_message=on_progress,
-    )
+    async with maybe_typing(channel):
+        result = await run_codex_exec(
+            prompt=job.prompt,
+            config=codex_exec_config,
+            thread_key=job.thread_key,
+            logger=logger,
+            on_agent_message=on_progress,
+        )
     final_marked = await asyncio.to_thread(
         codex_job_queue.try_mark_final_report_sent,
         job_id=job.job_id,
