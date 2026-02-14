@@ -57,12 +57,39 @@ def build_restart_final_report(*, service_name: str, style: RestartStyle) -> str
     )
 
 
+def build_restart_scheduled_message(
+    *,
+    service_name: str,
+    delay_seconds: int,
+    style: RestartStyle,
+) -> str:
+    safe_delay = max(1, int(delay_seconds))
+    suffix = style.sentence_suffix
+    if suffix:
+        return (
+            f"再起動を予約した{suffix}。{safe_delay} 秒後に `{service_name}` を再起動する{suffix}。\n"
+            f"完了後は [最終報告] を通知する{suffix}。"
+        )
+    return (
+        f"再起動を予約しました。{safe_delay} 秒後に `{service_name}` を再起動します。\n"
+        "完了後は [最終報告] を通知します。"
+    )
+
+
 class SeikaRestartNotifier:
     def __init__(self, *, notice_path: str, style_path: str, service_name: str) -> None:
         self._notice_path = Path(notice_path).expanduser()
         self._style_path = Path(style_path).expanduser()
         self._service_name = service_name
         self._lock = asyncio.Lock()
+
+    def build_scheduled_message(self, *, delay_seconds: int) -> str:
+        style = load_restart_style(self._style_path)
+        return build_restart_scheduled_message(
+            service_name=self._service_name,
+            delay_seconds=delay_seconds,
+            style=style,
+        )
 
     async def mark_scheduled(
         self,

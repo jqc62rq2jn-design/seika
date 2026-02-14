@@ -8,6 +8,7 @@ from pathlib import Path
 from seika_restart_notifier import (
     SeikaRestartNotifier,
     build_restart_final_report,
+    build_restart_scheduled_message,
     load_restart_style,
 )
 
@@ -69,6 +70,18 @@ class SeikaRestartNotifierTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("[最終報告] 結論", text)
         self.assertIn("再起動が完了したにゃん。", text)
         self.assertIn("次アクション", text)
+
+    def test_build_restart_scheduled_message_uses_suffix(self) -> None:
+        class _Style:
+            sentence_suffix = "にゃん"
+
+        text = build_restart_scheduled_message(
+            service_name="seika",
+            delay_seconds=3,
+            style=_Style(),
+        )
+        self.assertIn("再起動を予約したにゃん。", text)
+        self.assertIn("通知するにゃん。", text)
 
     async def test_notify_pending_sends_channel_report(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
