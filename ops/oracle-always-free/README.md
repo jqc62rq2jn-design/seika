@@ -10,9 +10,9 @@
 - `quota-policy.txt`: Oracle Quota Policy の雛形
 - `sync_to_vm.sh`: ローカルから VM への同期
 - `bootstrap_vm.sh`: VM 側セットアップ（Python依存 + Playwright）
-- `install_systemd.sh`: `seika.service` のインストール
+- `install_systemd.sh`: `seika.service` のインストール（active/standby 構成からの単一運用移行を含む）
 - `seika.service`: systemd ユニットテンプレート
-- `install_systemd_active_standby.sh`: `seika-active.service` / `seika-standby.service` のインストール（standby は停止状態）
+- `install_systemd_active_standby.sh`: `seika-active.service` / `seika-standby.service` のインストール（互換用・非推奨）
 - `seika-instance.service`: active/standby 用 systemd ユニットテンプレート
 - `prepare_x_login.sh`: `x_feed.py --prepare-login` 実行ヘルパー
 - `run_unit_tests.sh`: VM 上で venv 固定のユニットテスト実行
@@ -77,13 +77,15 @@ codex login status
 ./ops/oracle-always-free/prepare_x_login.sh
 ```
 
-7. systemd 登録と起動
+7. systemd 登録と起動（今後の標準）
 
 ```bash
 ./ops/oracle-always-free/install_systemd.sh
 ```
 
-active/standby の器だけ先に作る場合は次を実行してください（`seika-active` を起動し、`seika-standby` は停止のまま維持）。
+active/standby 構成が残っている場合も、上記コマンドで `seika` 単一運用へ戻せます（`seika-active` / `seika-standby` は停止・無効化）。
+
+active/standby 構成が必要な過去互換ケースのみ、次を利用してください（非推奨）。
 
 ```bash
 ./ops/oracle-always-free/install_systemd_active_standby.sh
@@ -93,13 +95,12 @@ active/standby の器だけ先に作る場合は次を実行してください�
 
 ```bash
 ./ops/oracle-always-free/acceptance_tests.sh
-journalctl -u seika-active -f
+journalctl -u seika -f
 ```
 
-active/standby 構成の確認例:
+単一構成の確認例:
 
 ```bash
-systemctl status seika-active --no-pager
-systemctl status seika-standby --no-pager
-journalctl -u seika-active -f
+systemctl status seika --no-pager
+journalctl -u seika -f
 ```
