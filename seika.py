@@ -784,9 +784,8 @@ async def seika_restart(interaction: discord.Interaction) -> None:
         interaction.user.id,
     )
     await interaction.followup.send(
-        (
-            f"再起動を予約しました。{seika_restart_delay_seconds} 秒後に `{seika_service_name}` を再起動します。\n"
-            "完了後は [最終報告] を通知します。"
+        seika_restart_notifier.build_scheduled_message(
+            delay_seconds=seika_restart_delay_seconds
         ),
         ephemeral=True,
     )
