@@ -95,6 +95,23 @@ class CodexJobQueue:
             conn.isolation_level = None
             conn.execute("BEGIN IMMEDIATE")
             try:
+                # Final report送信済みジョブは再実行不要なのでキューから除去する。
+                conn.execute(
+                    """
+                    DELETE FROM codex_jobs
+                    WHERE status = 'queued'
+                      AND final_report_sent_at IS NOT NULL
+                    """
+                )
+                conn.execute(
+                    """
+                    DELETE FROM codex_jobs
+                    WHERE status = 'running'
+                      AND final_report_sent_at IS NOT NULL
+                      AND updated_at < ?
+                    """,
+                    (stale_before,),
+                )
                 row = conn.execute(
                     """
                     SELECT *
@@ -116,6 +133,7 @@ class CodexJobQueue:
                         SELECT *
                         FROM codex_jobs
                         WHERE status = 'running'
+                          AND final_report_sent_at IS NULL
                           AND updated_at < ?
                         ORDER BY updated_at ASC
                         LIMIT 1
@@ -175,6 +193,17 @@ class CodexJobQueue:
 
     def requeue(self, *, job_id: str, worker_id: str, error_text: str) -> None:
         with self._connect() as conn:
+            deleted = conn.execute(
+                """
+                DELETE FROM codex_jobs
+                WHERE job_id = ?
+                  AND worker_id = ?
+                  AND final_report_sent_at IS NOT NULL
+                """,
+                (job_id, worker_id),
+            ).rowcount
+            if deleted:
+                return
             conn.execute(
                 """
                 UPDATE codex_jobs
@@ -200,3 +229,15 @@ class CodexJobQueue:
                 (time.time(), job_id),
             )
             return conn.total_changes > 0
+
+    def has_final_report_sent(self, *, job_id: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT final_report_sent_at
+                FROM codex_jobs
+                WHERE job_id = ?
+                """,
+                (job_id,),
+            ).fetchone()
+        return row is not None and row["final_report_sent_at"] is not None
