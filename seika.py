@@ -238,15 +238,35 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
             "前回実行インスタンス停止を検知したため、ジョブを再開します。",
         )
 
+    pending_plain_progress: str | None = None
+
+    async def flush_plain_progress_if_needed(*, final_text: str | None = None) -> None:
+        nonlocal pending_plain_progress
+        if not pending_plain_progress:
+            return
+
+        pending = pending_plain_progress.strip()
+        pending_plain_progress = None
+        if not pending:
+            return
+        if final_text is not None and pending == final_text.strip():
+            return
+        await _send_tagged_chunks_to_channel(channel, "[途中経過]", pending)
+
     async def on_progress(agent_message: str) -> None:
+        nonlocal pending_plain_progress
         masked = mask_sensitive_ids(agent_message)
         if masked.startswith("[command] "):
+            await flush_plain_progress_if_needed()
             await _send_tagged_chunks_to_channel(channel, "[コード実行]", masked[len("[command] ") :].strip())
             return
         if masked.startswith("[handoff] "):
+            await flush_plain_progress_if_needed()
             await _send_tagged_chunks_to_channel(channel, "[途中経過]", masked[len("[handoff] ") :].strip())
             return
-        await _send_tagged_chunks_to_channel(channel, "[途中経過]", masked)
+        if pending_plain_progress:
+            await flush_plain_progress_if_needed()
+        pending_plain_progress = masked
 
     async with maybe_typing(channel):
         result = await run_codex_exec(
@@ -268,8 +288,10 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
         )
         return
     if result.ok:
+        await flush_plain_progress_if_needed(final_text=mask_sensitive_ids(result.final_message))
         await _send_tagged_chunks_to_channel(channel, "[最終報告]", result.final_message)
         return
+    await flush_plain_progress_if_needed()
     if result.timed_out:
         await channel.send(f"[最終報告] codexジョブがタイムアウトしました。run_id={result.run_id}")
         return

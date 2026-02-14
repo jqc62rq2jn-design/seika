@@ -69,6 +69,21 @@ async def run_codex_request(
         for chunk in chunks:
             await send_text(with_tag(tag, chunk))
 
+    pending_plain_progress: str | None = None
+
+    async def flush_plain_progress_if_needed(*, final_text: str | None = None) -> None:
+        nonlocal pending_plain_progress
+        if not pending_plain_progress:
+            return
+
+        pending = pending_plain_progress.strip()
+        pending_plain_progress = None
+        if not pending:
+            return
+        if final_text is not None and pending == final_text.strip():
+            return
+        await send_tagged_chunks("[途中経過]", pending)
+
     acquired_lock = await lock_try_acquire(thread_key)
     if acquired_lock is None:
         await send_tagged("[受付]", lock_busy_message)
@@ -84,14 +99,19 @@ async def run_codex_request(
             logger.exception("[%s] codex lifecycle start failed user_id=%s", log_key, user_id)
 
     async def on_progress(agent_message: str) -> None:
+        nonlocal pending_plain_progress
         masked = mask_sensitive_ids(agent_message)
         if masked.startswith("[command] "):
+            await flush_plain_progress_if_needed()
             await send_tagged_chunks("[コード実行]", masked[len("[command] ") :].strip())
             return
         if masked.startswith("[handoff] "):
+            await flush_plain_progress_if_needed()
             await send_tagged_chunks("[途中経過]", masked[len("[handoff] ") :].strip())
             return
-        await send_tagged_chunks("[途中経過]", masked)
+        if pending_plain_progress:
+            await flush_plain_progress_if_needed()
+        pending_plain_progress = masked
 
     active_typing_cm = typing_cm if typing_cm is not None else _noop_typing()
 
@@ -107,6 +127,7 @@ async def run_codex_request(
                 )
             except Exception:
                 logger.exception("[%s] codex crashed user_id=%s", log_key, user_id)
+                await flush_plain_progress_if_needed()
                 await send_tagged("[最終報告]", "codexジョブの実行に失敗しました。")
                 return
 
@@ -120,6 +141,7 @@ async def run_codex_request(
                     result.progress_message_count,
                 )
                 masked_reply = mask_sensitive_ids(result.final_message)
+                await flush_plain_progress_if_needed(final_text=masked_reply)
                 await send_tagged_chunks("[最終報告]", masked_reply)
                 return
 
@@ -131,6 +153,7 @@ async def run_codex_request(
                 result.return_code,
                 result.timed_out,
             )
+            await flush_plain_progress_if_needed()
             if result.timed_out:
                 await send_tagged("[最終報告]", f"codexジョブがタイムアウトしました。run_id={result.run_id}")
                 return
