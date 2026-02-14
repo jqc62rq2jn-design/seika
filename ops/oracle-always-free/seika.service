@@ -8,6 +8,7 @@ Type=simple
 User=__USER__
 WorkingDirectory=__APP_DIR__
 Environment=PYTHONUNBUFFERED=1
+Environment=SEIKA_INSTANCE_ROLE=active
 ExecStart=__APP_DIR__/.venv/bin/python __APP_DIR__/seika.py
 Restart=always
 RestartSec=10
