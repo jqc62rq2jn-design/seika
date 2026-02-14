@@ -6,7 +6,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `join`: 会話に低頻度で参加
 - `starter`: 無言時間に応じて話題を開始
 - `x_feed`: X(Twitter) の監視通知（`seika.py` 起動時に同時起動）
-- `slash commands`: `/seika status|pause|resume|codex`（運用者ID allowlist 制御）
+- `slash commands`: `/seika status|pause|resume|codex|restart`（運用者ID allowlist 制御）
 - `mention codex`: `@seika <prompt>`（`/seika codex` と同等の実行仕様）
 
 ## Architecture
@@ -120,6 +120,10 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `SEIKA_CODEX_JOB_QUEUE_PATH` (default: `data/codex_jobs.sqlite3`)
 - `SEIKA_CODEX_WORKER_STALE_SECONDS` (default: `120`)
 - `SEIKA_CODEX_WORKER_POLL_SECONDS` (default: `2`)
+- `SEIKA_SYSTEMD_SERVICE` (default: `seika`)
+- `SEIKA_RESTART_DELAY_SECONDS` (default: `3`)
+- `SEIKA_RESTART_NOTICE_PATH` (default: `data/seika_restart_notices.json`)
+- `SEIKA_STYLE_RULES_PATH` (default: `AGENTS.md`)
 
 `/seika codex` を使うホストでは、`codex login status` が `Logged in using ChatGPT` になるように
 事前ログインしてください。
@@ -151,6 +155,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `/seika status`: 稼働状態と当日トークン使用量
 - `/seika pause <join|starter|x_feed>`: 指定機能を停止
 - `/seika resume <join|starter|x_feed>`: 指定機能を再開
+- `/seika restart`: 再起動を遅延予約し、再起動後に `[最終報告]` を通知
 - `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（`agent_message` を都度リアルタイム送信、返信内の機密情報は自動マスク）
 - `@seika <prompt>`: 上記 `/seika codex` と同等の実行仕様で起動（後方互換として `@seika codex <prompt>` も可）
   - 例: Discord Snowflake ID、メールアドレス、IPアドレス、APIキー/トークン、password/secret、秘密鍵ブロック
@@ -162,6 +167,8 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `codex_job_queue.py`: codexジョブの永続キュー（SQLite）
 - `codex_request.py`: slash/mention/DM 共通の codex 実行フロー（入力検証 + ロック + progress/結果送信）
 - `codex_exec.py`: `codex exec/resume` 実行ラッパー（`thread_id` 永続化 + 途中経過を含む `agent_message` 全件抽出）
+- `seika_restart_scheduler.py`: systemd-run での遅延再起動予約
+- `seika_restart_notifier.py`: 再起動完了通知（`AGENTS.md` 文体反映）
 - `message_pipeline.py`: メッセージ処理順の制御
 - `features/join_feature.py`: join機能
 - `features/starter_feature.py`: starter機能
