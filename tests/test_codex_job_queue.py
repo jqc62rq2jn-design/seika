@@ -219,6 +219,3 @@ class CodexJobQueueTests(unittest.TestCase):
             queue.complete(job_id=claimed.job_id, worker_id="w1")
             self.assertIsNone(queue.claim_next(worker_id="w2", stale_after_seconds=60))
             self.assertNotEqual(keep_id, purge_id)
-
-    # NOTE: purge_queued_by_thread_key tests are covered by
-    # test_purge_queued_by_thread_key_deletes_only_matching_queued_jobs.
