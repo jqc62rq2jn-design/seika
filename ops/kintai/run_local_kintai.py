@@ -3,9 +3,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from pathlib import Path
 import sys
 
 from dotenv import load_dotenv
+
+# When run as a script (ops/kintai/run_local_kintai.py), Python doesn't include the repo root on sys.path.
+# Add it so that `import kintai_automation` etc work without extra env vars.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT))
 
 from kintai_automation import KintaiAutomationConfig, run_kintai_automation
 from seika_env import first_env
