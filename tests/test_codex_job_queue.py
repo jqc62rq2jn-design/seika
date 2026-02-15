@@ -188,3 +188,34 @@ class CodexJobQueueTests(unittest.TestCase):
             assert second_claim is not None
             self.assertEqual(second_claim.job_id, second_job_id)
             self.assertEqual(second_claim.attempts, 1)
+
+    def test_purge_queued_by_thread_key_deletes_only_matching_queued_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            queue = CodexJobQueue(str(Path(tmpdir) / "jobs.sqlite3"))
+            keep_id = queue.enqueue(
+                source="mention",
+                user_id=1,
+                channel_id=100,
+                prompt="keep",
+                thread_key="channel:100",
+            )
+            purge_id = queue.enqueue(
+                source="mention",
+                user_id=2,
+                channel_id=101,
+                prompt="purge",
+                thread_key="channel:101",
+            )
+            claimed = queue.claim_next(worker_id="w1", stale_after_seconds=60)
+            self.assertIsNotNone(claimed)
+            assert claimed is not None
+            self.assertEqual(claimed.job_id, keep_id)
+
+            # One job is running (claimed), one is still queued; purge must only remove queued rows.
+            purged = queue.purge_queued_by_thread_key(thread_key="channel:101")
+            self.assertEqual(purged, 1)
+
+            # Ensure the purged job is gone; the running job should remain until completed.
+            queue.complete(job_id=claimed.job_id, worker_id="w1")
+            self.assertIsNone(queue.claim_next(worker_id="w2", stale_after_seconds=60))
+            self.assertNotEqual(keep_id, purge_id)

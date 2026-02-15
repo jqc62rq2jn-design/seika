@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import logging
 from pathlib import Path
+from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
 
@@ -132,6 +133,44 @@ codex_worker_task: asyncio.Task | None = None
 codex_worker_id = f"{instance_role}-{uuid4().hex[:8]}"
 codex_worker_draining = False
 codex_worker_inflight_job_id: str | None = None
+
+
+@dataclass(frozen=True)
+class _CodexInflight:
+    task: asyncio.Task
+    source: str
+    job_id: str | None = None
+
+
+codex_inflight_lock = asyncio.Lock()
+codex_inflight_by_thread: dict[str, _CodexInflight] = {}
+
+
+async def _codex_inflight_set(*, thread_key: str, task: asyncio.Task, source: str, job_id: str | None = None) -> None:
+    async with codex_inflight_lock:
+        existing = codex_inflight_by_thread.get(thread_key)
+        if existing is not None and not existing.task.done() and existing.task is not task:
+            logger.warning(
+                "[codex_inflight] overwrite thread_key=%s existing=%s new=%s",
+                mask_sensitive_ids(thread_key),
+                existing.task.get_name(),
+                task.get_name(),
+            )
+        codex_inflight_by_thread[thread_key] = _CodexInflight(task=task, source=source, job_id=job_id)
+
+
+async def _codex_inflight_clear(*, thread_key: str, task: asyncio.Task) -> None:
+    async with codex_inflight_lock:
+        existing = codex_inflight_by_thread.get(thread_key)
+        if existing is None:
+            return
+        if existing.task is task:
+            codex_inflight_by_thread.pop(thread_key, None)
+
+
+async def _codex_inflight_get(*, thread_key: str) -> _CodexInflight | None:
+    async with codex_inflight_lock:
+        return codex_inflight_by_thread.get(thread_key)
 
 
 async def _noop_on_promoted() -> None:
@@ -275,14 +314,38 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
             await flush_plain_progress_if_needed()
         pending_plain_progress = masked
 
-    async with maybe_typing(channel):
-        result = await run_codex_exec(
+    codex_task = asyncio.create_task(
+        run_codex_exec(
             prompt=job.prompt,
             config=codex_exec_config,
             thread_key=job.thread_key,
             logger=logger,
             on_agent_message=on_progress,
-        )
+        ),
+        name=f"seika-codex-worker-{job.job_id}",
+    )
+    await _codex_inflight_set(thread_key=job.thread_key, task=codex_task, source="worker", job_id=job.job_id)
+    try:
+        async with maybe_typing(channel):
+            try:
+                result = await codex_task
+            except asyncio.CancelledError:
+                logger.info(
+                    "[codex_worker] killed job_id=%s thread_key=%s",
+                    job.job_id,
+                    mask_sensitive_ids(job.thread_key),
+                )
+                final_marked = await asyncio.to_thread(
+                    codex_job_queue.try_mark_final_report_sent,
+                    job_id=job.job_id,
+                )
+                if not final_marked:
+                    return
+                await flush_plain_progress_if_needed()
+                await channel.send("[最終報告] codexジョブを強制終了しました。")
+                return
+    finally:
+        await _codex_inflight_clear(thread_key=job.thread_key, task=codex_task)
     final_marked = await asyncio.to_thread(
         codex_job_queue.try_mark_final_report_sent,
         job_id=job.job_id,
@@ -415,23 +478,31 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
     async def on_finished(request_id: str) -> None:
         await codex_restart_notifier.mark_finished(request_id)
 
-    await run_codex_request(
-        log_key="dm_codex",
-        user_id=message.author.id,
-        prompt=prompt or "",
-        thread_key=thread_key,
-        lock_busy_message="このDMでは現在codexジョブを実行中です。完了後に再実行してください。",
-        send_text=message.channel.send,
-        split_message=_split_discord_message,
-        max_reply_chars=config.codex_exec_max_reply_chars,
-        lock_try_acquire=codex_exec_locks.try_acquire,
-        lock_release=codex_exec_locks.release,
-        exec_config=codex_exec_config,
-        logger=logger,
-        typing_cm=message.channel.typing(),
-        on_started=on_started,
-        on_finished=on_finished,
+    codex_task = asyncio.create_task(
+        run_codex_request(
+            log_key="dm_codex",
+            user_id=message.author.id,
+            prompt=prompt or "",
+            thread_key=thread_key,
+            lock_busy_message="このDMでは現在codexジョブを実行中です。完了後に再実行してください。",
+            send_text=message.channel.send,
+            split_message=_split_discord_message,
+            max_reply_chars=config.codex_exec_max_reply_chars,
+            lock_try_acquire=codex_exec_locks.try_acquire,
+            lock_release=codex_exec_locks.release,
+            exec_config=codex_exec_config,
+            logger=logger,
+            typing_cm=message.channel.typing(),
+            on_started=on_started,
+            on_finished=on_finished,
+        ),
+        name=f"seika-codex-dm-{message.author.id}",
     )
+    await _codex_inflight_set(thread_key=thread_key, task=codex_task, source="dm", job_id=None)
+    try:
+        await codex_task
+    finally:
+        await _codex_inflight_clear(thread_key=thread_key, task=codex_task)
 
 
 async def _extract_mention_codex_prompt(message: discord.Message) -> str | None:
@@ -513,23 +584,33 @@ async def _handle_mention_codex_message(message: discord.Message) -> bool:
     async def on_finished(request_id: str) -> None:
         await codex_restart_notifier.mark_finished(request_id)
 
-    await run_codex_request(
-        log_key="mention",
-        user_id=message.author.id,
-        prompt=validated_prompt or "",
-        thread_key=thread_key,
-        lock_busy_message="このチャンネルでは現在codexジョブを実行中です。完了後に再実行してください。",
-        send_text=message.channel.send,
-        split_message=_split_discord_message,
-        max_reply_chars=config.codex_exec_max_reply_chars,
-        lock_try_acquire=codex_exec_locks.try_acquire,
-        lock_release=codex_exec_locks.release,
-        exec_config=codex_exec_config,
-        logger=logger,
-        typing_cm=message.channel.typing(),
-        on_started=on_started,
-        on_finished=on_finished,
+    codex_task = asyncio.create_task(
+        run_codex_request(
+            log_key="mention",
+            user_id=message.author.id,
+            prompt=validated_prompt or "",
+            thread_key=thread_key,
+            lock_busy_message="このチャンネルでは現在codexジョブを実行中です。完了後に再実行してください。",
+            send_text=message.channel.send,
+            split_message=_split_discord_message,
+            max_reply_chars=config.codex_exec_max_reply_chars,
+            lock_try_acquire=codex_exec_locks.try_acquire,
+            lock_release=codex_exec_locks.release,
+            exec_config=codex_exec_config,
+            logger=logger,
+            typing_cm=message.channel.typing(),
+            on_started=on_started,
+            on_finished=on_finished,
+        ),
+        name=f"seika-codex-mention-{thread_key or 'unknown'}",
     )
+    if thread_key:
+        await _codex_inflight_set(thread_key=thread_key, task=codex_task, source="mention", job_id=None)
+    try:
+        await codex_task
+    finally:
+        if thread_key:
+            await _codex_inflight_clear(thread_key=thread_key, task=codex_task)
     return True
 
 
@@ -680,21 +761,79 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
         await codex_restart_notifier.mark_finished(request_id)
 
     await interaction.response.defer(ephemeral=ephemeral, thinking=True)
-    await run_codex_request(
-        log_key="command",
-        user_id=interaction.user.id,
-        prompt=validated_prompt or "",
+    codex_task = asyncio.create_task(
+        run_codex_request(
+            log_key="command",
+            user_id=interaction.user.id,
+            prompt=validated_prompt or "",
+            thread_key=thread_key,
+            lock_busy_message="このチャンネルでは現在codexジョブを実行中です。完了後に再実行してください。",
+            send_text=lambda text: interaction.followup.send(text, ephemeral=ephemeral),
+            split_message=_split_discord_message,
+            max_reply_chars=config.codex_exec_max_reply_chars,
+            lock_try_acquire=codex_exec_locks.try_acquire,
+            lock_release=codex_exec_locks.release,
+            exec_config=codex_exec_config,
+            logger=logger,
+            on_started=on_started,
+            on_finished=on_finished,
+        ),
+        name=f"seika-codex-command-{thread_key or 'unknown'}",
+    )
+    if thread_key:
+        await _codex_inflight_set(thread_key=thread_key, task=codex_task, source="command", job_id=None)
+    try:
+        await codex_task
+    finally:
+        if thread_key:
+            await _codex_inflight_clear(thread_key=thread_key, task=codex_task)
+
+
+@seika_group.command(name="codex_kill", description="このチャンネルのcodexジョブを強制終了")
+async def seika_codex_kill(interaction: discord.Interaction) -> None:
+    if not await _ensure_operator(interaction):
+        return
+    if not await _ensure_leader(interaction):
+        return
+
+    ephemeral = False
+    thread_key = ""
+    if interaction.channel_id:
+        thread_key = f"channel:{interaction.channel_id}"
+    elif interaction.user and interaction.user.id:
+        thread_key = f"user:{interaction.user.id}"
+
+    await interaction.response.defer(ephemeral=ephemeral, thinking=True)
+    if not thread_key:
+        await interaction.followup.send("thread_key を特定できませんでした。", ephemeral=ephemeral)
+        return
+
+    inflight = await _codex_inflight_get(thread_key=thread_key)
+    cancelled = False
+    inflight_source = ""
+    inflight_job_id: str | None = None
+    if inflight is not None and not inflight.task.done():
+        inflight.task.cancel()
+        cancelled = True
+        inflight_source = inflight.source
+        inflight_job_id = inflight.job_id
+        with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError, Exception):
+            await asyncio.wait_for(inflight.task, timeout=5.0)
+
+    purged = await asyncio.to_thread(
+        codex_job_queue.purge_queued_by_thread_key,
         thread_key=thread_key,
-        lock_busy_message="このチャンネルでは現在codexジョブを実行中です。完了後に再実行してください。",
-        send_text=lambda text: interaction.followup.send(text, ephemeral=ephemeral),
-        split_message=_split_discord_message,
-        max_reply_chars=config.codex_exec_max_reply_chars,
-        lock_try_acquire=codex_exec_locks.try_acquire,
-        lock_release=codex_exec_locks.release,
-        exec_config=codex_exec_config,
-        logger=logger,
-        on_started=on_started,
-        on_finished=on_finished,
+    )
+
+    details = []
+    if cancelled:
+        details.append(f"inflight=cancelled(source={inflight_source}{', job_id=' + inflight_job_id if inflight_job_id else ''})")
+    else:
+        details.append("inflight=none")
+    details.append(f"queued_purged={purged}")
+    await interaction.followup.send(
+        "codexジョブの強制終了を要求しました。\n" + "\n".join(details),
+        ephemeral=ephemeral,
     )
 
 

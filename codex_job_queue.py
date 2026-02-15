@@ -228,3 +228,18 @@ class CodexJobQueue:
                 (job_id,),
             ).fetchone()
         return row is not None and row["final_report_sent_at"] is not None
+
+    def purge_queued_by_thread_key(self, *, thread_key: str) -> int:
+        """Delete queued jobs for the given thread_key.
+
+        This is intended for operator-initiated cleanup when a thread is stuck.
+        """
+        normalized = (thread_key or "").strip()
+        if not normalized:
+            return 0
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM codex_jobs WHERE status = 'queued' AND thread_key = ?",
+                (normalized,),
+            )
+            return int(cur.rowcount or 0)
