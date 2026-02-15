@@ -35,6 +35,7 @@ from seika_env import first_env
 from seika_status import build_status_lines
 from seika_state import create_runtime_state
 from sensitive_masking import mask_sensitive_ids
+from url_redaction import redact_url_host
 from usage_tracker import UsageTracker
 from x_feed_service import XFeedService
 
@@ -978,7 +979,7 @@ async def kintai(interaction: discord.Interaction, send_mail: bool = False) -> N
                 f"結果: ok={result.ok} skipped={result.skipped}",
                 f"メール送信: {'実行' if result.sent_mail else '未実行'}",
                 f"理由: {mask_sensitive_ids(result.reason)}",
-                f"最終URL: {mask_sensitive_ids(result.final_url)}",
+                f"最終URL: {redact_url_host(mask_sensitive_ids(result.final_url))}",
                 f"スクリーンショット: `{result.screenshot_path}`",
             ]
         ),
