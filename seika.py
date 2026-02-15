@@ -17,6 +17,7 @@ from codex_restart_notifier import CodexRestartNotifier
 from seika_restart_notifier import SeikaRestartNotifier
 from seika_restart_scheduler import schedule_service_restart
 from codex_typing import maybe_typing
+from kintai_automation import KintaiAutomationConfig, run_kintai_automation
 from seika_doctor import generate_doctor_checks
 from codex_exec import CodexExecConfig, run_codex_exec
 from seika_leader_controller import SeikaLeaderController
@@ -769,6 +770,63 @@ async def seika_restart(interaction: discord.Interaction) -> None:
     await interaction.followup.send(
         seika_restart_notifier.build_scheduled_message(
             delay_seconds=seika_restart_delay_seconds
+        ),
+        ephemeral=True,
+    )
+
+
+@tree.command(name="kintai", description="勤怠を申請（前日分）")
+@app_commands.describe(send_mail="メール送信まで実行（環境側で許可されている場合のみ）")
+async def kintai(interaction: discord.Interaction, send_mail: bool = False) -> None:
+    if not await _ensure_operator(interaction):
+        return
+    if not await _ensure_leader(interaction):
+        return
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    corp_id = first_env("KINTAI_CORP_ID", default="").strip()
+    user_id = first_env("KINTAI_USER_ID", default="").strip()
+    password = first_env("KINTAI_PASSWORD", default="")
+    if not corp_id or not user_id or not password:
+        await interaction.followup.send(
+            "勤怠コマンドは未設定です。`KINTAI_CORP_ID`/`KINTAI_USER_ID`/`KINTAI_PASSWORD` を設定してください。",
+            ephemeral=True,
+        )
+        return
+
+    headless = first_env("KINTAI_HEADLESS", default="1").lower() in {"1", "true", "yes", "on"}
+    final_mail_send_enabled = (
+        first_env("KINTAI_FINAL_MAIL_SEND_ENABLED", default="0").lower() in {"1", "true", "yes", "on"}
+    )
+    cfg = KintaiAutomationConfig(
+        login_url=first_env("KINTAI_LOGIN_URL", default="https://e-timecard.ne.jp/s/EPPLGN01/staff/"),
+        corp_id=corp_id,
+        user_id=user_id,
+        password=password,
+        headless=headless,
+        navigation_timeout_seconds=max(5, env_int("KINTAI_NAV_TIMEOUT_SECONDS", 30, minimum=1)),
+        artifacts_dir=first_env("KINTAI_ARTIFACTS_DIR", default="data/kintai"),
+        start_time=first_env("KINTAI_START_TIME", default="2000"),
+        end_time=first_env("KINTAI_END_TIME", default="3210"),
+        break_minutes=first_env("KINTAI_BREAK_MINUTES", default="0"),
+        night_break_minutes=first_env("KINTAI_NIGHT_BREAK_MINUTES", default="120"),
+        final_mail_send_enabled=final_mail_send_enabled,
+    )
+    result = await run_kintai_automation(
+        cfg,
+        source="slash",
+        request_send_mail=send_mail,
+        logger=logger,
+    )
+    await interaction.followup.send(
+        "\n".join(
+            [
+                f"結果: ok={result.ok} skipped={result.skipped}",
+                f"メール送信: {'実行' if result.sent_mail else '未実行'}",
+                f"理由: {mask_sensitive_ids(result.reason)}",
+                f"最終URL: {mask_sensitive_ids(result.final_url)}",
+                f"スクリーンショット: `{result.screenshot_path}`",
+            ]
         ),
         ephemeral=True,
     )
