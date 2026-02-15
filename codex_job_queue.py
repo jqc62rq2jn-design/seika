@@ -243,5 +243,3 @@ class CodexJobQueue:
                 (normalized,),
             )
             return int(cur.rowcount or 0)
-
-    # NOTE: purge_queued_by_thread_key is intentionally defined once above.
