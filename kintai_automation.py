@@ -39,6 +39,7 @@ class KintaiAutomationConfig:
     password: str
     timezone: str = "Asia/Tokyo"
     headless: bool = True
+    slow_mo_ms: int = 0
     navigation_timeout_seconds: int = 30
     artifacts_dir: str = "data/kintai"
     start_time: str = "2000"
@@ -46,6 +47,7 @@ class KintaiAutomationConfig:
     break_minutes: str = "0"
     night_break_minutes: str = "120"
     final_mail_send_enabled: bool = False
+    debug_hold_seconds: int = 0
 
 
 @dataclass(frozen=True)
@@ -117,6 +119,8 @@ async def run_kintai_automation(
     page = None
     final_url = ""
     sent_mail = False
+    hold_seconds = max(0, int(config.debug_hold_seconds or 0))
+    slow_mo_ms = max(0, int(config.slow_mo_ms or 0))
 
     async def _save_screenshot() -> None:
         if page is None:
@@ -190,7 +194,10 @@ async def run_kintai_automation(
 
     try:
         async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch(headless=config.headless)
+            launch_kwargs: dict[str, object] = {"headless": config.headless}
+            if slow_mo_ms > 0:
+                launch_kwargs["slow_mo"] = slow_mo_ms
+            browser = await playwright.chromium.launch(**launch_kwargs)
             context = await browser.new_context(
                 locale="ja-JP",
                 timezone_id=config.timezone,
@@ -200,168 +207,202 @@ async def run_kintai_automation(
             page.set_default_timeout(timeout_ms)
             page.on("dialog", lambda dialog: asyncio.create_task(_handle_dialog(dialog)))
 
-            await page.goto(config.login_url, wait_until="domcontentloaded")
-            await _assert_allowed_url()
-            await _assert_login_signature()
-
-            await page.locator("#compId").fill(config.corp_id)
-            await page.locator("#userId").fill(config.user_id)
-            await page.locator('input[name="pwd"]').fill(config.password)
-            await page.locator('a:has(img[alt="ログイン"])').click()
-            await page.wait_for_load_state("networkidle")
-            await _assert_allowed_url()
-            await _assert_input_signature()
-
-            before_date = await _extract_date_label()
-            await page.locator('a[onclick*="/s/EPSINP02/prev"]').click()
-            await page.wait_for_load_state("networkidle")
-            await _assert_allowed_url()
-            await _assert_input_signature()
-            after_date = await _extract_date_label()
-            if before_date and after_date and before_date == after_date:
-                raise KintaiAutomationError("前日ボタン押下後も日付が変化しませんでした。")
-
-            apply_selector = 'input[name="regist"][value="申請"]'
-            apply_count = await page.locator(apply_selector).count()
-            if apply_count == 0:
-                cancel_count = await page.locator('input[name="regist"][value="申請取消"]').count()
-                if cancel_count > 0:
-                    await _save_screenshot()
-                    return KintaiRunResult(
-                        ok=True,
-                        skipped=True,
-                        sent_mail=False,
-                        reason="前日分は既に申請済みのため、処理を停止しました。",
-                        final_url=page.url,
-                        screenshot_path=str(screenshot_path),
-                        dialogs=tuple(dialog_messages),
-                        source=source,
-                    )
-                raise KintaiAutomationError("申請ボタンが見つかりませんでした。")
-
-            office_locator = page.locator("#workPlaceKbnOffice")
-            if await office_locator.count() == 0:
-                raise KintaiAutomationError(
-                    "就業場所（オフィス）チェックボックスが見つかりませんでした。"
+            async def _maybe_hold() -> None:
+                if hold_seconds <= 0:
+                    return
+                if page is None:
+                    await asyncio.sleep(hold_seconds)
+                    return
+                active_logger.info(
+                    "[kintai] debug hold seconds=%s headless=%s url=%s",
+                    hold_seconds,
+                    config.headless,
+                    page.url,
                 )
+                await asyncio.sleep(hold_seconds)
 
-            # e-TimeCard 側で change 発火を前提に値反映されるケースがあるため、
-            # Playwright の操作に加えて DOM でも明示的に checked/change を確定させる。
-            if not await office_locator.is_checked():
-                await office_locator.check(force=True)
+            try:
+                await page.goto(config.login_url, wait_until="domcontentloaded")
+                await _assert_allowed_url()
+                await _assert_login_signature()
 
-            office_checked = await page.evaluate(
-                """
-                () => {
-                    const office = document.querySelector("#workPlaceKbnOffice");
-                    if (!office) return false;
-                    office.checked = true;
-                    office.dispatchEvent(new Event("change", { bubbles: true }));
-                    return office.checked === true;
-                }
-                """
-            )
-            if not office_checked:
-                raise KintaiAutomationError(
-                    "就業場所（オフィス）をチェック状態にできませんでした。"
-                )
-
-            home_locator = page.locator("#workPlaceKbnHome")
-            if await home_locator.count() > 0 and await home_locator.is_checked():
-                await home_locator.uncheck()
-
-            await page.locator("#startTime").fill(config.start_time)
-            await page.locator("#endTime").fill(config.end_time)
-            await page.locator("#rstTime").fill(config.break_minutes)
-            await page.locator("#nightRstTime").fill(config.night_break_minutes)
-
-            daily_check = page.locator('input[name="dailyChk"]')
-            if await daily_check.count() == 0:
-                raise KintaiAutomationError("dailyChk チェックボックスが見つかりませんでした。")
-            if not await daily_check.is_checked():
-                await daily_check.check()
-
-            # e-TimeCardの「申請」はクリックで遷移が走るが、Playwrightのclickは暗黙に遷移完了待ちを行い
-            # JSダイアログ等で遷移が止まると click 自体が timeout することがある。
-            # ここでは click の遷移待ちを無効化し、明示的に「URL遷移 or メール送信画面要素」のどちらかを待つ。
-            await page.locator(apply_selector).click(no_wait_after=True)
-
-            # 遷移しないケース（確認ダイアログをdismissした等）でも原因が分かるように情報を残す。
-            nav_task = asyncio.create_task(
-                page.wait_for_url(re.compile(r".*/s/EPSINP02/apply/.*")),
-                name="kintai-wait-apply-url",
-            )
-            mail_task = asyncio.create_task(
-                page.wait_for_selector('input[name="approverList[0].approverchk"]', state="attached"),
-                name="kintai-wait-mail-form",
-            )
-            done, pending = await asyncio.wait(
-                {nav_task, mail_task},
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            for task in pending:
-                task.cancel()
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
-
-            if unexpected_dialog_messages:
-                dialogs = ", ".join(unexpected_dialog_messages)
-                raise KintaiAutomationError(
-                    f"許可されていない確認ダイアログを検知したため停止しました: {dialogs}"
-                )
-
-            if nav_task.done() and nav_task.exception() is None:
-                pass
-            elif mail_task.done() and mail_task.exception() is None:
-                pass
-            else:
-                dialogs = ", ".join(dialog_messages) if dialog_messages else "(none)"
-                raise KintaiAutomationError(
-                    "申請後の遷移待ちがタイムアウトしました。"
-                    f"current_url={page.url} dialogs={dialogs}"
-                )
-            await page.wait_for_load_state("networkidle")
-            await asyncio.sleep(0.2)
-            await _assert_allowed_url()
-
-            await _assert_mail_signature()
-
-            approver_checkbox = page.locator('input[name="approverList[0].approverchk"]')
-            if not await approver_checkbox.is_checked():
-                await approver_checkbox.check()
-
-            if should_send_mail:
-                await page.locator('input[name="send"][value="メール送信"]').click()
-                sent_mail = True
+                await page.locator("#compId").fill(config.corp_id)
+                await page.locator("#userId").fill(config.user_id)
+                await page.locator('input[name="pwd"]').fill(config.password)
+                await page.locator('a:has(img[alt="ログイン"])').click()
                 await page.wait_for_load_state("networkidle")
                 await _assert_allowed_url()
+                await _assert_input_signature()
 
-            await _save_screenshot()
-            return KintaiRunResult(
-                ok=True,
-                skipped=False,
-                sent_mail=sent_mail,
-                reason="勤怠処理が完了しました。",
-                final_url=page.url,
-                screenshot_path=str(screenshot_path),
-                dialogs=tuple(dialog_messages),
-                source=source,
-            )
-    except (KintaiAutomationError, PlaywrightTimeoutError) as exc:
-        await _save_screenshot()
-        return KintaiRunResult(
-            ok=False,
-            skipped=False,
-            sent_mail=sent_mail,
-            reason=str(exc),
-            final_url=final_url,
-            screenshot_path=str(screenshot_path),
-            dialogs=tuple(dialog_messages),
-            source=source,
-        )
+                before_date = await _extract_date_label()
+                await page.locator('a[onclick*="/s/EPSINP02/prev"]').click()
+                await page.wait_for_load_state("networkidle")
+                await _assert_allowed_url()
+                await _assert_input_signature()
+                after_date = await _extract_date_label()
+                if before_date and after_date and before_date == after_date:
+                    raise KintaiAutomationError("前日ボタン押下後も日付が変化しませんでした。")
+
+                apply_selector = 'input[name="regist"][value="申請"]'
+                apply_count = await page.locator(apply_selector).count()
+                if apply_count == 0:
+                    cancel_count = await page.locator('input[name="regist"][value="申請取消"]').count()
+                    if cancel_count > 0:
+                        await _save_screenshot()
+                        await _maybe_hold()
+                        return KintaiRunResult(
+                            ok=True,
+                            skipped=True,
+                            sent_mail=False,
+                            reason="前日分は既に申請済みのため、処理を停止しました。",
+                            final_url=page.url,
+                            screenshot_path=str(screenshot_path),
+                            dialogs=tuple(dialog_messages),
+                            source=source,
+                        )
+                    raise KintaiAutomationError("申請ボタンが見つかりませんでした。")
+
+                office_locator = page.locator("#workPlaceKbnOffice")
+                if await office_locator.count() == 0:
+                    raise KintaiAutomationError(
+                        "就業場所（オフィス）チェックボックスが見つかりませんでした。"
+                    )
+
+                # e-TimeCard 側で change 発火を前提に値反映されるケースがあるため、
+                # Playwright の操作に加えて DOM でも明示的に checked/change を確定させる。
+                if not await office_locator.is_checked():
+                    await office_locator.check(force=True)
+
+                office_checked = await page.evaluate(
+                    """
+                    () => {
+                        const office = document.querySelector("#workPlaceKbnOffice");
+                        if (!office) return false;
+                        office.checked = true;
+                        office.dispatchEvent(new Event("change", { bubbles: true }));
+                        return office.checked === true;
+                    }
+                    """
+                )
+                if not office_checked:
+                    raise KintaiAutomationError(
+                        "就業場所（オフィス）をチェック状態にできませんでした。"
+                    )
+
+                home_locator = page.locator("#workPlaceKbnHome")
+                if await home_locator.count() > 0 and await home_locator.is_checked():
+                    await home_locator.uncheck()
+
+                await page.locator("#startTime").fill(config.start_time)
+                await page.locator("#endTime").fill(config.end_time)
+                await page.locator("#rstTime").fill(config.break_minutes)
+                await page.locator("#nightRstTime").fill(config.night_break_minutes)
+
+                daily_check = page.locator('input[name="dailyChk"]')
+                if await daily_check.count() == 0:
+                    raise KintaiAutomationError("dailyChk チェックボックスが見つかりませんでした。")
+                if not await daily_check.is_checked():
+                    await daily_check.check()
+
+                # e-TimeCardの「申請」はクリックで遷移が走るが、Playwrightのclickは暗黙に遷移完了待ちを行い
+                # JSダイアログ等で遷移が止まると click 自体が timeout することがある。
+                # ここでは click の遷移待ちを無効化し、明示的に「URL遷移 or メール送信画面要素」のどちらかを待つ。
+                await page.locator(apply_selector).click(no_wait_after=True)
+
+                # 遷移しないケース（確認ダイアログをdismissした等）でも原因が分かるように情報を残す。
+                nav_task = asyncio.create_task(
+                    page.wait_for_url(re.compile(r".*/s/EPSINP02/apply/.*")),
+                    name="kintai-wait-apply-url",
+                )
+                mail_task = asyncio.create_task(
+                    page.wait_for_selector(
+                        'input[name="approverList[0].approverchk"]', state="attached"
+                    ),
+                    name="kintai-wait-mail-form",
+                )
+                done, pending = await asyncio.wait(
+                    {nav_task, mail_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+
+                if unexpected_dialog_messages:
+                    dialogs = ", ".join(unexpected_dialog_messages)
+                    raise KintaiAutomationError(
+                        f"許可されていない確認ダイアログを検知したため停止しました: {dialogs}"
+                    )
+
+                if nav_task.done() and nav_task.exception() is None:
+                    pass
+                elif mail_task.done() and mail_task.exception() is None:
+                    pass
+                else:
+                    dialogs = ", ".join(dialog_messages) if dialog_messages else "(none)"
+                    raise KintaiAutomationError(
+                        "申請後の遷移待ちがタイムアウトしました。"
+                        f"current_url={page.url} dialogs={dialogs}"
+                    )
+                await page.wait_for_load_state("networkidle")
+                await asyncio.sleep(0.2)
+                await _assert_allowed_url()
+
+                await _assert_mail_signature()
+
+                approver_checkbox = page.locator('input[name="approverList[0].approverchk"]')
+                if not await approver_checkbox.is_checked():
+                    await approver_checkbox.check()
+
+                if should_send_mail:
+                    await page.locator('input[name="send"][value="メール送信"]').click()
+                    sent_mail = True
+                    await page.wait_for_load_state("networkidle")
+                    await _assert_allowed_url()
+
+                await _save_screenshot()
+                await _maybe_hold()
+                return KintaiRunResult(
+                    ok=True,
+                    skipped=False,
+                    sent_mail=sent_mail,
+                    reason="勤怠処理が完了しました。",
+                    final_url=page.url,
+                    screenshot_path=str(screenshot_path),
+                    dialogs=tuple(dialog_messages),
+                    source=source,
+                )
+            except (KintaiAutomationError, PlaywrightTimeoutError) as exc:
+                await _save_screenshot()
+                await _maybe_hold()
+                return KintaiRunResult(
+                    ok=False,
+                    skipped=False,
+                    sent_mail=sent_mail,
+                    reason=str(exc),
+                    final_url=page.url if page is not None else final_url,
+                    screenshot_path=str(screenshot_path),
+                    dialogs=tuple(dialog_messages),
+                    source=source,
+                )
+            except Exception as exc:
+                await _save_screenshot()
+                await _maybe_hold()
+                active_logger.exception("[kintai] unexpected error source=%s", source)
+                return KintaiRunResult(
+                    ok=False,
+                    skipped=False,
+                    sent_mail=sent_mail,
+                    reason=f"予期しないエラー: {exc}",
+                    final_url=page.url if page is not None else final_url,
+                    screenshot_path=str(screenshot_path),
+                    dialogs=tuple(dialog_messages),
+                    source=source,
+                )
     except Exception as exc:
         await _save_screenshot()
-        active_logger.exception("[kintai] unexpected error source=%s", source)
+        active_logger.exception("[kintai] outer error source=%s", source)
         return KintaiRunResult(
             ok=False,
             skipped=False,
