@@ -150,6 +150,20 @@ python3 x_feed.py --prepare-login
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
+## Kintai (Local Headful Debug)
+
+ローカルでPlaywrightを前面表示（headful）して勤怠フローを確認したい場合は、次を実行します。
+
+```bash
+./.venv/bin/python ops/kintai/run_local_kintai.py
+```
+
+補足:
+
+- 資格情報は `.env` から読みます（`KINTAI_*` または後方互換の `SEIKA_KINTAI_*`）。
+- 既定で headful/slow-mo/画面保持が有効です。不要なら `--headless` / `--slow-mo-ms 0` / `--hold-seconds 0` を指定します。
+- `--send-mail` は実送信を行います（さらに環境側で `KINTAI_FINAL_MAIL_SEND_ENABLED=true` が必要です）。
+
 ## Operational Commands
 
 - `/seika status`: 稼働状態と当日トークン使用量
