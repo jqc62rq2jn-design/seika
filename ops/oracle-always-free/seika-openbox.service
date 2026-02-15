@@ -1,0 +1,16 @@
+[Unit]
+Description=seika Playwright debug window manager (openbox)
+After=seika-xvfb.service
+Requires=seika-xvfb.service
+
+[Service]
+Type=simple
+User=__USER__
+Environment=DISPLAY=__DISPLAY__
+ExecStart=/usr/bin/openbox
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+
