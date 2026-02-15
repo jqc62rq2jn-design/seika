@@ -790,7 +790,7 @@ async def seika_restart(interaction: discord.Interaction) -> None:
     )
 
 
-@tree.command(name="kintai", description="勤怠を申請（前日分）")
+@tree.command(name="kintai", description="勤怠を申請")
 @app_commands.describe(send_mail="メール送信まで実行（環境側で許可されている場合のみ）")
 async def kintai(interaction: discord.Interaction, send_mail: bool = False) -> None:
     if not await _ensure_operator(interaction):
