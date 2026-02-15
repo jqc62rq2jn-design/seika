@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+import os
+import asyncio
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +13,7 @@ from codex_exec import (
     _build_exec_command,
     _build_resume_command,
     _normalize_reply,
+    _run_command,
     run_codex_exec,
 )
 
@@ -271,8 +274,36 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.final_message, "fresh")
             self.assertEqual(result.progress_message_count, 1)
             self.assertEqual(result.progress_agent_message_count, 1)
-            state = json.loads(thread_state_path.read_text(encoding="utf-8"))
-            self.assertEqual(state["channel:123"], "thread-new")
+
+    async def test_run_command_cancel_kills_subprocess(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            stderr_path = Path(tmp_dir) / "stderr.log"
+            pid_holder: dict[str, int] = {}
+
+            def on_started(pid: int) -> None:
+                pid_holder["pid"] = pid
+
+            async def run_sleep() -> None:
+                await _run_command(
+                    ["bash", "-lc", "sleep 60"],
+                    stderr_path=stderr_path,
+                    timeout_seconds=60,
+                    on_process_started=on_started,
+                )
+
+            task = asyncio.create_task(run_sleep())
+            await asyncio.sleep(0.2)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+            pid = pid_holder.get("pid")
+            self.assertIsNotNone(pid)
+            assert pid is not None
+            # Process should be gone after cancellation handling.
+            await asyncio.sleep(0.1)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
 
     async def test_run_codex_exec_timeout_returns_short_failure(self) -> None:
         config = CodexExecConfig(

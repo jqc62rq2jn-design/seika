@@ -125,6 +125,11 @@ async def run_codex_request(
                     logger=logger,
                     on_agent_message=on_progress,
                 )
+            except asyncio.CancelledError:
+                logger.info("[%s] codex cancelled user_id=%s thread_key=%s", log_key, user_id, mask_sensitive_ids(thread_key))
+                await flush_plain_progress_if_needed()
+                await send_tagged("[最終報告]", "codexジョブを中断しました。")
+                return
             except Exception:
                 logger.exception("[%s] codex crashed user_id=%s", log_key, user_id)
                 await flush_plain_progress_if_needed()

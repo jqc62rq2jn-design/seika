@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import shlex
@@ -276,6 +277,7 @@ async def _run_command(
     *,
     stderr_path: Path,
     timeout_seconds: int,
+    on_process_started: Callable[[int], None] | None = None,
     on_agent_message: Callable[[str], Awaitable[None]] | None = None,
     logger: logging.Logger | None = None,
 ) -> tuple[int, bool, str, str, int, int]:
@@ -289,66 +291,83 @@ async def _run_command(
     start = asyncio.get_running_loop().time()
 
     with stderr_path.open("wb") as stderr_file:
-        process = await asyncio.create_subprocess_exec(
-            *command,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=stderr_file,
-        )
-        assert process.stdout is not None
-
-        while True:
-            remaining = float(timeout_seconds) - (asyncio.get_running_loop().time() - start)
-            if remaining <= 0:
-                timed_out = True
-                process.kill()
-                await process.wait()
-                return_code = process.returncode if process.returncode is not None else 124
-                break
-            try:
-                raw_line = await asyncio.wait_for(process.stdout.readline(), timeout=remaining)
-            except asyncio.TimeoutError:
-                timed_out = True
-                process.kill()
-                await process.wait()
-                return_code = process.returncode if process.returncode is not None else 124
-                break
-
-            if not raw_line:
-                break
-            line = raw_line.decode("utf-8", errors="replace")
-            parsed_thread_id, parsed_message, progress_updates, agent_count = _parse_json_event_line(
-                line
+        process: asyncio.subprocess.Process | None = None
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *command,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=stderr_file,
             )
-            if parsed_thread_id:
-                thread_id = parsed_thread_id
-            if progress_updates:
-                progress_message_count += len(progress_updates)
-                if on_agent_message is not None:
-                    for progress_update in progress_updates:
-                        try:
-                            await on_agent_message(progress_update)
-                        except Exception:
-                            active_logger.warning("[codex] progress callback failed", exc_info=True)
-            if parsed_message:
-                messages.append(parsed_message)
-                agent_message_count += agent_count
-
-        if not timed_out:
-            remaining = float(timeout_seconds) - (asyncio.get_running_loop().time() - start)
-            if remaining <= 0:
-                timed_out = True
-                process.kill()
-                await process.wait()
-                return_code = process.returncode if process.returncode is not None else 124
-            else:
+            assert process.stdout is not None
+            if on_process_started is not None and process.pid is not None:
                 try:
-                    await asyncio.wait_for(process.wait(), timeout=remaining)
-                    return_code = process.returncode if process.returncode is not None else 1
+                    on_process_started(int(process.pid))
+                except Exception:
+                    active_logger.debug("[codex] on_process_started failed", exc_info=True)
+
+            while True:
+                remaining = float(timeout_seconds) - (asyncio.get_running_loop().time() - start)
+                if remaining <= 0:
+                    timed_out = True
+                    process.kill()
+                    await process.wait()
+                    return_code = process.returncode if process.returncode is not None else 124
+                    break
+                try:
+                    raw_line = await asyncio.wait_for(process.stdout.readline(), timeout=remaining)
                 except asyncio.TimeoutError:
                     timed_out = True
                     process.kill()
                     await process.wait()
                     return_code = process.returncode if process.returncode is not None else 124
+                    break
+
+                if not raw_line:
+                    break
+                line = raw_line.decode("utf-8", errors="replace")
+                parsed_thread_id, parsed_message, progress_updates, agent_count = _parse_json_event_line(
+                    line
+                )
+                if parsed_thread_id:
+                    thread_id = parsed_thread_id
+                if progress_updates:
+                    progress_message_count += len(progress_updates)
+                    if on_agent_message is not None:
+                        for progress_update in progress_updates:
+                            try:
+                                await on_agent_message(progress_update)
+                            except Exception:
+                                active_logger.warning("[codex] progress callback failed", exc_info=True)
+                if parsed_message:
+                    messages.append(parsed_message)
+                    agent_message_count += agent_count
+
+            if not timed_out:
+                remaining = float(timeout_seconds) - (asyncio.get_running_loop().time() - start)
+                if remaining <= 0:
+                    timed_out = True
+                    process.kill()
+                    await process.wait()
+                    return_code = process.returncode if process.returncode is not None else 124
+                else:
+                    try:
+                        await asyncio.wait_for(process.wait(), timeout=remaining)
+                        return_code = process.returncode if process.returncode is not None else 1
+                    except asyncio.TimeoutError:
+                        timed_out = True
+                        process.kill()
+                        await process.wait()
+                        return_code = process.returncode if process.returncode is not None else 124
+        except asyncio.CancelledError:
+            # Ensure we never leave a Codex subprocess behind when a run is cancelled.
+            if process is not None and process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                with contextlib.suppress(Exception):
+                    await process.wait()
+            raise
     return (
         return_code,
         timed_out,
