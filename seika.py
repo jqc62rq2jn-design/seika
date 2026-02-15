@@ -939,9 +939,9 @@ async def kintai(interaction: discord.Interaction, send_mail: bool = False) -> N
         return
 
     await interaction.response.defer(ephemeral=False, thinking=True)
-    corp_id = first_env("KINTAI_CORP_ID", default="").strip()
-    user_id = first_env("KINTAI_USER_ID", default="").strip()
-    password = first_env("KINTAI_PASSWORD", default="")
+    corp_id = first_env("KINTAI_CORP_ID", "SEIKA_KINTAI_CORP_ID", default="").strip()
+    user_id = first_env("KINTAI_USER_ID", "SEIKA_KINTAI_USER_ID", default="").strip()
+    password = first_env("KINTAI_PASSWORD", "SEIKA_KINTAI_PASSWORD", default="")
     if not corp_id or not user_id or not password:
         await interaction.followup.send(
             "勤怠コマンドは未設定です。`KINTAI_CORP_ID`/`KINTAI_USER_ID`/`KINTAI_PASSWORD` を設定してください。",
@@ -949,23 +949,63 @@ async def kintai(interaction: discord.Interaction, send_mail: bool = False) -> N
         )
         return
 
-    headless = first_env("KINTAI_HEADLESS", default="1").lower() in {"1", "true", "yes", "on"}
+    def _env_int_fallback(primary: str, secondary: str, default: int, minimum: int) -> int:
+        raw = first_env(primary, secondary, default="")
+        if not raw:
+            return default
+        try:
+            value = int(raw)
+        except ValueError:
+            return default
+        return max(minimum, value)
+
+    headless = (
+        first_env("KINTAI_HEADLESS", "SEIKA_KINTAI_HEADLESS", default="1").lower()
+        in {"1", "true", "yes", "on"}
+    )
     final_mail_send_enabled = (
-        first_env("KINTAI_FINAL_MAIL_SEND_ENABLED", default="0").lower() in {"1", "true", "yes", "on"}
+        first_env("KINTAI_FINAL_MAIL_SEND_ENABLED", "SEIKA_KINTAI_FINAL_MAIL_SEND_ENABLED", default="0").lower()
+        in {"1", "true", "yes", "on"}
+    )
+    nav_timeout = max(
+        5,
+        _env_int_fallback(
+            "KINTAI_NAV_TIMEOUT_SECONDS",
+            "SEIKA_KINTAI_NAVIGATION_TIMEOUT_SECONDS",
+            30,
+            1,
+        ),
+    )
+    slow_mo_ms = _env_int_fallback("KINTAI_SLOW_MO_MS", "SEIKA_KINTAI_SLOW_MO_MS", 0, 0)
+    debug_hold_seconds = _env_int_fallback(
+        "KINTAI_DEBUG_HOLD_SECONDS",
+        "SEIKA_KINTAI_DEBUG_HOLD_SECONDS",
+        0,
+        0,
     )
     cfg = KintaiAutomationConfig(
-        login_url=first_env("KINTAI_LOGIN_URL", default="https://e-timecard.ne.jp/s/EPPLGN01/staff/"),
+        login_url=first_env(
+            "KINTAI_LOGIN_URL",
+            "SEIKA_KINTAI_LOGIN_URL",
+            default="https://e-timecard.ne.jp/s/EPPLGN01/staff/",
+        ),
         corp_id=corp_id,
         user_id=user_id,
         password=password,
         headless=headless,
-        navigation_timeout_seconds=max(5, env_int("KINTAI_NAV_TIMEOUT_SECONDS", 30, minimum=1)),
-        artifacts_dir=first_env("KINTAI_ARTIFACTS_DIR", default="data/kintai"),
-        start_time=first_env("KINTAI_START_TIME", default="2000"),
-        end_time=first_env("KINTAI_END_TIME", default="3210"),
-        break_minutes=first_env("KINTAI_BREAK_MINUTES", default="0"),
-        night_break_minutes=first_env("KINTAI_NIGHT_BREAK_MINUTES", default="120"),
+        slow_mo_ms=slow_mo_ms,
+        navigation_timeout_seconds=nav_timeout,
+        artifacts_dir=first_env("KINTAI_ARTIFACTS_DIR", "SEIKA_KINTAI_ARTIFACTS_DIR", default="data/kintai"),
+        start_time=first_env("KINTAI_START_TIME", "SEIKA_KINTAI_START_TIME", default="2000"),
+        end_time=first_env("KINTAI_END_TIME", "SEIKA_KINTAI_END_TIME", default="3210"),
+        break_minutes=first_env("KINTAI_BREAK_MINUTES", "SEIKA_KINTAI_BREAK_MINUTES", default="0"),
+        night_break_minutes=first_env(
+            "KINTAI_NIGHT_BREAK_MINUTES",
+            "SEIKA_KINTAI_NIGHT_BREAK_MINUTES",
+            default="120",
+        ),
         final_mail_send_enabled=final_mail_send_enabled,
+        debug_hold_seconds=debug_hold_seconds,
     )
     result = await run_kintai_automation(
         cfg,

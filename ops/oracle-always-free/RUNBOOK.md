@@ -209,6 +209,44 @@ cd /home/ubuntu/seika
 
 ---
 
+## 5. Playwright 前面表示デバッグ（kintai等）
+
+デプロイ先VMは通常GUIが無いため、`Xvfb + VNC` で仮想ディスプレイを用意してPlaywrightの画面を確認します。
+
+### 5-1. VMでGUIデバッグ基盤をインストール
+
+```bash
+cd /home/ubuntu/seika
+./ops/oracle-always-free/install_playwright_gui_debug.sh
+```
+
+### 5-2. ローカルからVNCへ接続（SSHトンネル）
+
+ローカルから次を実行します（鍵やホストは環境に合わせてください）。
+
+```bash
+ssh -L 5900:localhost:5900 ubuntu@<PUBLIC_IP>
+```
+
+接続後、macOSなら次で表示できます。
+
+```bash
+open vnc://localhost:5900
+```
+
+### 5-3. seika側をheadfulで起動
+
+`.env` に以下を追加し、`sudo systemctl restart seika` してください。
+
+- `DISPLAY=:99`
+- `KINTAI_HEADLESS=false`
+- `KINTAI_SLOW_MO_MS=250`（任意）
+- `KINTAI_DEBUG_HOLD_SECONDS=600`（任意: 実行後しばらく画面を保持）
+
+※ `KINTAI_*` の代わりに `SEIKA_KINTAI_*` を使っている環境でも動くように互換対応しています。
+
+---
+
 ## 受け入れ基準（実運用）
 
 1. `./ops/oracle-always-free/run_unit_tests.sh` が成功する

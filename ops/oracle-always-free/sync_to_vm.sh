@@ -25,6 +25,7 @@ rsync -avz \
   --exclude ".git/" \
   --exclude ".venv/" \
   --exclude ".playwright/" \
+  --exclude ".playwright-cli/" \
   --exclude "__pycache__/" \
   --exclude ".pycache/" \
   --exclude ".pytest_cache/" \
