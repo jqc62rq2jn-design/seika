@@ -128,19 +128,6 @@ class CodexJobQueue:
                     """
                 ).fetchone()
                 if row is None:
-                    row = conn.execute(
-                        """
-                        SELECT *
-                        FROM codex_jobs
-                        WHERE status = 'running'
-                          AND final_report_sent_at IS NULL
-                          AND updated_at < ?
-                        ORDER BY updated_at ASC
-                        LIMIT 1
-                        """,
-                        (stale_before,),
-                    ).fetchone()
-                if row is None:
                     conn.execute("COMMIT")
                     return None
 
