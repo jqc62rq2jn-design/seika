@@ -18,6 +18,8 @@ _ALLOWED_DIALOG_MESSAGES = {
 _ALLOWED_URL_PREFIXES = (
     "https://e-timecard.ne.jp/s/EPPLGN01/staff/",
     "https://e-timecard.ne.jp/s/EPPLGN01/login/",
+    # 日々申請画面（環境/導線によって EPSINP01 配下に遷移することがある）
+    "https://e-timecard.ne.jp/s/EPSINP01/dailyApply/",
     "https://e-timecard.ne.jp/s/EPSINP02/prev/",
     "https://e-timecard.ne.jp/s/EPSINP02/next/",
     "https://e-timecard.ne.jp/s/EPSINP02/apply/",
@@ -147,6 +149,132 @@ async def run_kintai_automation(
             if await page.locator(selector).count() == 0:
                 raise KintaiAutomationError(f"ログイン画面の必須要素が見つかりません: {selector}")
 
+    async def _is_basic_info_selection_signature() -> bool:
+        if page is None:
+            return False
+        # 「基本情報選択」ページ（ログイン直後に出ることがある）
+        # 入力画面にも上部タブとして「基本情報選択」が出る場合があるため、
+        # テーブルヘッダ（Jobコード/未申請）で判別する。
+        if await page.locator("table >> text=Jobコード").count() == 0:
+            return False
+        if await page.locator("table >> text=未申請").count() == 0:
+            return False
+        # 日々勤怠ボタンが少なくとも1つあること
+        if (
+            await page.locator('input[value*="日々"], button:has-text("日々"), a:has-text("日々")').count()
+            == 0
+        ):
+            return False
+        return True
+
+    async def _select_basic_info_daily_apply() -> None:
+        if page is None:
+            raise KintaiAutomationError("ページが初期化されていません。")
+
+        # 未申請=あり の行を特定し、その行の「日々勤怠」ボタンをクリックする。
+        matches = await page.evaluate(
+            """
+            () => {
+              const tables = Array.from(document.querySelectorAll("table"));
+              const results = [];
+
+              for (const table of tables) {
+                const headerRow = table.querySelector("tr");
+                if (!headerRow) continue;
+
+                const headers = Array.from(headerRow.querySelectorAll("th,td")).map((c) =>
+                  (c.innerText || "").trim()
+                );
+                const unsubmittedIdx = headers.findIndex((h) => h.includes("未申請"));
+                if (unsubmittedIdx < 0) continue;
+
+                const rows = Array.from(table.querySelectorAll("tr")).slice(1);
+                for (const row of rows) {
+                  const cells = Array.from(row.querySelectorAll("th,td"));
+                  if (cells.length <= unsubmittedIdx) continue;
+                  const unsubmittedText = (cells[unsubmittedIdx].innerText || "").trim();
+                  if (!unsubmittedText.includes("あり")) continue;
+
+                  // 日々勤怠ボタンを探す（締め勤怠と誤クリックしないため「日々」を条件にする）
+                  const daily =
+                    row.querySelector('input[value*="日々"]') ||
+                    Array.from(row.querySelectorAll("button,a")).find((el) =>
+                      ((el.innerText || el.textContent || \"\").trim().includes(\"日々\"))
+                    );
+                  if (!daily) continue;
+
+                  const jobCode = (cells[0]?.innerText || \"\").trim();
+                  const period = (cells[1]?.innerText || \"\").trim();
+                  results.push({ jobCode, period });
+                }
+              }
+
+              return results;
+            }
+            """
+        )
+        if not matches:
+            raise KintaiAutomationError(
+                "基本情報選択画面が表示されましたが、未申請=あり の行が見つかりませんでした。"
+            )
+        if len(matches) != 1:
+            joined = ", ".join(
+                f"{m.get('jobCode','').strip()} {m.get('period','').strip()}".strip()
+                for m in matches
+            )
+            raise KintaiAutomationError(
+                "基本情報選択画面で未申請=あり の候補が複数あり、対象を特定できませんでした: "
+                + joined
+            )
+
+        button_handle = await page.evaluate_handle(
+            """
+            () => {
+              const tables = Array.from(document.querySelectorAll("table"));
+
+              for (const table of tables) {
+                const headerRow = table.querySelector("tr");
+                if (!headerRow) continue;
+
+                const headers = Array.from(headerRow.querySelectorAll("th,td")).map((c) =>
+                  (c.innerText || "").trim()
+                );
+                const unsubmittedIdx = headers.findIndex((h) => h.includes("未申請"));
+                if (unsubmittedIdx < 0) continue;
+
+                const rows = Array.from(table.querySelectorAll("tr")).slice(1);
+                for (const row of rows) {
+                  const cells = Array.from(row.querySelectorAll("th,td"));
+                  if (cells.length <= unsubmittedIdx) continue;
+                  const unsubmittedText = (cells[unsubmittedIdx].innerText || "").trim();
+                  if (!unsubmittedText.includes("あり")) continue;
+
+                  const daily =
+                    row.querySelector('input[value*="日々"]') ||
+                    Array.from(row.querySelectorAll("button,a")).find((el) =>
+                      ((el.innerText || el.textContent || \"\").trim().includes(\"日々\"))
+                    );
+                  if (!daily) continue;
+                  return daily;
+                }
+              }
+
+              return null;
+            }
+            """
+        )
+        button = button_handle.as_element()
+        if button is None:
+            raise KintaiAutomationError(
+                "基本情報選択画面で「日々勤怠」ボタンの特定に失敗しました。"
+            )
+
+        active_logger.info("[kintai] basic info selection page detected; clicking daily apply")
+        await button.click()
+        await page.wait_for_load_state("networkidle")
+        await asyncio.sleep(0.2)
+        await _assert_allowed_url()
+
     async def _assert_input_signature() -> None:
         if page is None:
             raise KintaiAutomationError("ページが初期化されていません。")
@@ -184,7 +312,10 @@ async def run_kintai_automation(
         return f"{month:02d}-{day:02d}"
 
     async def _handle_dialog(dialog) -> None:
-        message = (dialog.message() or "").strip()
+        # playwright のバージョン差で message が property の場合と method の場合があるため両対応。
+        message_attr = getattr(dialog, "message", "")
+        raw_message = message_attr() if callable(message_attr) else message_attr
+        message = (raw_message or "").strip()
         dialog_messages.append(message)
         if message in _ALLOWED_DIALOG_MESSAGES:
             await dialog.accept()
@@ -232,6 +363,8 @@ async def run_kintai_automation(
                 await page.locator('a:has(img[alt="ログイン"])').click()
                 await page.wait_for_load_state("networkidle")
                 await _assert_allowed_url()
+                if await _is_basic_info_selection_signature():
+                    await _select_basic_info_daily_apply()
                 await _assert_input_signature()
 
                 before_date = await _extract_date_label()
