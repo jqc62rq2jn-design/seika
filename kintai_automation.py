@@ -436,6 +436,25 @@ async def run_kintai_automation(
                     raise KintaiAutomationError("dailyChk チェックボックスが見つかりませんでした。")
                 if not await daily_check.is_checked():
                     await daily_check.check()
+                daily_checked = await page.evaluate(
+                    """
+                    () => {
+                        const checkbox = document.querySelector('input[name="dailyChk"]');
+                        if (!checkbox) return { ok: false, reason: "missing" };
+                        if (checkbox.type !== "checkbox") {
+                            return { ok: false, reason: "type=" + checkbox.type };
+                        }
+                        checkbox.checked = true;
+                        checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+                        return { ok: checkbox.checked === true, reason: "" };
+                    }
+                    """
+                )
+                if not daily_checked.get("ok", False):
+                    reason = daily_checked.get("reason") or "unknown"
+                    raise KintaiAutomationError(
+                        f"承認者へ日々承認の依頼メールを送信するチェックがONになりませんでした: {reason}"
+                    )
 
                 # e-TimeCardの「申請」はクリックで遷移が走るが、Playwrightのclickは暗黙に遷移完了待ちを行い
                 # JSダイアログ等で遷移が止まると click 自体が timeout することがある。
