@@ -142,6 +142,20 @@ leader_controller = SeikaLeaderController(lock=leader_lock, on_promoted=_noop_on
 
 
 def _is_operator(user_id: int) -> bool:
+    # Slash commands are visible to everyone, but execution must be restricted to
+    # an explicit user-id allowlist (admins must not bypass this).
+    raw = first_env("SEIKA_COMMAND_ALLOWED_USER_IDS", default="").strip()
+    if raw:
+        allowed: set[int] = set()
+        for token in raw.replace("\n", ",").split(","):
+            candidate = token.strip()
+            if not candidate:
+                continue
+            try:
+                allowed.add(int(candidate))
+            except ValueError:
+                continue
+        return user_id in allowed
     return user_id in config.operator_user_ids
 
 
@@ -156,12 +170,12 @@ async def _ensure_operator(interaction: discord.Interaction) -> bool:
     )
     if interaction.response.is_done():
         await interaction.followup.send(
-            "このコマンドは運用者ユーザーのみ実行できます。",
+            "このコマンドは許可されたユーザーのみ実行できます。",
             ephemeral=True,
         )
     else:
         await interaction.response.send_message(
-            "このコマンドは運用者ユーザーのみ実行できます。",
+            "このコマンドは許可されたユーザーのみ実行できます。",
             ephemeral=True,
         )
     return False
@@ -559,7 +573,7 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
         x_feed_lock_path=x_feed_lock_path,
         verbose=verbose,
     )
-    await interaction.response.send_message("\n".join(status_lines), ephemeral=True)
+    await interaction.response.send_message("\n".join(status_lines), ephemeral=False)
 
 
 FeatureName = Literal["join", "starter", "x_feed"]
@@ -573,14 +587,14 @@ async def seika_pause(interaction: discord.Interaction, feature: FeatureName) ->
     if not await _ensure_leader(interaction):
         return
 
-    await interaction.response.defer(ephemeral=True, thinking=True)
+    await interaction.response.defer(ephemeral=False, thinking=True)
     if state.feature_paused.get(feature, False):
-        await interaction.followup.send(f"{feature} は既に停止中です。", ephemeral=True)
+        await interaction.followup.send(f"{feature} は既に停止中です。", ephemeral=False)
         return
 
     await _pause_feature(feature)
     logger.info("[command] paused feature=%s user_id=%s", feature, interaction.user.id)
-    await interaction.followup.send(f"{feature} を停止しました。", ephemeral=True)
+    await interaction.followup.send(f"{feature} を停止しました。", ephemeral=False)
 
 
 @seika_group.command(name="resume", description="機能を再開")
@@ -591,9 +605,9 @@ async def seika_resume(interaction: discord.Interaction, feature: FeatureName) -
     if not await _ensure_leader(interaction):
         return
 
-    await interaction.response.defer(ephemeral=True, thinking=True)
+    await interaction.response.defer(ephemeral=False, thinking=True)
     if not state.feature_paused.get(feature, False):
-        await interaction.followup.send(f"{feature} は既に稼働中です。", ephemeral=True)
+        await interaction.followup.send(f"{feature} は既に稼働中です。", ephemeral=False)
         return
 
     try:
@@ -603,12 +617,12 @@ async def seika_resume(interaction: discord.Interaction, feature: FeatureName) -
         logger.exception("[command] resume failed feature=%s user_id=%s", feature, interaction.user.id)
         await interaction.followup.send(
             f"{feature} の再開に失敗しました。ログを確認してください。",
-            ephemeral=True,
+            ephemeral=False,
         )
         return
 
     logger.info("[command] resumed feature=%s user_id=%s", feature, interaction.user.id)
-    await interaction.followup.send(f"{feature} を再開しました。", ephemeral=True)
+    await interaction.followup.send(f"{feature} を再開しました。", ephemeral=False)
 
 
 @seika_group.command(name="codex", description="Codexを実行（チャンネル文脈を継続）")
@@ -619,7 +633,8 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
     if not await _ensure_leader(interaction):
         return
 
-    ephemeral = not config.codex_exec_public
+    # Make command output visible to others in the channel.
+    ephemeral = False
 
     if not config.codex_exec_enabled:
         await interaction.response.send_message(
@@ -688,7 +703,7 @@ async def seika_doctor(interaction: discord.Interaction) -> None:
     if not await _ensure_operator(interaction):
         return
 
-    await interaction.response.defer(ephemeral=True, thinking=True)
+    await interaction.response.defer(ephemeral=False, thinking=True)
     checks = await asyncio.to_thread(
         generate_doctor_checks,
         config,
@@ -707,7 +722,7 @@ async def seika_doctor(interaction: discord.Interaction) -> None:
     message = "\n".join(lines)
     chunks = _split_discord_message(message, 1800)
     for chunk in chunks:
-        await interaction.followup.send(chunk, ephemeral=True)
+        await interaction.followup.send(chunk, ephemeral=False)
 
 
 @seika_group.command(name="restart", description="seikaを安全に再起動")
@@ -717,7 +732,7 @@ async def seika_restart(interaction: discord.Interaction) -> None:
     if not await _ensure_leader(interaction):
         return
 
-    await interaction.response.defer(ephemeral=True, thinking=True)
+    await interaction.response.defer(ephemeral=False, thinking=True)
     request_id = uuid4().hex[:12]
     destination = "channel" if interaction.channel_id else "dm"
     channel_id = interaction.channel_id if destination == "channel" else None
@@ -742,7 +757,7 @@ async def seika_restart(interaction: discord.Interaction) -> None:
         )
         await interaction.followup.send(
             f"再起動予約に失敗しました。詳細: {mask_sensitive_ids(str(exc))}",
-            ephemeral=True,
+            ephemeral=False,
         )
         return
     if not ok:
@@ -755,7 +770,7 @@ async def seika_restart(interaction: discord.Interaction) -> None:
         )
         await interaction.followup.send(
             "再起動予約に失敗しました。運用ログを確認してください。",
-            ephemeral=True,
+            ephemeral=False,
         )
         return
 
@@ -771,7 +786,7 @@ async def seika_restart(interaction: discord.Interaction) -> None:
         seika_restart_notifier.build_scheduled_message(
             delay_seconds=seika_restart_delay_seconds
         ),
-        ephemeral=True,
+        ephemeral=False,
     )
 
 
@@ -783,14 +798,14 @@ async def kintai(interaction: discord.Interaction, send_mail: bool = False) -> N
     if not await _ensure_leader(interaction):
         return
 
-    await interaction.response.defer(ephemeral=True, thinking=True)
+    await interaction.response.defer(ephemeral=False, thinking=True)
     corp_id = first_env("KINTAI_CORP_ID", default="").strip()
     user_id = first_env("KINTAI_USER_ID", default="").strip()
     password = first_env("KINTAI_PASSWORD", default="")
     if not corp_id or not user_id or not password:
         await interaction.followup.send(
             "勤怠コマンドは未設定です。`KINTAI_CORP_ID`/`KINTAI_USER_ID`/`KINTAI_PASSWORD` を設定してください。",
-            ephemeral=True,
+            ephemeral=False,
         )
         return
 
@@ -828,7 +843,7 @@ async def kintai(interaction: discord.Interaction, send_mail: bool = False) -> N
                 f"スクリーンショット: `{result.screenshot_path}`",
             ]
         ),
-        ephemeral=True,
+        ephemeral=False,
     )
 
 
