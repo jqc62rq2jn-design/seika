@@ -1,0 +1,15 @@
+[Unit]
+Description=seika Playwright debug display (Xvfb)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+ExecStart=/usr/bin/Xvfb __DISPLAY__ -screen 0 1280x720x24 -nolisten tcp -ac
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+
