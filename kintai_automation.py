@@ -283,20 +283,46 @@ async def run_kintai_automation(
 
             # e-TimeCardの「申請」はクリックで遷移が走るが、Playwrightのclickは暗黙に遷移完了待ちを行い
             # JSダイアログ等で遷移が止まると click 自体が timeout することがある。
-            # ここでは click の遷移待ちを無効化し、明示的に URL 遷移を待つ。
-            await asyncio.gather(
+            # ここでは click の遷移待ちを無効化し、明示的に「URL遷移 or メール送信画面要素」のどちらかを待つ。
+            await page.locator(apply_selector).click(no_wait_after=True)
+
+            # 遷移しないケース（確認ダイアログをdismissした等）でも原因が分かるように情報を残す。
+            nav_task = asyncio.create_task(
                 page.wait_for_url(re.compile(r".*/s/EPSINP02/apply/.*")),
-                page.locator(apply_selector).click(no_wait_after=True),
+                name="kintai-wait-apply-url",
             )
-            await page.wait_for_load_state("networkidle")
-            await asyncio.sleep(0.2)
-            await _assert_allowed_url()
+            mail_task = asyncio.create_task(
+                page.wait_for_selector('input[name="approverList[0].approverchk"]', state="attached"),
+                name="kintai-wait-mail-form",
+            )
+            done, pending = await asyncio.wait(
+                {nav_task, mail_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
 
             if unexpected_dialog_messages:
                 dialogs = ", ".join(unexpected_dialog_messages)
                 raise KintaiAutomationError(
                     f"許可されていない確認ダイアログを検知したため停止しました: {dialogs}"
                 )
+
+            if nav_task.done() and nav_task.exception() is None:
+                pass
+            elif mail_task.done() and mail_task.exception() is None:
+                pass
+            else:
+                dialogs = ", ".join(dialog_messages) if dialog_messages else "(none)"
+                raise KintaiAutomationError(
+                    "申請後の遷移待ちがタイムアウトしました。"
+                    f"current_url={page.url} dialogs={dialogs}"
+                )
+            await page.wait_for_load_state("networkidle")
+            await asyncio.sleep(0.2)
+            await _assert_allowed_url()
 
             await _assert_mail_signature()
 
