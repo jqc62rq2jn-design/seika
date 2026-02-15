@@ -281,8 +281,13 @@ async def run_kintai_automation(
             if not await daily_check.is_checked():
                 await daily_check.check()
 
-            await page.locator(apply_selector).click()
-            await page.wait_for_url(re.compile(r".*/s/EPSINP02/apply/.*"))
+            # e-TimeCardの「申請」はクリックで遷移が走るが、Playwrightのclickは暗黙に遷移完了待ちを行い
+            # JSダイアログ等で遷移が止まると click 自体が timeout することがある。
+            # ここでは click の遷移待ちを無効化し、明示的に URL 遷移を待つ。
+            await asyncio.gather(
+                page.wait_for_url(re.compile(r".*/s/EPSINP02/apply/.*")),
+                page.locator(apply_selector).click(no_wait_after=True),
+            )
             await page.wait_for_load_state("networkidle")
             await asyncio.sleep(0.2)
             await _assert_allowed_url()
