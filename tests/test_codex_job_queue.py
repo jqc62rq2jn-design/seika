@@ -60,7 +60,7 @@ class CodexJobQueueTests(unittest.TestCase):
             assert first is not None and second is not None
             self.assertNotEqual(first.thread_key, second.thread_key)
 
-    def test_claim_next_does_not_reclaim_stale_running_job(self) -> None:
+    def test_claim_next_reclaims_stale_running_job(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "jobs.sqlite3"
             queue = CodexJobQueue(str(db_path))
@@ -82,9 +82,11 @@ class CodexJobQueueTests(unittest.TestCase):
                     (first.job_id,),
                 )
 
-            # Stale running jobs must never be reclaimed automatically.
             reclaimed = queue.claim_next(worker_id="w2", stale_after_seconds=30)
-            self.assertIsNone(reclaimed)
+            self.assertIsNotNone(reclaimed)
+            assert reclaimed is not None
+            self.assertEqual(reclaimed.job_id, first.job_id)
+            self.assertEqual(reclaimed.attempts, 2)
 
     def test_try_mark_final_report_sent_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
