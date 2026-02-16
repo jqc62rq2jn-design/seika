@@ -29,6 +29,7 @@ from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
 from features.starter_feature import StarterFeature
 from message_pipeline import MessagePipeline
+from interaction_response_utils import send_followup_with_channel_fallback
 from seika_env import load_config
 from seika_env import env_int
 from seika_env import first_env
@@ -1013,8 +1014,9 @@ async def kintai(interaction: discord.Interaction, send_mail: bool = False) -> N
         request_send_mail=send_mail,
         logger=logger,
     )
-    await interaction.followup.send(
-        "\n".join(
+    await send_followup_with_channel_fallback(
+        interaction=interaction,
+        content="\n".join(
             [
                 f"結果: ok={result.ok} skipped={result.skipped}",
                 f"メール送信: {'実行' if result.sent_mail else '未実行'}",
@@ -1023,7 +1025,11 @@ async def kintai(interaction: discord.Interaction, send_mail: bool = False) -> N
                 f"スクリーンショット: `{result.screenshot_path}`",
             ]
         ),
+        logger=logger,
+        send_to_channel=_send_tagged_chunks_to_channel,
+        tag="[kintai結果]",
         ephemeral=False,
+        fetch_channel=client.fetch_channel,
     )
 
 
