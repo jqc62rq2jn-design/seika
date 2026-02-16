@@ -103,6 +103,20 @@ class CodexJobQueue:
                       AND final_report_sent_at IS NOT NULL
                     """
                 )
+                # keepaliveが途絶えて stale になった running ジョブは回収して再キューイングする。
+                conn.execute(
+                    """
+                    UPDATE codex_jobs
+                    SET status = 'queued',
+                        updated_at = ?,
+                        worker_id = NULL,
+                        last_error = ?
+                    WHERE status = 'running'
+                      AND final_report_sent_at IS NULL
+                      AND updated_at < ?
+                    """,
+                    (now, "stale running lease recovered", stale_before),
+                )
                 conn.execute(
                     """
                     DELETE FROM codex_jobs
