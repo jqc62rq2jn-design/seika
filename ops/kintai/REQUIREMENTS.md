@@ -27,6 +27,10 @@
   - 深夜休憩(分): `#nightRstTimeInput{i}`
   - 承認依頼メール送信チェック: `input[name="dailyChk"]`
   - 申請（対象行のボタン）: `input[name="regist"][value="申請"]`（`onclick="apply(i);"` が付与される）
+- 締め承認（締め承認申請/再申請）主要セレクタ:
+  - 締め承認の依頼メール送信チェック: `input[type="checkbox"][id^="closingChk"]`（例: `#closingChk1` / `#closingChk2`）
+  - 締め承認申請: `input[name="regist"][value="締め承認申請"]`
+  - 締め承認再申請: `input[name="regist"][value="締め承認再申請"]`（`onclick="cloApply();"`）
 - メール送信ページの主要セレクタ:
   - 承認者1チェック: `input[name="approverList[0].approverchk"]`
   - メール送信: `input[name="send"][value="メール送信"]`（`onclick="sendMailCheck();"`）
@@ -37,6 +41,7 @@
 
 ## 3. 業務仕様（確定）
 - ログイン後、締め申請（締め勤怠）画面で「当日 - 1日（前日）」の行に入力する。
+- 15日分の勤怠を申請した後、または 17日 0:00 以降に「締め承認申請（締め承認再申請）」を実行する。
 - 入力値は以下で固定する。
   - 就業場所: オフィスにチェック
   - 開始時刻: `2000`
@@ -61,6 +66,8 @@
 8. 対象行の `申請` ボタン押下後、許可済み確認ダイアログのみ `OK` で処理する。
 9. メール送信ページへ遷移したら、`input[name="approverList[0].approverchk"]` をONにする。
 10. 実行モードが本番の場合のみ `input[name="send"][value="メール送信"]` を押す。
+11. 条件（対象日=15日 or 当日=17日）を満たす場合、締め申請画面へ戻り `closingChk*` をONにして `締め承認申請/締め承認再申請` を押す。
+12. 締め承認申請後のメール送信ページで `承認者1` をONにし、実行モードが本番の場合のみ `メール送信` を押す。
 
 ## 5. 不明ページ誤操作防止（必須）
 以下をすべて満たす場合のみ処理を続行する。
@@ -70,8 +77,10 @@
   - `https://e-timecard.ne.jp/s/EPPLGN01/staff/`（ログイン前）
   - `https://e-timecard.ne.jp/s/EPPLGN01/login/`（ログイン後）
   - `https://e-timecard.ne.jp/s/EPSINP01/dailyApply/` 配下（ログイン直後に日々申請へ着地するケース）
-  - `https://e-timecard.ne.jp/s/EPSINP01/closetermApply/` 配下（締め申請入力画面）
+  - `https://e-timecard.ne.jp/s/EPSINP01/closetermApply/` 配下（締め申請入力画面の旧導線）
+  - `https://e-timecard.ne.jp/s/EPSINP03/` 配下（締め申請入力画面。`prev/next` で期間移動）
   - `https://e-timecard.ne.jp/s/EPSINP02/apply/` 配下（申請後の遷移先候補）
+  - `https://e-timecard.ne.jp/s/EPSINP03/cloApply/` 配下（締め申請取消/締め承認申請のアクション遷移先になることがある）
   - `https://e-timecard.ne.jp/s/EPSINP04/` 配下（メール送信ページ）
 
 2. 画面シグネチャガード
@@ -90,6 +99,7 @@
 - `ログイン成功 -> 締め申請入力画面一致 -> 対象日（当日 - 1日）行特定 -> 申請 -> メール送信画面一致` を満たすまで次操作しない。
 - 上記と異なる遷移や、許可リスト外の確認ダイアログはすべて異常扱いとする。
   - ※締め申請では「前日遷移」は行わず、「当日 - 1日」の行を選択して申請する。
+  - ※締め承認申請は「勤怠申請後」または「当日=17日」の条件時のみ実行する。
 
 4. 不一致時の挙動
 - 入力・クリック処理を中断。
