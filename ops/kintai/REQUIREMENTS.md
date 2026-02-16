@@ -77,9 +77,10 @@
   - `https://e-timecard.ne.jp/s/EPPLGN01/staff/`（ログイン前）
   - `https://e-timecard.ne.jp/s/EPPLGN01/login/`（ログイン後）
   - `https://e-timecard.ne.jp/s/EPSINP01/dailyApply/` 配下（ログイン直後に日々申請へ着地するケース）
-  - `https://e-timecard.ne.jp/s/EPSINP01/closetermApply/` 配下（締め申請入力画面）
+  - `https://e-timecard.ne.jp/s/EPSINP01/closetermApply/` 配下（締め申請入力画面の旧導線）
+  - `https://e-timecard.ne.jp/s/EPSINP03/` 配下（締め申請入力画面。`prev/next` で期間移動）
   - `https://e-timecard.ne.jp/s/EPSINP02/apply/` 配下（申請後の遷移先候補）
-  - `https://e-timecard.ne.jp/s/EPSINP03/cloApply/` 配下（締め承認申請後のメール送信ページ）
+  - `https://e-timecard.ne.jp/s/EPSINP03/cloApply/` 配下（締め申請取消/締め承認申請のアクション遷移先になることがある）
   - `https://e-timecard.ne.jp/s/EPSINP04/` 配下（メール送信ページ）
 
 2. 画面シグネチャガード
