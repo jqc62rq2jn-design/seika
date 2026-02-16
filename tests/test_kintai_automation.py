@@ -13,6 +13,7 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
     def test_is_allowed_kintai_url_accepts_known_paths(self) -> None:
         self.assertTrue(is_allowed_kintai_url("https://e-timecard.ne.jp/s/EPPLGN01/staff/"))
         self.assertTrue(is_allowed_kintai_url("https://e-timecard.ne.jp/s/EPSINP02/apply/"))
+        self.assertTrue(is_allowed_kintai_url("https://e-timecard.ne.jp/s/EPSINP03/cloApply/"))
         self.assertTrue(is_allowed_kintai_url("https://e-timecard.ne.jp/s/EPSINP01/dailyApply/0/"))
         self.assertTrue(is_allowed_kintai_url("https://e-timecard.ne.jp/s/EPSINP01/closetermApply/0/"))
         self.assertTrue(is_allowed_kintai_url("https://e-timecard.ne.jp/s/EPSINP04/send/"))

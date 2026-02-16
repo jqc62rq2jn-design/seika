@@ -19,13 +19,23 @@ _ALLOWED_DIALOG_MESSAGES = {
 _ALLOWED_URL_PREFIXES = (
     "https://e-timecard.ne.jp/s/EPPLGN01/staff/",
     "https://e-timecard.ne.jp/s/EPPLGN01/login/",
+    # 基本情報選択（ログイン後のタブ遷移で表示される）
+    "https://e-timecard.ne.jp/s/EPSINP01/",
     # 日々申請画面（環境/導線によって EPSINP01 配下に遷移することがある）
     "https://e-timecard.ne.jp/s/EPSINP01/dailyApply/",
     # 締め申請（締め勤怠）画面
     "https://e-timecard.ne.jp/s/EPSINP01/closetermApply/",
+    # 日々申請（タブ遷移先として出る）
+    "https://e-timecard.ne.jp/s/EPSINP02/",
     "https://e-timecard.ne.jp/s/EPSINP02/prev/",
     "https://e-timecard.ne.jp/s/EPSINP02/next/",
     "https://e-timecard.ne.jp/s/EPSINP02/apply/",
+    # 締め申請（タブ遷移先。GET直叩きではなく commonSubmit による POST 遷移になる）
+    "https://e-timecard.ne.jp/s/EPSINP03/",
+    # 締め承認申請後のメール送信選択画面
+    "https://e-timecard.ne.jp/s/EPSINP03/cloApply/",
+    # 申請取消など（画面遷移先として出る可能性がある）
+    "https://e-timecard.ne.jp/s/EPSINP03/pullBack/",
     "https://e-timecard.ne.jp/s/EPSINP04/",
 )
 
@@ -157,18 +167,32 @@ async def run_kintai_automation(
         if page is None:
             return False
         # 「基本情報選択」ページ（ログイン直後に出ることがある）
-        # 入力画面にも上部タブとして「基本情報選択」が出る場合があるため、
-        # テーブルヘッダ（Jobコード/未申請）で判別する。
-        if await page.locator("table >> text=Jobコード").count() == 0:
-            return False
-        if await page.locator("table >> text=未申請").count() == 0:
-            return False
-        # 日々勤怠/締め勤怠のいずれかが少なくとも1つあること
-        if await page.locator(
-            'input[value*="日々"], input[value*="締め"], button:has-text("日々"), button:has-text("締め"), a:has-text("日々"), a:has-text("締め")'
-        ).count() == 0:
-            return False
-        return True
+        # 締め申請画面にも「Jobコード」「未申請」の文言が別テーブルで出ることがあるため、
+        # 同一テーブル内に両方が存在し、かつ「日々勤怠/締め勤怠」導線があることで判別する。
+        return bool(
+            await page.evaluate(
+                """
+                () => {
+                  const tables = Array.from(document.querySelectorAll("table"));
+                  for (const table of tables) {
+                    const text = (table.innerText || "").replace(/\\s+/g, " ").trim();
+                    if (!text.includes("Jobコード") || !text.includes("未申請")) continue;
+
+                    const candidates = Array.from(table.querySelectorAll("input,button,a"));
+                    const hasKintai = candidates.some((el) => {
+                      const value = (el.value || "").trim();
+                      const label = ((el.innerText || el.textContent || "") + "").trim();
+                      const combined = `${value} ${label}`;
+                      return combined.includes("勤怠") && (combined.includes("日々") || combined.includes("締め"));
+                    });
+                    if (!hasKintai) continue;
+                    return true;
+                  }
+                  return false;
+                }
+                """
+            )
+        )
 
     async def _select_basic_info_daily_apply() -> None:
         if page is None:
@@ -389,11 +413,24 @@ async def run_kintai_automation(
     async def _is_closeterm_apply_signature() -> bool:
         if page is None:
             return False
-        if await page.locator('input[id^="startTimeInput"]').count() == 0:
-            return False
-        if await page.locator('input[id^="endTimeInput"]').count() == 0:
-            return False
+        # 締め申請画面は「未申請」状態だと入力フォームがあるが、
+        # 「申請中/承認済」状態だと入力欄が無く一覧表示のみになることがある。
+        # そのため、フォームの有無に依存しすぎないシグネチャにする。
         if await page.locator("text=タイムカード").count() == 0:
+            return False
+
+        # 入力フォームがある場合は強いシグネチャ。
+        if (
+            await page.locator('input[id^="startTimeInput"]').count() > 0
+            and await page.locator('input[id^="endTimeInput"]').count() > 0
+        ):
+            return True
+
+        # フォームが無い場合でも、締め申請の prev/next ナビゲーションと
+        # 日別履歴リンクがあれば締め申請画面とみなす。
+        if await page.locator('[onclick*="/s/EPSINP03/prev"], [onclick*="/s/EPSINP03/next"]').count() == 0:
+            return False
+        if await page.locator('[onclick*="/s/EPSINP03/dayHistory/"]').count() == 0:
             return False
         return True
 
@@ -428,6 +465,376 @@ async def run_kintai_automation(
         for selector in required:
             if await page.locator(selector).count() == 0:
                 raise KintaiAutomationError(f"メール送信画面の必須要素が見つかりません: {selector}")
+
+    async def _extract_closeterm_year_month() -> tuple[int, int] | None:
+        if page is None:
+            return None
+        header_text = await page.locator("body").inner_text()
+        month_match = _CLOSETERM_MONTH_LABEL_PATTERN.search(header_text)
+        if not month_match:
+            return None
+        return int(month_match.group(1)), int(month_match.group(2))
+
+    async def _extract_closeterm_rows() -> list[dict]:
+        if page is None:
+            raise KintaiAutomationError("ページが初期化されていません。")
+        # 締め申請は複数日の行が表示されるため、対象日の行インデックス（i）を抽出して操作する。
+        rows = await page.evaluate(
+            """
+            () => {
+              const results = [];
+              const trs = Array.from(document.querySelectorAll("tr"));
+              for (const row of trs) {
+                const firstCell = row.querySelector("th,td");
+                if (!firstCell) continue;
+                const dayText = (firstCell.innerText || "").trim();
+                const dm = dayText.match(/^(\\d{1,2})\\s*日/);
+                if (!dm) continue;
+                const day = parseInt(dm[1], 10);
+
+                // 「締め申請」日別行には、インデックス付きの input/id や per-row ボタンが存在する。
+                // これに該当しない行（例: 合計/締め申請ボタン行）は除外する。
+                const hasDailyElements = row.querySelector(
+                  'input[id^="weekCnt"], input[id^="holidayflg"], input[id^="startTimeInput"], input[id^="remark"], input[name="regist"], ' +
+                  '[onclick*="apply("], [onclick*="setRegTime("], [onclick*="pullBack"], ' +
+                  '[onclick*="/s/EPSINP03/dayHistory/"], [onclick*="/s/EPSINP03/remarkAdvance/"]'
+                );
+                if (!hasDailyElements) continue;
+
+                let idx = null;
+
+                // 可能なら id の末尾数字（インデックス）から抽出する。
+                const idPrefixes = [
+                  "startTimeInput",
+                  "endTimeInput",
+                  "rstTimeInput",
+                  "nightRstTimeInput",
+                  "workPlaceKbnOffice",
+                  "workPlaceKbnHome",
+                  "remark",
+                ];
+                for (const prefix of idPrefixes) {
+                  const el = row.querySelector(`input[id^=\"${prefix}\"]`);
+                  if (!el) continue;
+                  const m = (el.id || "").match(/(\\d+)$/);
+                  if (m) {
+                    idx = parseInt(m[1], 10);
+                    break;
+                  }
+                }
+
+                // 申請済み行などで入力要素が無い場合は onclick から補完する。
+                if (idx === null) {
+                  const onclickEls = Array.from(row.querySelectorAll("[onclick]"));
+                  for (const el of onclickEls) {
+                    const onclick = (el.getAttribute("onclick") || "").trim();
+                    // apply(14); / setRegTime(14);
+                    let m = onclick.match(/(?:apply|setRegTime)\\((\\d+)\\)/);
+                    if (m) {
+                      idx = parseInt(m[1], 10);
+                      break;
+                    }
+                    // commonSubmit(...,'14');
+                    m = onclick.match(/'(\\d+)'\\s*\\)\\s*;?/);
+                    if (m) {
+                      idx = parseInt(m[1], 10);
+                      break;
+                    }
+                  }
+                }
+
+                const hasApply = !!row.querySelector('input[name="regist"][value="申請"]');
+                const hasCancel = !!row.querySelector('input[name="regist"][value="申請取消"]');
+                results.push({ idx, day, dayText, hasApply, hasCancel });
+              }
+              return results;
+            }
+            """
+        )
+        if not isinstance(rows, list):
+            return []
+        return [r for r in rows if isinstance(r, dict)]
+
+    async def _ensure_closeterm_apply_page() -> None:
+        if page is None:
+            raise KintaiAutomationError("ページが初期化されていません。")
+
+        if await _is_basic_info_selection_signature():
+            await _select_basic_info_close_apply()
+
+        # ログイン直後に日々申請タブへ着地することがあるため、必ず「締め申請」を選択する。
+        if not await _is_closeterm_apply_signature():
+            # e-TimeCard のタブ遷移は commonSubmit(...) による POST で実装されているため、
+            # URL 直叩き（page.goto）ではログイン画面へ戻される。必ずタブクリックで遷移する。
+            close_tab = page.locator('a[onclick*="/s/EPSINP03/"], [onclick*="/s/EPSINP03/"]')
+            if await close_tab.count() == 0:
+                # 古い導線/別DOMの場合はテキスト/closetermApply を手掛かりにする。
+                close_tab = page.locator('a[href*="closetermApply"], [onclick*="closetermApply"]')
+            if await close_tab.count() == 0:
+                close_tab = page.locator(
+                    'a:has-text("締め申請"), button:has-text("締め申請"), '
+                    '[role="tab"]:has-text("締め申請"), [onclick]:has-text("締め申請"), '
+                    'li:has-text("締め申請"), div:has-text("締め申請")'
+                )
+            if await close_tab.count() == 0:
+                raise KintaiAutomationError("締め申請タブが見つかりませんでした。")
+            active_logger.info("[kintai] navigating to close apply tab")
+            await close_tab.first.click()
+            await page.wait_for_load_state("networkidle")
+            await asyncio.sleep(0.2)
+            await _assert_allowed_url()
+            if await _is_basic_info_selection_signature():
+                await _select_basic_info_close_apply()
+
+        await _assert_closeterm_apply_signature()
+
+    async def _closeterm_has_input_form() -> bool:
+        if page is None:
+            return False
+        return bool(
+            await page.locator('input[id^="startTimeInput"]').count() > 0
+            and await page.locator('input[id^="endTimeInput"]').count() > 0
+        )
+
+    async def _click_closeterm_status_tab(label: str) -> None:
+        """締め申請画面の状態タブ（未申請/申請中/承認済）をクリックする。
+
+        DOMが環境によって揺れるため、ul/li の構造から「タブらしい」コンテナを推定してクリックする。
+        クリックできない場合は異常として停止する（誤操作防止）。
+        """
+        if page is None:
+            raise KintaiAutomationError("ページが初期化されていません。")
+
+        await _assert_closeterm_apply_signature()
+
+        handle = await page.evaluate_handle(
+            """
+            (label) => {
+              const norm = (s) => (s || "").replace(/[\\s\\u00a0]+/g, "").trim();
+              const target = norm(label);
+              const expected = ["未申請", "申請中", "承認済"].map(norm);
+
+              const uls = Array.from(document.querySelectorAll("ul"));
+              const containers = [];
+              for (const ul of uls) {
+                const lis = Array.from(ul.querySelectorAll(":scope > li"));
+                if (lis.length < 2 || lis.length > 6) continue;
+                const liTexts = lis.map((li) => norm(li.textContent));
+                const matchCount = expected.filter((t) => liTexts.some((x) => x.includes(t))).length;
+                if (matchCount < 2) continue;
+                containers.push({ ul, matchCount, len: lis.length });
+              }
+              containers.sort((a, b) => (b.matchCount - a.matchCount) || (a.len - b.len));
+              const container = containers[0]?.ul || null;
+
+              const root = container || document.body;
+              const lis = Array.from(root.querySelectorAll("li"));
+              const li = lis.find((x) => norm(x.textContent).includes(target)) || null;
+              if (!li) return null;
+
+              const clickTarget =
+                li.querySelector("a[onclick],a[href],button,[role='tab'],[onclick]") ||
+                li;
+              return clickTarget;
+            }
+            """,
+            label,
+        )
+        el = handle.as_element()
+        if el is None:
+            raise KintaiAutomationError(f"締め申請画面の状態タブが見つかりませんでした: {label}")
+
+        await el.click(no_wait_after=True)
+        await page.wait_for_load_state("networkidle")
+        await asyncio.sleep(0.2)
+        await _assert_allowed_url()
+        if await _is_basic_info_selection_signature():
+            await _select_basic_info_close_apply()
+        await _assert_closeterm_apply_signature()
+
+    async def _try_ensure_closeterm_unsubmitted_editable() -> bool:
+        """締め申請画面を「未申請（編集可能）」状態にできるなら切り替える。
+
+        画面状態によっては未申請へ切り替えできないことがあるため、失敗しても例外にせず False を返す。
+        """
+        if page is None:
+            raise KintaiAutomationError("ページが初期化されていません。")
+
+        await _assert_closeterm_apply_signature()
+
+        # すでに入力フォームがあるなら未申請扱いとして続行する。
+        if await _closeterm_has_input_form():
+            return True
+
+        # タブが「申請中/承認済」に残っていることがあるため、明示的に「未申請」を選択する。
+        try:
+            await _click_closeterm_status_tab("未申請")
+        except KintaiAutomationError:
+            return False
+        return await _closeterm_has_input_form()
+
+    async def _click_closeterm_prev() -> None:
+        if page is None:
+            raise KintaiAutomationError("ページが初期化されていません。")
+        prev = page.locator('a[onclick*="/s/EPSINP03/prev"], [onclick*="/s/EPSINP03/prev"]')
+        if await prev.count() == 0:
+            raise KintaiAutomationError("締め申請画面の前（prev）ボタンが見つかりませんでした。")
+        await prev.first.click()
+        await page.wait_for_load_state("networkidle")
+        await asyncio.sleep(0.2)
+        await _assert_allowed_url()
+        if await _is_basic_info_selection_signature():
+            await _select_basic_info_close_apply()
+        await _assert_closeterm_apply_signature()
+
+    async def _click_closeterm_next() -> None:
+        if page is None:
+            raise KintaiAutomationError("ページが初期化されていません。")
+        nxt = page.locator('a[onclick*="/s/EPSINP03/next"], [onclick*="/s/EPSINP03/next"]')
+        if await nxt.count() == 0:
+            raise KintaiAutomationError("締め申請画面の次（next）ボタンが見つかりませんでした。")
+        await nxt.first.click()
+        await page.wait_for_load_state("networkidle")
+        await asyncio.sleep(0.2)
+        await _assert_allowed_url()
+        if await _is_basic_info_selection_signature():
+            await _select_basic_info_close_apply()
+        await _assert_closeterm_apply_signature()
+
+    async def _ensure_closeterm_target_date_visible(target_date: dt.date) -> list[dict]:
+        """締め申請画面で target_date の行が表示されるまで prev/next を操作する。"""
+        if page is None:
+            raise KintaiAutomationError("ページが初期化されていません。")
+
+        for _ in range(12):
+            await _assert_closeterm_apply_signature()
+            ym = await _extract_closeterm_year_month()
+            if ym is None:
+                raise KintaiAutomationError("締め申請画面の年月ラベルが取得できませんでした。")
+            page_year, page_month = ym
+
+            rows = await _extract_closeterm_rows()
+            target_day = int(target_date.day)
+            visible_days = sorted(
+                {
+                    int(r.get("day"))
+                    for r in rows
+                    if r.get("day") is not None and r.get("idx") is not None
+                }
+            )
+
+            if (page_year, page_month) != (target_date.year, target_date.month):
+                if (page_year, page_month) > (target_date.year, target_date.month):
+                    await _click_closeterm_prev()
+                    continue
+                await _click_closeterm_next()
+                continue
+
+            if target_day in visible_days:
+                return rows
+
+            if visible_days:
+                if target_day < min(visible_days):
+                    await _click_closeterm_prev()
+                    continue
+                if target_day > max(visible_days):
+                    await _click_closeterm_next()
+                    continue
+
+            break
+
+        ym = await _extract_closeterm_year_month()
+        rows = await _extract_closeterm_rows()
+        visible_days = sorted(
+            {
+                int(r.get("day"))
+                for r in rows
+                if r.get("day") is not None and r.get("idx") is not None
+            }
+        )
+        raise KintaiAutomationError(
+            "締め申請画面で対象日の行が表示されませんでした。"
+            f"target_date={target_date.isoformat()} page_ym={ym} "
+            f"visible_days={visible_days} url={page.url}"
+        )
+
+    async def _get_closeterm_row_locator(row_index: int, target_day: int):
+        """締め申請の対象行(tr)を返す。入力欄が無い画面でも特定できるように複数の手掛かりを使う。"""
+        if page is None:
+            raise KintaiAutomationError("ページが初期化されていません。")
+
+        # 入力欄がある場合は id 末尾インデックスが使える。
+        anchor_locator = page.locator(f"#remark{row_index}")
+        if await anchor_locator.count() == 0:
+            anchor_locator = page.locator(f"#startTimeInput{row_index}")
+        if await anchor_locator.count() > 0:
+            return anchor_locator.first.locator("xpath=ancestor::tr[1]")
+
+        # 入力欄が無い場合は日別履歴リンクの onclick 末尾インデックスから特定する。
+        idx_str = str(int(row_index))
+        day_history_anchor = page.locator(
+            f"xpath=//*[@onclick and contains(@onclick, \"/s/EPSINP03/dayHistory/\") and contains(@onclick, \"'{idx_str}'\")]"
+        )
+        if await day_history_anchor.count() == 0:
+            day_history_anchor = page.locator(
+                f"xpath=//*[@onclick and contains(@onclick, \"/s/EPSINP03/remarkAdvance/\") and contains(@onclick, \"'{idx_str}'\")]"
+            )
+        if await day_history_anchor.count() > 0:
+            return day_history_anchor.first.locator("xpath=ancestor::tr[1]")
+
+        # 最後の手段: 日付(XX日)で行を拾う（同一日が複数あった場合は誤操作防止のため停止）。
+        day_row = page.locator(
+            f'xpath=//tr[starts-with(normalize-space((./th|./td)[1]), "{int(target_day)}日")]'
+        )
+        if await day_row.count() == 1:
+            return day_row.first
+        if await day_row.count() > 1:
+            raise KintaiAutomationError(
+                "対象日の行が複数見つかったため停止しました。"
+                f"target_day={target_day} count={await day_row.count()}"
+            )
+        raise KintaiAutomationError("対象日の行アンカー要素が見つかりませんでした。")
+
+    async def _ensure_closing_mail_request_checked() -> None:
+        if page is None:
+            raise KintaiAutomationError("ページが初期化されていません。")
+
+        # 締め承認申請時の「締め承認の依頼メールを送信する」チェックボックス。
+        # 画面に closingChk1/closingChk2 が存在するため両方ONにする。
+        closing_checks = page.locator(
+            'input[type="checkbox"][id^="closingChk"], input[type="checkbox"][name^="closingChk"]'
+        )
+        if await closing_checks.count() == 0:
+            raise KintaiAutomationError(
+                "締め承認の依頼メールを送信するチェックボックスが見つかりませんでした。"
+            )
+        for i in range(await closing_checks.count()):
+            checkbox = closing_checks.nth(i)
+            if not await checkbox.is_checked():
+                await checkbox.check(force=True)
+
+        closing_checked = await page.evaluate(
+            """
+            () => {
+                const list = Array.from(
+                    document.querySelectorAll(
+                        'input[type="checkbox"][id^="closingChk"], input[type="checkbox"][name^="closingChk"]'
+                    )
+                );
+                if (list.length === 0) return { ok: false, reason: "missing" };
+                for (const checkbox of list) {
+                    checkbox.checked = true;
+                    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+                }
+                return { ok: list.every((c) => c.checked === true), reason: "", count: list.length };
+            }
+            """
+        )
+        if not closing_checked.get("ok", False):
+            reason = closing_checked.get("reason") or "unknown"
+            raise KintaiAutomationError(
+                f"締め承認の依頼メールを送信するチェックがONになりませんでした: {reason}"
+            )
 
     async def _extract_date_label() -> str:
         if page is None:
@@ -489,115 +896,76 @@ async def run_kintai_automation(
                 await page.locator("#compId").fill(config.corp_id)
                 await page.locator("#userId").fill(config.user_id)
                 await page.locator('input[name="pwd"]').fill(config.password)
-                await page.locator('a:has(img[alt="ログイン"])').click()
+                # ログインボタンのDOMが環境差で変わる（画像リンク or submit）ため、複数パターンに対応。
+                login_button = page.locator(
+                    'a:has(img[alt="ログイン"]), input[type="submit"], input[type="image"], '
+                    'button[type="submit"], button:has-text("ログイン"), input[value="ログイン"]'
+                )
+                if await login_button.count() > 0:
+                    await login_button.first.click()
+                else:
+                    # 明確な submit 要素が無い場合は Enter 送信を試す。
+                    await page.locator('input[name="pwd"]').press("Enter")
                 await page.wait_for_load_state("networkidle")
+                await asyncio.sleep(0.2)
                 await _assert_allowed_url()
-                if await _is_basic_info_selection_signature():
-                    await _select_basic_info_close_apply()
 
-                # ログイン直後に日々申請タブへ着地することがあるため、必ず「締め申請」を選択する。
-                if not await _is_closeterm_apply_signature():
-                    close_tab = page.locator('a:has-text("締め申請"), button:has-text("締め申請")')
-                    if await close_tab.count() == 0:
-                        raise KintaiAutomationError("締め申請タブが見つかりませんでした。")
-                    active_logger.info("[kintai] navigating to close apply tab")
-                    await close_tab.first.click()
-                    await page.wait_for_load_state("networkidle")
-                    await asyncio.sleep(0.2)
-                    await _assert_allowed_url()
-                    if await _is_basic_info_selection_signature():
-                        await _select_basic_info_close_apply()
+                # ログイン失敗時はログイン画面のままになるため、早めに異常系として止める。
+                #（以降の処理はログイン後のセッションを前提にしている）
+                if (
+                    await page.locator("#compId").count() > 0
+                    and await page.locator("#userId").count() > 0
+                    and await page.locator('input[name="pwd"]').count() > 0
+                ):
+                    body_text = await page.locator("body").inner_text()
+                    # 画面全体を返すとノイズが多いため、メッセージになりそうな行だけ拾う。
+                    lines = [line.strip() for line in body_text.splitlines() if line.strip()]
+                    hints = [
+                        line
+                        for line in lines
+                        if ("エラー" in line)
+                        or ("失敗" in line)
+                        or ("正" in line and "入力" in line)
+                        or ("パスワード" in line)
+                        or ("企業ID" in line)
+                        or ("ユーザID" in line)
+                    ][:5]
+                    extra = f" hints={hints}" if hints else ""
+                    raise KintaiAutomationError(
+                        "ログイン後もログイン画面が表示されています（認証に失敗した可能性があります）。"
+                        + extra
+                    )
 
-                await _assert_closeterm_apply_signature()
+                await _ensure_closeterm_apply_page()
+
+                def _task_ok(task: asyncio.Task[object]) -> bool:
+                    if not task.done():
+                        return False
+                    if task.cancelled():
+                        return False
+                    return task.exception() is None
 
                 # 対象日は「当日 - 1日」（夜勤のため前日分を入力する）。
                 tz = ZoneInfo(config.timezone)
-                target_date = dt.datetime.now(tz).date() - dt.timedelta(days=1)
+                now_local = dt.datetime.now(tz)
+                target_date = now_local.date() - dt.timedelta(days=1)
                 target_day = target_date.day
+                should_attempt_closing_approval = (target_date.day == 15) or (now_local.day == 17)
 
-                # 表示中の年月が想定と異なる場合は誤入力防止のため停止する。
-                header_text = await page.locator("body").inner_text()
-                month_match = _CLOSETERM_MONTH_LABEL_PATTERN.search(header_text)
-                if month_match:
-                    page_year = int(month_match.group(1))
-                    page_month = int(month_match.group(2))
-                    if (page_year, page_month) != (target_date.year, target_date.month):
-                        raise KintaiAutomationError(
-                            "締め申請画面の対象月が想定と一致しませんでした。"
-                            f"page={page_year:04d}-{page_month:02d} target={target_date.year:04d}-{target_date.month:02d}"
-                        )
+                daily_skipped = False
+                did_closing_approval = False
+                closing_skipped_reason = ""
 
-                # 締め申請は複数日の行が表示されるため、対象日の行インデックス（i）を抽出して操作する。
-                rows = await page.evaluate(
-                    """
-                    () => {
-                      const results = [];
-                      const trs = Array.from(document.querySelectorAll("tr"));
-                      for (const row of trs) {
-                        const firstCell = row.querySelector("th,td");
-                        if (!firstCell) continue;
-                        const dayText = (firstCell.innerText || "").trim();
-                        const dm = dayText.match(/^(\\d{1,2})\\s*日/);
-                        if (!dm) continue;
-                        const day = parseInt(dm[1], 10);
+                # 対象日が含まれる期間（1-15 / 16-末、月跨ぎ含む）へ移動する。
+                await _ensure_closeterm_target_date_visible(target_date)
 
-                        // 「締め申請」日別行には、インデックス付きの input/id や per-row ボタンが存在する。
-                        // これに該当しない行（例: 合計/締め申請ボタン行）は除外する。
-                        const hasDailyElements = row.querySelector(
-                          'input[id^="weekCnt"], input[id^="holidayflg"], input[id^="startTimeInput"], input[id^="remark"], input[name="regist"], [onclick*="apply("], [onclick*="setRegTime("], [onclick*="pullBack"]'
-                        );
-                        if (!hasDailyElements) continue;
+                # 対象期間が「申請中/承認済」状態だと入力欄が出ないことがある。
+                # 未申請へ切り替えられるなら切り替える（切り替え不可でも後続で安全に判定する）。
+                await _try_ensure_closeterm_unsubmitted_editable()
+                editable = await _closeterm_has_input_form()
 
-                        let idx = null;
-
-                        // 可能なら id の末尾数字（インデックス）から抽出する。
-                        const idPrefixes = [
-                          "startTimeInput",
-                          "endTimeInput",
-                          "rstTimeInput",
-                          "nightRstTimeInput",
-                          "workPlaceKbnOffice",
-                          "workPlaceKbnHome",
-                          "remark",
-                        ];
-                        for (const prefix of idPrefixes) {
-                          const el = row.querySelector(`input[id^=\"${prefix}\"]`);
-                          if (!el) continue;
-                          const m = (el.id || "").match(/(\\d+)$/);
-                          if (m) {
-                            idx = parseInt(m[1], 10);
-                            break;
-                          }
-                        }
-
-                        // 申請済み行などで入力要素が無い場合は onclick から補完する。
-                        if (idx === null) {
-                          const onclickEls = Array.from(row.querySelectorAll("[onclick]"));
-                          for (const el of onclickEls) {
-                            const onclick = (el.getAttribute("onclick") || "").trim();
-                            // apply(14); / setRegTime(14);
-                            let m = onclick.match(/(?:apply|setRegTime)\\((\\d+)\\)/);
-                            if (m) {
-                              idx = parseInt(m[1], 10);
-                              break;
-                            }
-                            // commonSubmit(...,'14');
-                            m = onclick.match(/'(\\d+)'\\s*\\)\\s*;?/);
-                            if (m) {
-                              idx = parseInt(m[1], 10);
-                              break;
-                            }
-                          }
-                        }
-
-                        const hasApply = !!row.querySelector('input[name="regist"][value="申請"]');
-                        const hasCancel = !!row.querySelector('input[name="regist"][value="申請取消"]');
-                        results.push({ idx, day, dayText, hasApply, hasCancel });
-                      }
-                      return results;
-                    }
-                    """
-                )
+                # タブ切替により期間表示がリセットされるケースに備えて、再度対象日を表示する。
+                rows = await _ensure_closeterm_target_date_visible(target_date)
                 matches = [r for r in rows if r.get("day") == target_day and r.get("idx") is not None]
                 if not matches:
                     available = ", ".join(
@@ -622,166 +990,342 @@ async def run_kintai_automation(
                     )
                 row_index = int(row_index_raw)
 
-                anchor_locator = page.locator(f"#remark{row_index}")
-                if await anchor_locator.count() == 0:
-                    anchor_locator = page.locator(f"#startTimeInput{row_index}")
-                if await anchor_locator.count() == 0:
-                    raise KintaiAutomationError("対象日の行アンカー要素が見つかりませんでした。")
-                row_locator = anchor_locator.first.locator("xpath=ancestor::tr[1]")
+                row_locator = await _get_closeterm_row_locator(row_index, target_day)
                 row_apply = row_locator.locator('input[name="regist"][value="申請"]')
                 if await row_apply.count() == 0:
                     row_cancel = row_locator.locator('input[name="regist"][value="申請取消"]')
                     if await row_cancel.count() > 0:
-                        await _save_screenshot()
-                        await _maybe_hold()
-                        return KintaiRunResult(
-                            ok=True,
-                            skipped=True,
-                            sent_mail=False,
-                            reason=(
-                                "対象日（"
-                                + target_date.isoformat()
-                                + "）は既に申請済みのため、処理を停止しました。"
-                            ),
-                            final_url=page.url,
-                            screenshot_path=str(screenshot_path),
-                            dialogs=tuple(dialog_messages),
-                            source=source,
+                        daily_skipped = True
+                        if not should_attempt_closing_approval:
+                            await _save_screenshot()
+                            await _maybe_hold()
+                            return KintaiRunResult(
+                                ok=True,
+                                skipped=True,
+                                sent_mail=False,
+                                reason=(
+                                    "対象日（"
+                                    + target_date.isoformat()
+                                    + "）は既に申請済みのため、処理を停止しました。"
+                                ),
+                                final_url=page.url,
+                                screenshot_path=str(screenshot_path),
+                                dialogs=tuple(dialog_messages),
+                                source=source,
+                            )
+                    else:
+                        row_text = (await row_locator.inner_text()).strip()
+                        if ("申請中" in row_text) or ("承認済" in row_text):
+                            daily_skipped = True
+                        else:
+                            # 締め申請画面が「申請中/承認済」状態だと入力欄/申請ボタン自体が出ない。
+                            # その場合は誤操作防止のため勤怠入力はスキップし、締め承認（条件該当時）のみ試行する。
+                            if not editable:
+                                close_cancel = page.locator(
+                                    'input[name="regist"][value="締め申請取消"]'
+                                )
+                                if await close_cancel.count() > 0:
+                                    daily_skipped = True
+                                else:
+                                    current_tab = page.locator(
+                                        "ul.cols4 li.current span, ul.cols4 li.current"
+                                    )
+                                    current_tab_text = (
+                                        (await current_tab.first.inner_text()).strip()
+                                        if await current_tab.count() > 0
+                                        else ""
+                                    )
+                                    if ("申請中" in current_tab_text) or ("承認済" in current_tab_text):
+                                        daily_skipped = True
+
+                            if daily_skipped:
+                                pass
+                            elif not editable:
+                                raise KintaiAutomationError(
+                                    "締め申請画面が編集不可（入力欄なし）で、対象日が申請済みとも判定できませんでした。"
+                                    f"target_date={target_date.isoformat()} url={page.url}"
+                                )
+                            else:
+                                raise KintaiAutomationError("対象日の申請ボタンが見つかりませんでした。")
+
+                if daily_skipped and not should_attempt_closing_approval:
+                    await _save_screenshot()
+                    await _maybe_hold()
+                    return KintaiRunResult(
+                        ok=True,
+                        skipped=True,
+                        sent_mail=False,
+                        reason=(
+                            "対象日（"
+                            + target_date.isoformat()
+                            + "）は既に申請済みのため、処理を停止しました。"
+                        ),
+                        final_url=page.url,
+                        screenshot_path=str(screenshot_path),
+                        dialogs=tuple(dialog_messages),
+                        source=source,
+                    )
+
+                if not daily_skipped:
+                    office_selector = f"#workPlaceKbnOffice{row_index}"
+                    office_locator = page.locator(office_selector)
+                    if await office_locator.count() == 0:
+                        raise KintaiAutomationError(
+                            "対象日の就業場所（オフィス）チェックボックスが見つかりませんでした。"
                         )
-                    raise KintaiAutomationError("対象日の申請ボタンが見つかりませんでした。")
 
-                office_selector = f"#workPlaceKbnOffice{row_index}"
-                office_locator = page.locator(office_selector)
-                if await office_locator.count() == 0:
-                    raise KintaiAutomationError(
-                        "対象日の就業場所（オフィス）チェックボックスが見つかりませんでした。"
-                    )
+                    # e-TimeCard 側で change 発火を前提に値反映されるケースがあるため、
+                    # Playwright の操作に加えて DOM でも明示的に checked/change を確定させる。
+                    if not await office_locator.is_checked():
+                        await office_locator.check(force=True)
 
-                # e-TimeCard 側で change 発火を前提に値反映されるケースがあるため、
-                # Playwright の操作に加えて DOM でも明示的に checked/change を確定させる。
-                if not await office_locator.is_checked():
-                    await office_locator.check(force=True)
-
-                office_checked = await page.evaluate(
-                    """
-                    (selector) => {
-                        const office = document.querySelector(selector);
-                        if (!office) return false;
-                        office.checked = true;
-                        office.dispatchEvent(new Event("change", { bubbles: true }));
-                        return office.checked === true;
-                    }
-                    """,
-                    office_selector,
-                )
-                if not office_checked:
-                    raise KintaiAutomationError(
-                        "対象日の就業場所（オフィス）をチェック状態にできませんでした。"
-                    )
-
-                home_locator = page.locator(f"#workPlaceKbnHome{row_index}")
-                if await home_locator.count() > 0 and await home_locator.is_checked():
-                    await home_locator.uncheck()
-
-                await page.locator(f"#startTimeInput{row_index}").fill(config.start_time)
-                await page.locator(f"#endTimeInput{row_index}").fill(config.end_time)
-                await page.locator(f"#rstTimeInput{row_index}").fill(config.break_minutes)
-                await page.locator(f"#nightRstTimeInput{row_index}").fill(config.night_break_minutes)
-
-                daily_check = page.locator('input[name="dailyChk"]')
-                if await daily_check.count() == 0:
-                    raise KintaiAutomationError("dailyChk チェックボックスが見つかりませんでした。")
-                if not await daily_check.is_checked():
-                    await daily_check.check()
-                daily_checked = await page.evaluate(
-                    """
-                    () => {
-                        const checkbox = document.querySelector('input[name="dailyChk"]');
-                        if (!checkbox) return { ok: false, reason: "missing" };
-                        if (checkbox.type !== "checkbox") {
-                            return { ok: false, reason: "type=" + checkbox.type };
+                    office_checked = await page.evaluate(
+                        """
+                        (selector) => {
+                            const office = document.querySelector(selector);
+                            if (!office) return false;
+                            office.checked = true;
+                            office.dispatchEvent(new Event("change", { bubbles: true }));
+                            return office.checked === true;
                         }
-                        checkbox.checked = true;
-                        checkbox.dispatchEvent(new Event("change", { bubbles: true }));
-                        return { ok: checkbox.checked === true, reason: "" };
-                    }
-                    """
-                )
-                if not daily_checked.get("ok", False):
-                    reason = daily_checked.get("reason") or "unknown"
-                    raise KintaiAutomationError(
-                        f"承認者へ日々承認の依頼メールを送信するチェックがONになりませんでした: {reason}"
+                        """,
+                        office_selector,
                     )
+                    if not office_checked:
+                        raise KintaiAutomationError(
+                            "対象日の就業場所（オフィス）をチェック状態にできませんでした。"
+                        )
 
-                # e-TimeCardの「申請」はクリックで遷移が走るが、Playwrightのclickは暗黙に遷移完了待ちを行い
-                # JSダイアログ等で遷移が止まると click 自体が timeout することがある。
-                # ここでは click の遷移待ちを無効化し、明示的に「URL遷移 or メール送信画面要素」のどちらかを待つ。
-                await row_apply.first.click(no_wait_after=True)
+                    home_locator = page.locator(f"#workPlaceKbnHome{row_index}")
+                    if await home_locator.count() > 0 and await home_locator.is_checked():
+                        await home_locator.uncheck()
 
-                # 遷移しないケース（確認ダイアログをdismissした等）でも原因が分かるように情報を残す。
-                nav_task = asyncio.create_task(
-                    page.wait_for_url(re.compile(r".*/s/(EPSINP02/apply|EPSINP04)/.*")),
-                    name="kintai-wait-apply-url",
-                )
-                mail_task = asyncio.create_task(
-                    page.wait_for_selector(
-                        'input[name="approverList[0].approverchk"]', state="attached"
-                    ),
-                    name="kintai-wait-mail-form",
-                )
-                done, pending = await asyncio.wait(
-                    {nav_task, mail_task},
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                for task in pending:
-                    task.cancel()
-                if pending:
-                    await asyncio.gather(*pending, return_exceptions=True)
+                    await page.locator(f"#startTimeInput{row_index}").fill(config.start_time)
+                    await page.locator(f"#endTimeInput{row_index}").fill(config.end_time)
+                    await page.locator(f"#rstTimeInput{row_index}").fill(config.break_minutes)
+                    await page.locator(f"#nightRstTimeInput{row_index}").fill(config.night_break_minutes)
 
-                if unexpected_dialog_messages:
-                    dialogs = ", ".join(unexpected_dialog_messages)
-                    raise KintaiAutomationError(
-                        f"許可されていない確認ダイアログを検知したため停止しました: {dialogs}"
+                    daily_check = page.locator('input[name="dailyChk"]')
+                    if await daily_check.count() == 0:
+                        raise KintaiAutomationError("dailyChk チェックボックスが見つかりませんでした。")
+                    if not await daily_check.is_checked():
+                        await daily_check.check()
+                    daily_checked = await page.evaluate(
+                        """
+                        () => {
+                            const checkbox = document.querySelector('input[name="dailyChk"]');
+                            if (!checkbox) return { ok: false, reason: "missing" };
+                            if (checkbox.type !== "checkbox") {
+                                return { ok: false, reason: "type=" + checkbox.type };
+                            }
+                            checkbox.checked = true;
+                            checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+                            return { ok: checkbox.checked === true, reason: "" };
+                        }
+                        """
                     )
+                    if not daily_checked.get("ok", False):
+                        reason = daily_checked.get("reason") or "unknown"
+                        raise KintaiAutomationError(
+                            f"承認者へ日々承認の依頼メールを送信するチェックがONになりませんでした: {reason}"
+                        )
 
-                def _task_ok(task: asyncio.Task[object]) -> bool:
-                    if not task.done():
-                        return False
-                    if task.cancelled():
-                        return False
-                    return task.exception() is None
+                    # e-TimeCardの「申請」はクリックで遷移が走るが、Playwrightのclickは暗黙に遷移完了待ちを行い
+                    # JSダイアログ等で遷移が止まると click 自体が timeout することがある。
+                    # ここでは click の遷移待ちを無効化し、明示的に「URL遷移 or メール送信画面要素」のどちらかを待つ。
+                    await row_apply.first.click(no_wait_after=True)
 
-                if _task_ok(nav_task) or _task_ok(mail_task):
-                    pass
-                else:
-                    dialogs = ", ".join(dialog_messages) if dialog_messages else "(none)"
-                    raise KintaiAutomationError(
-                        "申請後の遷移待ちがタイムアウトしました。"
-                        f"current_url={page.url} dialogs={dialogs}"
+                    # 遷移しないケース（確認ダイアログをdismissした等）でも原因が分かるように情報を残す。
+                    nav_task = asyncio.create_task(
+                        page.wait_for_url(
+                            re.compile(r".*/s/(EPSINP02/apply|EPSINP03/cloApply|EPSINP04)/.*")
+                        ),
+                        name="kintai-wait-apply-url",
                     )
-                await page.wait_for_load_state("networkidle")
-                await asyncio.sleep(0.2)
-                await _assert_allowed_url()
+                    mail_task = asyncio.create_task(
+                        page.wait_for_selector(
+                            'input[name="approverList[0].approverchk"]', state="attached"
+                        ),
+                        name="kintai-wait-mail-form",
+                    )
+                    _, pending = await asyncio.wait(
+                        {nav_task, mail_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    for task in pending:
+                        task.cancel()
+                    if pending:
+                        await asyncio.gather(*pending, return_exceptions=True)
 
-                await _assert_mail_signature()
+                    if unexpected_dialog_messages:
+                        dialogs = ", ".join(unexpected_dialog_messages)
+                        raise KintaiAutomationError(
+                            f"許可されていない確認ダイアログを検知したため停止しました: {dialogs}"
+                        )
 
-                approver_checkbox = page.locator('input[name="approverList[0].approverchk"]')
-                if not await approver_checkbox.is_checked():
-                    await approver_checkbox.check()
+                    if _task_ok(nav_task) or _task_ok(mail_task):
+                        pass
+                    else:
+                        dialogs = ", ".join(dialog_messages) if dialog_messages else "(none)"
+                        raise KintaiAutomationError(
+                            "申請後の遷移待ちがタイムアウトしました。"
+                            f"current_url={page.url} dialogs={dialogs}"
+                        )
 
-                if should_send_mail:
-                    await page.locator('input[name="send"][value="メール送信"]').click()
-                    sent_mail = True
                     await page.wait_for_load_state("networkidle")
+                    await asyncio.sleep(0.2)
                     await _assert_allowed_url()
+
+                    await _assert_mail_signature()
+
+                    approver_checkbox = page.locator('input[name="approverList[0].approverchk"]')
+                    if not await approver_checkbox.is_checked():
+                        await approver_checkbox.check()
+
+                    if should_send_mail:
+                        await page.locator('input[name="send"][value="メール送信"]').click()
+                        sent_mail = True
+                        await page.wait_for_load_state("networkidle")
+                        await _assert_allowed_url()
+
+                if should_attempt_closing_approval:
+                    # 日付(15日分)の勤怠処理後、もしくは 17日(0時以降)に締め承認申請を行う。
+                    # 勤怠申請後はメール送信画面に遷移しているため、タブクリックで締め申請画面へ戻してから操作する。
+                    await _ensure_closeterm_apply_page()
+                    closing_target_date = (
+                        target_date
+                        if target_date.day == 15
+                        else dt.date(now_local.year, now_local.month, 15)
+                    )
+                    await _ensure_closeterm_target_date_visible(closing_target_date)
+
+                    if page is None:
+                        raise KintaiAutomationError("ページが初期化されていません。")
+
+                    closing_checks = page.locator(
+                        'input[type="checkbox"][id^="closingChk"], input[type="checkbox"][name^="closingChk"]'
+                    )
+                    close_apply = page.locator(
+                        'input[name="regist"][value="締め承認申請"], input[name="regist"][value="締め承認再申請"]'
+                    )
+                    close_cancel = page.locator('input[name="regist"][value="締め申請取消"]')
+                    current_tab = page.locator("ul.cols4 li.current span, ul.cols4 li.current")
+                    current_tab_text = (
+                        (await current_tab.first.inner_text()).strip()
+                        if await current_tab.count() > 0
+                        else ""
+                    )
+
+                    # 既に締め状況が「申請中/承認済」の場合は、締め承認申請済み扱いでスキップする。
+                    if (await close_apply.count() == 0) or (await closing_checks.count() == 0):
+                        if (await close_cancel.count() > 0) or ("申請中" in current_tab_text) or (
+                            "承認済" in current_tab_text
+                        ):
+                            closing_skipped_reason = (
+                                f"締め状況が{current_tab_text or '申請中/承認済'}のため締め承認申請をスキップしました。"
+                            )
+                        else:
+                            raise KintaiAutomationError(
+                                "締め承認申請に必要な要素が見つかりませんでした。"
+                                f"closing_target_date={closing_target_date.isoformat()} url={page.url}"
+                            )
+                    else:
+                        await _ensure_closing_mail_request_checked()
+
+                        # e-TimeCardの「締め承認申請」は途中で cloApply へ遷移するが、
+                        # その時点ではメール送信画面ではない場合があるため、メール送信画面の要素出現を待つ。
+                        await close_apply.first.click(no_wait_after=True)
+
+                        mail_task = asyncio.create_task(
+                            page.wait_for_selector(
+                                'input[name="approverList[0].approverchk"]', state="attached"
+                            ),
+                            name="kintai-wait-closing-mail-form",
+                        )
+                        error_task = asyncio.create_task(
+                            page.wait_for_function(
+                                "() => document.body && document.body.innerText.includes('締め承認申請を行うことができません')",
+                            ),
+                            name="kintai-wait-closing-error",
+                        )
+                        done, pending = await asyncio.wait(
+                            {mail_task, error_task},
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        for task in pending:
+                            task.cancel()
+                        if pending:
+                            await asyncio.gather(*pending, return_exceptions=True)
+
+                        if unexpected_dialog_messages:
+                            dialogs = ", ".join(unexpected_dialog_messages)
+                            raise KintaiAutomationError(
+                                f"許可されていない確認ダイアログを検知したため停止しました: {dialogs}"
+                            )
+
+                        if error_task in done and not _task_ok(mail_task):
+                            body_text = await page.locator("body").inner_text()
+                            # 画面全体は長いので、エラーになりそうな行だけ抽出する。
+                            lines = [line.strip() for line in body_text.splitlines() if line.strip()]
+                            err_lines = [line for line in lines if "締め承認申請" in line or "できません" in line][:5]
+                            raise KintaiAutomationError(
+                                "締め承認申請ができませんでした。"
+                                f"closing_target_date={closing_target_date.isoformat()} url={page.url} "
+                                f"errors={err_lines}"
+                            )
+
+                        if not _task_ok(mail_task):
+                            dialogs = ", ".join(dialog_messages) if dialog_messages else "(none)"
+                            raise KintaiAutomationError(
+                                "締め承認申請後の遷移待ちがタイムアウトしました。"
+                                f"current_url={page.url} dialogs={dialogs}"
+                            )
+
+                        await page.wait_for_load_state("networkidle")
+                        await asyncio.sleep(0.2)
+                        await _assert_allowed_url()
+
+                        await _assert_mail_signature()
+
+                        approver_checkbox = page.locator(
+                            'input[name="approverList[0].approverchk"]'
+                        )
+                        if not await approver_checkbox.is_checked():
+                            await approver_checkbox.check()
+
+                        if should_send_mail:
+                            await page.locator('input[name="send"][value="メール送信"]').click()
+                            sent_mail = True
+                            await page.wait_for_load_state("networkidle")
+                            await _assert_allowed_url()
+
+                        did_closing_approval = True
+
+                if daily_skipped and did_closing_approval:
+                    reason = (
+                        "対象日（"
+                        + target_date.isoformat()
+                        + "）は申請済みでしたが、締め承認申請が完了しました。"
+                    )
+                elif did_closing_approval:
+                    reason = "勤怠処理と締め承認申請が完了しました。"
+                elif daily_skipped:
+                    reason = (
+                        "対象日（"
+                        + target_date.isoformat()
+                        + "）は申請済みのため勤怠入力をスキップしました。"
+                        + (f" {closing_skipped_reason}" if closing_skipped_reason else "")
+                    )
+                else:
+                    reason = "勤怠処理が完了しました。"
 
                 await _save_screenshot()
                 await _maybe_hold()
                 return KintaiRunResult(
                     ok=True,
-                    skipped=False,
+                    skipped=bool(daily_skipped and not did_closing_approval),
                     sent_mail=sent_mail,
-                    reason="勤怠処理が完了しました。",
+                    reason=reason,
                     final_url=page.url,
                     screenshot_path=str(screenshot_path),
                     dialogs=tuple(dialog_messages),
