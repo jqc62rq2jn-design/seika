@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import unittest
 
-from kintai_automation import contains_kintai_trigger, is_allowed_kintai_url
+from kintai_automation import (
+    contains_kintai_trigger,
+    format_unexpected_kintai_error,
+    is_allowed_kintai_url,
+    is_execution_context_destroyed_error,
+)
 
 
 class KintaiAutomationHelpersTests(unittest.TestCase):
@@ -19,3 +24,14 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
         self.assertTrue(is_allowed_kintai_url("https://e-timecard.ne.jp/s/EPSINP04/send/"))
         self.assertFalse(is_allowed_kintai_url("https://e-timecard.ne.jp/s/OTHER/path"))
         self.assertFalse(is_allowed_kintai_url("https://example.com/s/EPPLGN01/staff/"))
+
+    def test_execution_context_destroyed_error_detection(self) -> None:
+        err = RuntimeError("Page.evaluate: Execution context was destroyed, most likely because of a navigation")
+        self.assertTrue(is_execution_context_destroyed_error(err))
+        self.assertFalse(is_execution_context_destroyed_error(RuntimeError("network timeout")))
+
+    def test_format_unexpected_kintai_error_for_context_destroyed(self) -> None:
+        err = RuntimeError("Page.evaluate: Execution context was destroyed, most likely because of a navigation")
+        reason = format_unexpected_kintai_error(err)
+        self.assertIn("画面遷移中に操作が重なりました", reason)
+        self.assertIn("Execution context was destroyed", reason)
