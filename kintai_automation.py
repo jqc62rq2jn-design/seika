@@ -97,6 +97,20 @@ def is_allowed_kintai_url(url: str) -> bool:
     return any(normalized.startswith(prefix) for prefix in _ALLOWED_URL_PREFIXES)
 
 
+def is_execution_context_destroyed_error(exc: BaseException) -> bool:
+    return "Execution context was destroyed" in str(exc)
+
+
+def format_unexpected_kintai_error(exc: BaseException) -> str:
+    if is_execution_context_destroyed_error(exc):
+        return (
+            "予期しないエラー: 画面遷移中に操作が重なりました。"
+            "申請・メール送信が完了している場合があります。"
+            f" detail={exc}"
+        )
+    return f"予期しないエラー: {exc}"
+
+
 async def run_kintai_automation(
     config: KintaiAutomationConfig,
     *,
@@ -812,29 +826,11 @@ async def run_kintai_automation(
             checkbox = closing_checks.nth(i)
             if not await checkbox.is_checked():
                 await checkbox.check(force=True)
-
-        closing_checked = await page.evaluate(
-            """
-            () => {
-                const list = Array.from(
-                    document.querySelectorAll(
-                        'input[type="checkbox"][id^="closingChk"], input[type="checkbox"][name^="closingChk"]'
-                    )
-                );
-                if (list.length === 0) return { ok: false, reason: "missing" };
-                for (const checkbox of list) {
-                    checkbox.checked = true;
-                    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
-                }
-                return { ok: list.every((c) => c.checked === true), reason: "", count: list.length };
-            }
-            """
-        )
-        if not closing_checked.get("ok", False):
-            reason = closing_checked.get("reason") or "unknown"
-            raise KintaiAutomationError(
-                f"締め承認の依頼メールを送信するチェックがONになりませんでした: {reason}"
-            )
+            if not await checkbox.is_checked():
+                raise KintaiAutomationError(
+                    "締め承認の依頼メールを送信するチェックがONになりませんでした。"
+                    f" index={i}"
+                )
 
     async def _extract_date_label() -> str:
         if page is None:
@@ -1074,24 +1070,10 @@ async def run_kintai_automation(
                             "対象日の就業場所（オフィス）チェックボックスが見つかりませんでした。"
                         )
 
-                    # e-TimeCard 側で change 発火を前提に値反映されるケースがあるため、
-                    # Playwright の操作に加えて DOM でも明示的に checked/change を確定させる。
+                    # 画面遷移と競合しやすい evaluate を避け、Playwright 操作だけで確定させる。
                     if not await office_locator.is_checked():
                         await office_locator.check(force=True)
-
-                    office_checked = await page.evaluate(
-                        """
-                        (selector) => {
-                            const office = document.querySelector(selector);
-                            if (!office) return false;
-                            office.checked = true;
-                            office.dispatchEvent(new Event("change", { bubbles: true }));
-                            return office.checked === true;
-                        }
-                        """,
-                        office_selector,
-                    )
-                    if not office_checked:
+                    if not await office_locator.is_checked():
                         raise KintaiAutomationError(
                             "対象日の就業場所（オフィス）をチェック状態にできませんでした。"
                         )
@@ -1109,25 +1091,10 @@ async def run_kintai_automation(
                     if await daily_check.count() == 0:
                         raise KintaiAutomationError("dailyChk チェックボックスが見つかりませんでした。")
                     if not await daily_check.is_checked():
-                        await daily_check.check()
-                    daily_checked = await page.evaluate(
-                        """
-                        () => {
-                            const checkbox = document.querySelector('input[name="dailyChk"]');
-                            if (!checkbox) return { ok: false, reason: "missing" };
-                            if (checkbox.type !== "checkbox") {
-                                return { ok: false, reason: "type=" + checkbox.type };
-                            }
-                            checkbox.checked = true;
-                            checkbox.dispatchEvent(new Event("change", { bubbles: true }));
-                            return { ok: checkbox.checked === true, reason: "" };
-                        }
-                        """
-                    )
-                    if not daily_checked.get("ok", False):
-                        reason = daily_checked.get("reason") or "unknown"
+                        await daily_check.check(force=True)
+                    if not await daily_check.is_checked():
                         raise KintaiAutomationError(
-                            f"承認者へ日々承認の依頼メールを送信するチェックがONになりませんでした: {reason}"
+                            "承認者へ日々承認の依頼メールを送信するチェックがONになりませんでした。"
                         )
 
                     # e-TimeCardの「申請」はクリックで遷移が走るが、Playwrightのclickは暗黙に遷移完了待ちを行い
@@ -1352,7 +1319,7 @@ async def run_kintai_automation(
                     ok=False,
                     skipped=False,
                     sent_mail=sent_mail,
-                    reason=f"予期しないエラー: {exc}",
+                    reason=format_unexpected_kintai_error(exc),
                     final_url=page.url if page is not None else final_url,
                     screenshot_path=str(screenshot_path),
                     dialogs=tuple(dialog_messages),
@@ -1365,7 +1332,7 @@ async def run_kintai_automation(
             ok=False,
             skipped=False,
             sent_mail=sent_mail,
-            reason=f"予期しないエラー: {exc}",
+            reason=format_unexpected_kintai_error(exc),
             final_url=final_url,
             screenshot_path=str(screenshot_path),
             dialogs=tuple(dialog_messages),
