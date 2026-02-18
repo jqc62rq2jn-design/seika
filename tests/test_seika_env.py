@@ -21,6 +21,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.codex_exec_sandbox, "read-only")
         self.assertTrue(config.codex_exec_public)
         self.assertEqual(config.codex_exec_thread_state_path, "data/codex_exec_threads.json")
+        self.assertTrue(config.pixiv_feed_enabled)
 
     def test_load_config_parses_openai_retry_and_operator_ids(self) -> None:
         env = {
