@@ -1004,6 +1004,11 @@ async def kintai(interaction: discord.Interaction, send_mail: bool = False) -> N
             "SEIKA_KINTAI_NIGHT_BREAK_MINUTES",
             default="120",
         ),
+        shift_schedule_path=first_env(
+            "KINTAI_SHIFT_SCHEDULE_PATH",
+            "SEIKA_KINTAI_SHIFT_SCHEDULE_PATH",
+            default="",
+        ),
         final_mail_send_enabled=final_mail_send_enabled,
         debug_hold_seconds=debug_hold_seconds,
     )
