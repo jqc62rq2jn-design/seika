@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import importlib
 import logging
 from typing import Any
 
+from pixiv_feed import JsonStateStore, MonitorConfig, PixivClient, PixivFeedMonitor
 from pixiv_feed_lock import PixivFeedMonitorLock
 
 
@@ -13,10 +13,9 @@ class PixivFeedService:
         self.discord_client = discord_client
         self.enabled = enabled
         self.started = False
-        self.monitor: Any = None
-        self.state_store: Any = None
+        self.monitor: PixivFeedMonitor | None = None
+        self.state_store: JsonStateStore | None = None
         self.monitor_lock: PixivFeedMonitorLock | None = None
-        self.api_client: Any = None
 
     async def start(self) -> None:
         if not self.enabled:
@@ -26,23 +25,19 @@ class PixivFeedService:
             return
 
         try:
-            pixiv_module = importlib.import_module("pixiv_feed")
-            config = pixiv_module.MonitorConfig.from_env()
+            config = MonitorConfig.from_env()
             self.monitor_lock = PixivFeedMonitorLock(config.lock_path)
             self.monitor_lock.acquire()
-            self.state_store = pixiv_module.JsonStateStore(
-                config.state_path,
-                config.max_notified_ids,
-            )
-            self.api_client = pixiv_module.PixivApiClient(
+            self.state_store = JsonStateStore(config.state_path, config.max_notified_ids)
+            pixiv_client = PixivClient(
                 timeout_seconds=config.request_timeout_seconds,
-                user_agent=config.user_agent,
-                session_cookie=config.session_cookie,
+                include_manga=config.include_manga,
+                max_scan_ids=config.max_scan_ids,
             )
-            self.monitor = pixiv_module.PixivFeedMonitor(
+            self.monitor = PixivFeedMonitor(
                 self.discord_client,
                 config,
-                self.api_client,
+                pixiv_client,
                 self.state_store,
             )
             await self.monitor.start_once()
@@ -72,8 +67,6 @@ class PixivFeedService:
             except Exception:
                 self.logger.exception("[pixiv_feed] state save failed")
             self.state_store = None
-
-        self.api_client = None
 
         lock = self.monitor_lock
         self.monitor_lock = None

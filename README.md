@@ -6,6 +6,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `join`: 会話に低頻度で参加
 - `starter`: 無言時間に応じて話題を開始
 - `x_feed`: X(Twitter) の監視通知（`seika.py` 起動時に同時起動）
+- `pixiv_feed`: Pixivの新規投稿監視通知（`seika.py` 起動時に同時起動）
 - `pixiv_feed`: Pixiv の新規投稿監視通知（`seika.py` 起動時に同時起動）
 - `slash commands`: `/seika status|pause|resume|codex|restart`（運用者ID allowlist 制御）
 - `mention codex`: `@seika <prompt>`（`/seika codex` と同等の実行仕様）
@@ -144,6 +145,22 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 ```bash
 python3 x_feed.py --prepare-login
 ```
+
+## pixiv_feed Env Vars
+
+- `PIXIV_FEED_ENABLED` (`true`/`false`, default: `true`)
+- `PIXIV_TARGET_USER_IDS`（カンマ区切り、ユーザーID）
+- `PIXIV_FEED_CHANNEL_ID`（未指定時は `JOIN_TARGET_CHANNEL_ID`）
+- `PIXIV_CHECK_INTERVAL_SECONDS` (default: `60`, min: `60`)
+- `PIXIV_MAX_POSTS_PER_USER` (default: `20`)
+- `PIXIV_MAX_NOTIFIED_IDS` (default: `500`)
+- `PIXIV_STATE_PATH` (default: `data/pixiv_feed_state.json`)
+- `PIXIV_FEED_LOCK_PATH` (default: `data/.pixiv_feed.lock`)
+- `PIXIV_BOOTSTRAP_SILENT` (default: `true`)
+- `PIXIV_SYNC_ON_START_ONLY` (default: `true`)
+- `PIXIV_REQUEST_TIMEOUT_SECONDS` (default: `15`)
+- `PIXIV_INCLUDE_MANGA` (default: `true`)
+- `PIXIV_MAX_SCAN_IDS` (default: `120`)
 
 ## pixiv_feed Env Vars
 

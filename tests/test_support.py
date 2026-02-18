@@ -45,6 +45,7 @@ def make_config(**overrides) -> SeikaConfig:
         "codex_exec_public": True,
         "codex_exec_thread_state_path": "data/codex_exec_threads.json",
         "x_feed_enabled": False,
+        "pixiv_feed_enabled": False,
     }
     data.update(overrides)
     return SeikaConfig(**data)
