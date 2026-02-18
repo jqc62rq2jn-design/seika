@@ -1,0 +1,79 @@
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from pixiv_feed import JsonStateStore, MonitorConfig, PixivClient, PixivFeedMonitor
+from pixiv_feed_lock import PixivFeedMonitorLock
+
+
+class PixivFeedService:
+    def __init__(self, *, discord_client: Any, enabled: bool) -> None:
+        self.logger = logging.getLogger(__name__)
+        self.discord_client = discord_client
+        self.enabled = enabled
+        self.started = False
+        self.monitor: PixivFeedMonitor | None = None
+        self.state_store: JsonStateStore | None = None
+        self.monitor_lock: PixivFeedMonitorLock | None = None
+
+    async def start(self) -> None:
+        if not self.enabled:
+            self.logger.info("[pixiv_feed] disabled by PIXIV_FEED_ENABLED=0")
+            return
+        if self.started:
+            return
+
+        try:
+            config = MonitorConfig.from_env()
+            self.monitor_lock = PixivFeedMonitorLock(config.lock_path)
+            self.monitor_lock.acquire()
+            self.state_store = JsonStateStore(config.state_path, config.max_notified_ids)
+            pixiv_client = PixivClient(
+                timeout_seconds=config.request_timeout_seconds,
+                include_manga=config.include_manga,
+                max_scan_ids=config.max_scan_ids,
+            )
+            self.monitor = PixivFeedMonitor(
+                self.discord_client,
+                config,
+                pixiv_client,
+                self.state_store,
+            )
+            await self.monitor.start_once()
+            self.started = True
+            self.logger.info(
+                "[pixiv_feed] monitor started users=%s interval=%ss",
+                ",".join(config.target_user_ids),
+                config.interval_seconds,
+            )
+        except (Exception, SystemExit):
+            self.logger.exception("[pixiv_feed] failed to start")
+            await self.stop()
+            raise
+
+    async def stop(self) -> None:
+        monitor = self.monitor
+        self.monitor = None
+        if monitor is not None:
+            try:
+                await monitor.stop()
+            except Exception:
+                self.logger.exception("[pixiv_feed] monitor stop failed")
+
+        if self.state_store is not None:
+            try:
+                self.state_store.save(force=True)
+            except Exception:
+                self.logger.exception("[pixiv_feed] state save failed")
+            self.state_store = None
+
+        lock = self.monitor_lock
+        self.monitor_lock = None
+        if lock is not None:
+            try:
+                lock.release()
+            except Exception:
+                self.logger.exception("[pixiv_feed] lock release failed")
+
+        self.started = False
