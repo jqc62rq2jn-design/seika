@@ -67,3 +67,33 @@ class SeikaStatusTests(unittest.TestCase):
         self.assertIn("x_feed_lock_path:", text)
         self.assertIn("pixiv_feed_lock_path:", text)
         self.assertIn("operators_verbose: 1,3", text)
+
+    def test_build_status_lines_marks_pixiv_lock_disabled_when_feature_disabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lock_path = Path(tmp_dir) / ".x_feed.lock"
+            pixiv_lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
+            lines = build_status_lines(
+                join_state="running",
+                starter_state="running",
+                x_feed_state="running",
+                x_feed_started=True,
+                x_feed_enabled=True,
+                pixiv_feed_state="running",
+                pixiv_feed_started=False,
+                pixiv_feed_enabled=False,
+                tokens_today=0,
+                token_budget=1200,
+                operator_user_ids={1},
+                target_channel_ids={10},
+                codex_enabled=True,
+                codex_public=True,
+                codex_sandbox="danger-full-access",
+                codex_timeout_seconds=300,
+                codex_locked_keys=0,
+                starter_check_interval_seconds=60,
+                x_feed_lock_path=lock_path,
+                pixiv_feed_lock_path=pixiv_lock_path,
+                verbose=False,
+            )
+        text = "\n".join(lines)
+        self.assertIn("pixiv_feed_lock: disabled", text)

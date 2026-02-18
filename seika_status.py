@@ -64,8 +64,12 @@ def build_status_lines(
 ) -> list[str]:
     channels_summary = summarize_ids(target_channel_ids, max_items=5)
     operators_summary = summarize_ids(operator_user_ids, max_items=8)
-    x_feed_lock_state = detect_x_feed_lock_state(x_feed_lock_path)
-    pixiv_feed_lock_state = detect_pixiv_feed_lock_state(pixiv_feed_lock_path)
+    x_feed_lock_state = (
+        "disabled" if not x_feed_enabled else detect_x_feed_lock_state(x_feed_lock_path)
+    )
+    pixiv_feed_lock_state = (
+        "disabled" if not pixiv_feed_enabled else detect_pixiv_feed_lock_state(pixiv_feed_lock_path)
+    )
 
     lines = [
         f"join: {join_state}",
