@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import json
 import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable, Mapping
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
@@ -62,6 +63,7 @@ class KintaiAutomationConfig:
     end_time: str = "3210"
     break_minutes: str = "0"
     night_break_minutes: str = "120"
+    shift_schedule_path: str = ""
     final_mail_send_enabled: bool = False
     debug_hold_seconds: int = 0
 
@@ -76,6 +78,22 @@ class KintaiRunResult:
     screenshot_path: str
     dialogs: tuple[str, ...]
     source: str
+
+
+@dataclass(frozen=True)
+class KintaiScheduleSelection:
+    skipped: bool
+    skip_reason: str
+    target_date: dt.date | None
+    start_time: str
+    end_time: str
+    break_minutes: str
+    night_break_minutes: str
+    target_work_dates: tuple[str, ...]
+
+
+_TARGET_MONTH_PATTERN = re.compile(r"^\d{4}-\d{2}$")
+_SHIFT_LABEL_PATTERN = re.compile(r"^(\d{2}):(\d{2})-(\d{2}):(\d{2})$")
 
 
 def contains_kintai_trigger(text: str, trigger_phrases: Iterable[str]) -> bool:
@@ -111,6 +129,301 @@ def format_unexpected_kintai_error(exc: BaseException) -> str:
     return f"予期しないエラー: {exc}"
 
 
+def parse_hhmm_to_minutes(value: str) -> int:
+    normalized = (value or "").strip()
+    if not normalized:
+        raise ValueError("empty hhmm")
+    if not re.fullmatch(r"\d{3,4}", normalized):
+        raise ValueError(f"invalid hhmm format: {value}")
+    if len(normalized) == 3:
+        normalized = f"0{normalized}"
+    hours = int(normalized[:2])
+    minutes = int(normalized[2:])
+    if not (0 <= minutes < 60):
+        raise ValueError(f"invalid minutes: {value}")
+    return hours * 60 + minutes
+
+
+def minutes_to_hhmm(minutes: int) -> str:
+    if minutes < 0:
+        raise ValueError("minutes must be non-negative")
+    hours = minutes // 60
+    remain = minutes % 60
+    return f"{hours:02d}{remain:02d}"
+
+
+def add_minutes_to_hhmm(hhmm: str, add_minutes: int) -> str:
+    base = parse_hhmm_to_minutes(hhmm)
+    return minutes_to_hhmm(base + int(add_minutes))
+
+
+def parse_schedule_date(raw: object) -> dt.date | None:
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        return dt.date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def parse_optional_int(raw: object) -> int | None:
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def parse_shift_label_range_minutes(label: object) -> tuple[int, int] | None:
+    if label is None:
+        return None
+    text = str(label).strip()
+    match = _SHIFT_LABEL_PATTERN.fullmatch(text)
+    if not match:
+        return None
+    start_hour, start_min, end_hour, end_min = map(int, match.groups())
+    return start_hour * 60 + start_min, end_hour * 60 + end_min
+
+
+def derive_effective_apply_offset_days(template: Mapping[str, object]) -> int:
+    explicit = parse_optional_int(template.get("apply_offset_days"))
+    if explicit is not None:
+        return max(0, explicit)
+
+    label_range = parse_shift_label_range_minutes(template.get("label"))
+    if label_range is not None:
+        start_minutes, end_minutes = label_range
+        return 1 if end_minutes <= start_minutes else 0
+
+    try:
+        start_minutes = parse_hhmm_to_minutes(str(template.get("start_time", "")).strip())
+        end_minutes = parse_hhmm_to_minutes(str(template.get("end_time", "")).strip())
+    except ValueError:
+        return 0
+
+    # 24時超え（例: 3200）も夜勤扱いにする。
+    if end_minutes >= 24 * 60:
+        return 1
+    return 1 if end_minutes <= start_minutes else 0
+
+
+def normalize_hhmm_or_none(raw: object) -> str | None:
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        return minutes_to_hhmm(parse_hhmm_to_minutes(text))
+    except ValueError:
+        return None
+
+
+def choose_hhmm(*candidates: object) -> str:
+    for candidate in candidates:
+        normalized = normalize_hhmm_or_none(candidate)
+        if normalized is not None:
+            return normalized
+    raise ValueError("no valid hhmm candidate")
+
+
+def load_shift_schedule(path: str) -> tuple[dict[str, Any] | None, str]:
+    schedule_path = (path or "").strip()
+    if not schedule_path:
+        return None, ""
+    try:
+        raw = Path(schedule_path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None, f"シフトJSONが見つかりません: {schedule_path}"
+    except OSError as exc:
+        return None, f"シフトJSONの読み込みに失敗しました: {exc}"
+
+    try:
+        loaded = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return None, f"シフトJSONの形式が不正です: {exc}"
+    if not isinstance(loaded, dict):
+        return None, "シフトJSONのルートはオブジェクトである必要があります。"
+    return loaded, ""
+
+
+def is_shift_schedule_current_for_run_date(
+    schedule: Mapping[str, object],
+    *,
+    run_date: dt.date,
+) -> tuple[bool, str]:
+    target_month_raw = str(schedule.get("target_month", "")).strip()
+    if not _TARGET_MONTH_PATTERN.fullmatch(target_month_raw):
+        return False, "target_month が未設定または不正です（YYYY-MM）。"
+
+    if schedule.get("version") in (None, ""):
+        return False, "version が未設定のため最新シフト判定ができません。"
+
+    updated_at_raw = str(schedule.get("updated_at", "")).strip()
+    if updated_at_raw:
+        normalized = updated_at_raw.replace("Z", "+00:00")
+        try:
+            dt.datetime.fromisoformat(normalized)
+        except ValueError:
+            return False, "updated_at の形式が不正です（ISO 8601）。"
+
+    shift_templates = schedule.get("shift_templates")
+    if not isinstance(shift_templates, dict) or not shift_templates:
+        return False, "shift_templates が未設定です。"
+
+    max_offset = 0
+    for template in shift_templates.values():
+        if isinstance(template, Mapping):
+            max_offset = max(max_offset, derive_effective_apply_offset_days(template))
+
+    allowed_months = {run_date.strftime("%Y-%m")}
+    for offset in range(1, max_offset + 1):
+        allowed_months.add((run_date - dt.timedelta(days=offset)).strftime("%Y-%m"))
+    if target_month_raw not in allowed_months:
+        return (
+            False,
+            "最新シフト未反映です。"
+            f" target_month={target_month_raw} run_date={run_date.isoformat()} allowed={sorted(allowed_months)}",
+        )
+
+    entries = schedule.get("entries")
+    if not isinstance(entries, list) or not entries:
+        return False, "entries が未設定です。"
+
+    has_target_month_entry = False
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        work_date = parse_schedule_date(entry.get("work_date") or entry.get("date"))
+        if work_date and work_date.strftime("%Y-%m") == target_month_raw:
+            has_target_month_entry = True
+            break
+    if not has_target_month_entry:
+        return False, f"entries に target_month={target_month_raw} の勤務日がありません。"
+
+    return True, ""
+
+
+def select_shift_schedule_for_run_date(
+    schedule: Mapping[str, object],
+    *,
+    run_date: dt.date,
+    default_start_time: str,
+    default_end_time: str,
+    default_break_minutes: str,
+    default_night_break_minutes: str,
+) -> KintaiScheduleSelection:
+    shift_templates = schedule.get("shift_templates")
+    entries = schedule.get("entries")
+    if not isinstance(shift_templates, Mapping) or not isinstance(entries, list):
+        return KintaiScheduleSelection(
+            skipped=True,
+            skip_reason="シフトJSONの必須要素が不足しています（shift_templates/entries）。",
+            target_date=None,
+            start_time=default_start_time,
+            end_time=default_end_time,
+            break_minutes=default_break_minutes,
+            night_break_minutes=default_night_break_minutes,
+            target_work_dates=(),
+        )
+
+    matches: list[tuple[dt.date, str, Mapping[str, object], Mapping[str, object]]] = []
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        work_date = parse_schedule_date(entry.get("work_date") or entry.get("date"))
+        if work_date is None:
+            continue
+        shift_code = str(entry.get("shift", "")).strip()
+        if not shift_code:
+            continue
+        template = shift_templates.get(shift_code)
+        if not isinstance(template, Mapping):
+            continue
+        apply_offset = derive_effective_apply_offset_days(template)
+        if work_date + dt.timedelta(days=apply_offset) == run_date:
+            matches.append((work_date, shift_code, entry, template))
+
+    target_work_dates = tuple(sorted(work_date.isoformat() for work_date, _, _, _ in matches))
+    if not matches:
+        return KintaiScheduleSelection(
+            skipped=True,
+            skip_reason=(
+                "run_date に一致する勤務日がシフトJSONにありません。"
+                f" run_date={run_date.isoformat()}"
+            ),
+            target_date=None,
+            start_time=default_start_time,
+            end_time=default_end_time,
+            break_minutes=default_break_minutes,
+            night_break_minutes=default_night_break_minutes,
+            target_work_dates=target_work_dates,
+        )
+    if len(matches) > 1:
+        return KintaiScheduleSelection(
+            skipped=True,
+            skip_reason=(
+                "run_date に一致する勤務日が複数あり対象を特定できません。"
+                f" run_date={run_date.isoformat()} targets={list(target_work_dates)}"
+            ),
+            target_date=None,
+            start_time=default_start_time,
+            end_time=default_end_time,
+            break_minutes=default_break_minutes,
+            night_break_minutes=default_night_break_minutes,
+            target_work_dates=target_work_dates,
+        )
+
+    work_date, _, entry, template = matches[0]
+    overtime_plus_minutes = parse_optional_int(
+        entry.get("overtime_plus_minutes", template.get("overtime_plus_minutes"))
+    )
+    overtime_plus_minutes = 0 if overtime_plus_minutes is None else overtime_plus_minutes
+
+    try:
+        start_time = choose_hhmm(entry.get("start_time"), template.get("start_time"), default_start_time)
+        end_time_base = choose_hhmm(entry.get("end_time"), template.get("end_time"), default_end_time)
+        end_time = add_minutes_to_hhmm(end_time_base, overtime_plus_minutes)
+    except ValueError as exc:
+        return KintaiScheduleSelection(
+            skipped=True,
+            skip_reason=f"シフトJSONの時刻が不正です: {exc}",
+            target_date=None,
+            start_time=default_start_time,
+            end_time=default_end_time,
+            break_minutes=default_break_minutes,
+            night_break_minutes=default_night_break_minutes,
+            target_work_dates=target_work_dates,
+        )
+
+    break_minutes = str(entry.get("break_minutes", template.get("break_minutes", default_break_minutes))).strip()
+    if not break_minutes:
+        break_minutes = default_break_minutes
+    night_break_minutes = str(
+        entry.get("night_break_minutes", template.get("night_break_minutes", default_night_break_minutes))
+    ).strip()
+    if not night_break_minutes:
+        night_break_minutes = default_night_break_minutes
+
+    return KintaiScheduleSelection(
+        skipped=False,
+        skip_reason="",
+        target_date=work_date,
+        start_time=start_time,
+        end_time=end_time,
+        break_minutes=break_minutes,
+        night_break_minutes=night_break_minutes,
+        target_work_dates=target_work_dates,
+    )
+
+
 async def run_kintai_automation(
     config: KintaiAutomationConfig,
     *,
@@ -125,6 +438,82 @@ async def run_kintai_automation(
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     screenshot_path = artifacts_dir / f"kintai-{stamp}.png"
+    tz = ZoneInfo(config.timezone)
+    now_local = dt.datetime.now(tz)
+    run_date = now_local.date()
+
+    target_date = run_date - dt.timedelta(days=1)
+    input_start_time = config.start_time
+    input_end_time = config.end_time
+    input_break_minutes = config.break_minutes
+    input_night_break_minutes = config.night_break_minutes
+    target_work_dates: tuple[str, ...] = (target_date.isoformat(),)
+
+    schedule_path = (config.shift_schedule_path or "").strip()
+    if schedule_path:
+        schedule, schedule_error = load_shift_schedule(schedule_path)
+        if schedule_error:
+            active_logger.warning(
+                "[kintai] shift schedule load failed; fallback to fixed config path=%s detail=%s",
+                schedule_path,
+                schedule_error,
+            )
+        elif schedule is not None:
+            current, current_reason = is_shift_schedule_current_for_run_date(
+                schedule,
+                run_date=run_date,
+            )
+            if not current:
+                return KintaiRunResult(
+                    ok=True,
+                    skipped=True,
+                    sent_mail=False,
+                    reason=(
+                        "最新シフト未反映のため自動処理を停止しました。"
+                        f" {current_reason} run_date={run_date.isoformat()}"
+                    ),
+                    final_url="",
+                    screenshot_path=str(screenshot_path),
+                    dialogs=(),
+                    source=source,
+                )
+
+            selection = select_shift_schedule_for_run_date(
+                schedule,
+                run_date=run_date,
+                default_start_time=config.start_time,
+                default_end_time=config.end_time,
+                default_break_minutes=config.break_minutes,
+                default_night_break_minutes=config.night_break_minutes,
+            )
+            target_work_dates = selection.target_work_dates
+            if selection.skipped or selection.target_date is None:
+                return KintaiRunResult(
+                    ok=True,
+                    skipped=True,
+                    sent_mail=False,
+                    reason=(
+                        selection.skip_reason
+                        + f" run_date={run_date.isoformat()} target_work_dates={list(target_work_dates)}"
+                    ),
+                    final_url="",
+                    screenshot_path=str(screenshot_path),
+                    dialogs=(),
+                    source=source,
+                )
+
+            target_date = selection.target_date
+            input_start_time = selection.start_time
+            input_end_time = selection.end_time
+            input_break_minutes = selection.break_minutes
+            input_night_break_minutes = selection.night_break_minutes
+
+    def _decision_context() -> str:
+        joined = ", ".join(target_work_dates) if target_work_dates else "none"
+        return f"run_date={run_date.isoformat()} target_work_dates=[{joined}]"
+
+    def _with_context(reason: str) -> str:
+        return f"{reason} ({_decision_context()})"
 
     try:
         from playwright.async_api import TimeoutError as PlaywrightTimeoutError
@@ -134,7 +523,7 @@ async def run_kintai_automation(
             ok=False,
             skipped=False,
             sent_mail=False,
-            reason=(
+            reason=_with_context(
                 "playwright が見つかりません。"
                 "`pip install playwright && playwright install chromium` を実行してください。"
             ),
@@ -941,10 +1330,7 @@ async def run_kintai_automation(
                         return False
                     return task.exception() is None
 
-                # 対象日は「当日 - 1日」（夜勤のため前日分を入力する）。
-                tz = ZoneInfo(config.timezone)
-                now_local = dt.datetime.now(tz)
-                target_date = now_local.date() - dt.timedelta(days=1)
+                # 対象日は実運用判定結果（シフトJSON有効時は run_date から算出）を使う。
                 target_day = target_date.day
                 should_attempt_closing_approval = (target_date.day == 15) or (now_local.day == 17)
 
@@ -999,7 +1385,7 @@ async def run_kintai_automation(
                                 ok=True,
                                 skipped=True,
                                 sent_mail=False,
-                                reason=(
+                                reason=_with_context(
                                     "対象日（"
                                     + target_date.isoformat()
                                     + "）は既に申請済みのため、処理を停止しました。"
@@ -1051,7 +1437,7 @@ async def run_kintai_automation(
                         ok=True,
                         skipped=True,
                         sent_mail=False,
-                        reason=(
+                        reason=_with_context(
                             "対象日（"
                             + target_date.isoformat()
                             + "）は既に申請済みのため、処理を停止しました。"
@@ -1082,10 +1468,10 @@ async def run_kintai_automation(
                     if await home_locator.count() > 0 and await home_locator.is_checked():
                         await home_locator.uncheck()
 
-                    await page.locator(f"#startTimeInput{row_index}").fill(config.start_time)
-                    await page.locator(f"#endTimeInput{row_index}").fill(config.end_time)
-                    await page.locator(f"#rstTimeInput{row_index}").fill(config.break_minutes)
-                    await page.locator(f"#nightRstTimeInput{row_index}").fill(config.night_break_minutes)
+                    await page.locator(f"#startTimeInput{row_index}").fill(input_start_time)
+                    await page.locator(f"#endTimeInput{row_index}").fill(input_end_time)
+                    await page.locator(f"#rstTimeInput{row_index}").fill(input_break_minutes)
+                    await page.locator(f"#nightRstTimeInput{row_index}").fill(input_night_break_minutes)
 
                     daily_check = page.locator('input[name="dailyChk"]')
                     if await daily_check.count() == 0:
@@ -1292,7 +1678,7 @@ async def run_kintai_automation(
                     ok=True,
                     skipped=bool(daily_skipped and not did_closing_approval),
                     sent_mail=sent_mail,
-                    reason=reason,
+                    reason=_with_context(reason),
                     final_url=page.url,
                     screenshot_path=str(screenshot_path),
                     dialogs=tuple(dialog_messages),
@@ -1305,7 +1691,7 @@ async def run_kintai_automation(
                     ok=False,
                     skipped=False,
                     sent_mail=sent_mail,
-                    reason=str(exc),
+                    reason=_with_context(str(exc)),
                     final_url=page.url if page is not None else final_url,
                     screenshot_path=str(screenshot_path),
                     dialogs=tuple(dialog_messages),
@@ -1319,7 +1705,7 @@ async def run_kintai_automation(
                     ok=False,
                     skipped=False,
                     sent_mail=sent_mail,
-                    reason=format_unexpected_kintai_error(exc),
+                    reason=_with_context(format_unexpected_kintai_error(exc)),
                     final_url=page.url if page is not None else final_url,
                     screenshot_path=str(screenshot_path),
                     dialogs=tuple(dialog_messages),
@@ -1332,7 +1718,7 @@ async def run_kintai_automation(
             ok=False,
             skipped=False,
             sent_mail=sent_mail,
-            reason=format_unexpected_kintai_error(exc),
+            reason=_with_context(format_unexpected_kintai_error(exc)),
             final_url=final_url,
             screenshot_path=str(screenshot_path),
             dialogs=tuple(dialog_messages),
