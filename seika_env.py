@@ -127,6 +127,7 @@ class SeikaConfig:
     codex_exec_public: bool
     codex_exec_thread_state_path: str
     x_feed_enabled: bool
+    pixiv_feed_enabled: bool
 
 
 def load_config() -> SeikaConfig:
@@ -243,4 +244,5 @@ def load_config() -> SeikaConfig:
         codex_exec_public=codex_exec_public,
         codex_exec_thread_state_path=codex_exec_thread_state_path,
         x_feed_enabled=env_bool("X_FEED_ENABLED", True),
+        pixiv_feed_enabled=env_bool("PIXIV_FEED_ENABLED", True),
     )

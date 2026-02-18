@@ -6,6 +6,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `join`: 会話に低頻度で参加
 - `starter`: 無言時間に応じて話題を開始
 - `x_feed`: X(Twitter) の監視通知（`seika.py` 起動時に同時起動）
+- `pixiv_feed`: Pixiv の新規投稿監視通知（`seika.py` 起動時に同時起動）
 - `slash commands`: `/seika status|pause|resume|codex|restart`（運用者ID allowlist 制御）
 - `mention codex`: `@seika <prompt>`（`/seika codex` と同等の実行仕様）
 
@@ -18,7 +19,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 3. `join`
 
 `starter` は定期ループで別途判定されます。  
-`x_feed` は `on_ready` で起動されます。
+`x_feed` / `pixiv_feed` は `on_ready` で起動されます。
 
 ## Setup
 
@@ -144,6 +145,23 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 python3 x_feed.py --prepare-login
 ```
 
+## pixiv_feed Env Vars
+
+- `PIXIV_FEED_ENABLED` (`true`/`false`, default: `true`)
+- `PIXIV_TARGET_USER_IDS`（カンマ区切り、ユーザーID）
+- `PIXIV_FEED_CHANNEL_ID`（未指定時は `JOIN_TARGET_CHANNEL_ID`）
+- `PIXIV_CHECK_INTERVAL_SECONDS` (default: `60`, min: `60`)
+- `PIXIV_MAX_POSTS_PER_USER` (default: `20`)
+- `PIXIV_MAX_NOTIFIED_IDS` (default: `500`)
+- `PIXIV_RETRY_COUNT` (default: `2`)
+- `PIXIV_REQUEST_TIMEOUT_SECONDS` (default: `15`)
+- `PIXIV_STATE_PATH` (default: `data/pixiv_feed_state.json`)
+- `PIXIV_FEED_LOCK_PATH` (default: `data/.pixiv_feed.lock`)
+- `PIXIV_BOOTSTRAP_SILENT` (default: `true`)
+- `PIXIV_SYNC_ON_START_ONLY` (default: `true`)
+- `PIXIV_INCLUDE_MANGA` (default: `true`)
+- `PIXIV_MAX_SCAN_IDS` (default: `120`)
+
 ## Tests
 
 ```bash
@@ -167,8 +185,8 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 ## Operational Commands
 
 - `/seika status`: 稼働状態と当日トークン使用量
-- `/seika pause <join|starter|x_feed>`: 指定機能を停止
-- `/seika resume <join|starter|x_feed>`: 指定機能を再開
+- `/seika pause <join|starter|x_feed|pixiv_feed>`: 指定機能を停止
+- `/seika resume <join|starter|x_feed|pixiv_feed>`: 指定機能を再開
 - `/seika restart`: 再起動を遅延予約し、再起動後に `[最終報告]` を通知
 - `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（`agent_message` を都度リアルタイム送信、返信内の機密情報は自動マスク）
 - `@seika <prompt>`: 上記 `/seika codex` と同等の実行仕様で起動（後方互換として `@seika codex <prompt>` も可）
@@ -189,6 +207,9 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `features/link_translation_feature.py`: link_translation機能
 - `link_translation.py`: Apple Music <-> Spotify 変換ロジック
 - `x_feed_service.py`: x_feed 同時起動サービス
+- `pixiv_feed.py`: Pixiv監視ロジック（HTTP取得）
+- `pixiv_feed_service.py`: pixiv_feed 同時起動サービス
+- `pixiv_feed_lock.py`: pixiv_feed ロック
 - `seika_env.py`: 設定ロード
 - `seika_state.py`: ランタイム状態
 - `usage_tracker.py`: 日次トークン使用量管理
