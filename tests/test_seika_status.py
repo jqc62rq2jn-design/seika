@@ -4,7 +4,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from seika_status import build_status_lines, detect_x_feed_lock_state, summarize_ids
+from seika_status import (
+    build_status_lines,
+    detect_pixiv_feed_lock_state,
+    detect_x_feed_lock_state,
+    summarize_ids,
+)
 
 
 class SeikaStatusTests(unittest.TestCase):
@@ -23,15 +28,24 @@ class SeikaStatusTests(unittest.TestCase):
             lock_path.write_text("pid=999999\n", encoding="utf-8")
             self.assertEqual(detect_x_feed_lock_state(lock_path), "stale(pid=999999)")
 
+    def test_detect_pixiv_feed_lock_state_reports_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
+            self.assertEqual(detect_pixiv_feed_lock_state(lock_path), "absent")
+
     def test_build_status_lines_includes_verbose_details(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             lock_path = Path(tmp_dir) / ".x_feed.lock"
+            pixiv_lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
             lines = build_status_lines(
                 join_state="running",
                 starter_state="paused",
                 x_feed_state="running",
                 x_feed_started=True,
                 x_feed_enabled=True,
+                pixiv_feed_state="running",
+                pixiv_feed_started=False,
+                pixiv_feed_enabled=True,
                 tokens_today=100,
                 token_budget=1200,
                 operator_user_ids={3, 1},
@@ -43,6 +57,7 @@ class SeikaStatusTests(unittest.TestCase):
                 codex_locked_keys=2,
                 starter_check_interval_seconds=60,
                 x_feed_lock_path=lock_path,
+                pixiv_feed_lock_path=pixiv_lock_path,
                 verbose=True,
             )
         text = "\n".join(lines)
@@ -50,5 +65,5 @@ class SeikaStatusTests(unittest.TestCase):
         self.assertIn("codex: enabled=True public=False sandbox=workspace-write timeout=120s", text)
         self.assertIn("starter_check_interval: 60s", text)
         self.assertIn("x_feed_lock_path:", text)
+        self.assertIn("pixiv_feed_lock_path:", text)
         self.assertIn("operators_verbose: 1,3", text)
-

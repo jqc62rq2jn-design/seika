@@ -6,6 +6,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `join`: 会話に低頻度で参加
 - `starter`: 無言時間に応じて話題を開始
 - `x_feed`: X(Twitter) の監視通知（`seika.py` 起動時に同時起動）
+- `pixiv_feed`: Pixiv の新規投稿監視通知（`seika.py` 起動時に同時起動）
 - `slash commands`: `/seika status|pause|resume|codex|restart`（運用者ID allowlist 制御）
 - `mention codex`: `@seika <prompt>`（`/seika codex` と同等の実行仕様）
 
@@ -144,6 +145,24 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 python3 x_feed.py --prepare-login
 ```
 
+## pixiv_feed Env Vars
+
+- `PIXIV_FEED_ENABLED` (`true`/`false`, default: `true`)
+- `PIXIV_TARGET_USER_IDS`
+- `PIXIV_TARGET_USER_IDS_FILE`
+- `PIXIV_FEED_CHANNEL_ID`
+- `PIXIV_CHECK_INTERVAL_SECONDS` (default: `60`, min: `60`)
+- `PIXIV_PARALLELISM` (default: `4`)
+- `PIXIV_MAX_POSTS_PER_USER` (default: `20`)
+- `PIXIV_MAX_NOTIFIED_IDS` (default: `500`)
+- `PIXIV_RETRY_COUNT` (default: `2`)
+- `PIXIV_REQUEST_TIMEOUT_SECONDS` (default: `15`)
+- `PIXIV_STATE_PATH` (default: `data/pixiv_feed_state.json`)
+- `PIXIV_FEED_LOCK_PATH` (default: `data/.pixiv_feed.lock`)
+- `PIXIV_BOOTSTRAP_SILENT` (default: `true`)
+- `PIXIV_USER_AGENT`
+- `PIXIV_SESSION_COOKIE` (optional)
+
 ## Tests
 
 ```bash
@@ -189,6 +208,9 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `features/link_translation_feature.py`: link_translation機能
 - `link_translation.py`: Apple Music <-> Spotify 変換ロジック
 - `x_feed_service.py`: x_feed 同時起動サービス
+- `pixiv_feed.py`: Pixiv監視ロジック（HTTP取得）
+- `pixiv_feed_service.py`: pixiv_feed 同時起動サービス
+- `pixiv_feed_lock.py`: pixiv_feed ロック
 - `seika_env.py`: 設定ロード
 - `seika_state.py`: ランタイム状態
 - `usage_tracker.py`: 日次トークン使用量管理

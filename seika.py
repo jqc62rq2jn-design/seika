@@ -38,6 +38,7 @@ from seika_state import create_runtime_state
 from sensitive_masking import mask_sensitive_ids
 from usage_tracker import UsageTracker
 from x_feed_service import XFeedService
+from pixiv_feed_service import PixivFeedService
 
 logging.basicConfig(
     level=logging.INFO,
@@ -87,6 +88,7 @@ pipeline = MessagePipeline(
     link_translation_feature=link_translation_feature,
 )
 x_feed_service = XFeedService(discord_client=client, enabled=config.x_feed_enabled)
+pixiv_feed_service = PixivFeedService(discord_client=client, enabled=config.pixiv_feed_enabled)
 codex_exec_config = CodexExecConfig(
     workspace=config.codex_exec_workspace,
     sandbox=config.codex_exec_sandbox,
@@ -106,6 +108,7 @@ seika_restart_notifier = SeikaRestartNotifier(
 )
 commands_synced = False
 x_feed_lock_path = Path(first_env("X_FEED_LOCK_PATH", default=".x_feed.lock"))
+pixiv_feed_lock_path = Path(first_env("PIXIV_FEED_LOCK_PATH", default="data/.pixiv_feed.lock"))
 instance_role = normalize_instance_role(first_env("SEIKA_INSTANCE_ROLE", default="legacy"))
 leader_eligible = resolve_leader_eligibility(
     instance_role=instance_role,
@@ -619,12 +622,16 @@ async def _pause_feature(feature: str) -> None:
     state.feature_paused[feature] = True
     if feature == "x_feed":
         await x_feed_service.stop()
+    if feature == "pixiv_feed":
+        await pixiv_feed_service.stop()
 
 
 async def _resume_feature(feature: str) -> None:
     state.feature_paused[feature] = False
     if feature == "x_feed":
         await x_feed_service.start()
+    if feature == "pixiv_feed":
+        await pixiv_feed_service.start()
 
 
 seika_group = app_commands.Group(name="seika", description="seika operational commands")
@@ -642,6 +649,9 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
         x_feed_state=_feature_state_text("x_feed"),
         x_feed_started=x_feed_service.started,
         x_feed_enabled=config.x_feed_enabled,
+        pixiv_feed_state=_feature_state_text("pixiv_feed"),
+        pixiv_feed_started=pixiv_feed_service.started,
+        pixiv_feed_enabled=config.pixiv_feed_enabled,
         tokens_today=usage_tracker.tokens_used_today(),
         token_budget=config.join_daily_token_budget,
         operator_user_ids=config.operator_user_ids,
@@ -653,12 +663,13 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
         codex_locked_keys=await codex_exec_locks.locked_key_count(),
         starter_check_interval_seconds=config.starter_check_interval_seconds,
         x_feed_lock_path=x_feed_lock_path,
+        pixiv_feed_lock_path=pixiv_feed_lock_path,
         verbose=verbose,
     )
     await interaction.response.send_message("\n".join(status_lines), ephemeral=False)
 
 
-FeatureName = Literal["join", "starter", "x_feed"]
+FeatureName = Literal["join", "starter", "x_feed", "pixiv_feed"]
 
 
 @seika_group.command(name="pause", description="機能を一時停止")
@@ -1064,16 +1075,23 @@ async def _start_leader_runtime() -> None:
 
     if state.feature_paused.get("x_feed", False):
         logger.info("[x_feed] startup skipped because paused")
-        return
+    elif not x_feed_service.started:
+        try:
+            await x_feed_service.start()
+        except Exception:
+            logger.exception("[boot] x_feed startup failed; shutting down")
+            await client.close()
+            return
 
-    if x_feed_service.started:
-        return
-
-    try:
-        await x_feed_service.start()
-    except Exception:
-        logger.exception("[boot] x_feed startup failed; shutting down")
-        await client.close()
+    if state.feature_paused.get("pixiv_feed", False):
+        logger.info("[pixiv_feed] startup skipped because paused")
+    elif not pixiv_feed_service.started:
+        try:
+            await pixiv_feed_service.start()
+        except Exception:
+            logger.exception("[boot] pixiv_feed startup failed; shutting down")
+            await client.close()
+            return
 
 
 async def _leader_probe_loop() -> None:
@@ -1198,7 +1216,7 @@ async def on_ready() -> None:
     if not leader_controller.is_leader:
         if codex_worker_enabled:
             logger.info("[codex_worker] standby instance: worker startup skipped")
-        logger.info("[leader] standby instance: starter/x_feed startup skipped")
+        logger.info("[leader] standby instance: starter/x_feed/pixiv_feed startup skipped")
         if not leader_eligible:
             logger.info("[leader] promotion disabled for role=%s", instance_role)
             return
@@ -1230,6 +1248,7 @@ async def shutdown() -> None:
         except asyncio.CancelledError:
             pass
     await x_feed_service.stop()
+    await pixiv_feed_service.stop()
     probe_task = leader_probe_task
     leader_probe_task = None
     if probe_task is not None:
