@@ -942,8 +942,7 @@ async def seika_restart(interaction: discord.Interaction) -> None:
 
 
 @tree.command(name="kintai", description="勤怠を申請")
-@app_commands.describe(send_mail="メール送信まで実行（環境側で許可されている場合のみ）")
-async def kintai(interaction: discord.Interaction, send_mail: bool = False) -> None:
+async def kintai(interaction: discord.Interaction) -> None:
     if not await _ensure_operator(interaction):
         return
     if not await _ensure_leader(interaction):
@@ -974,10 +973,7 @@ async def kintai(interaction: discord.Interaction, send_mail: bool = False) -> N
         first_env("KINTAI_HEADLESS", "SEIKA_KINTAI_HEADLESS", default="1").lower()
         in {"1", "true", "yes", "on"}
     )
-    final_mail_send_enabled = (
-        first_env("KINTAI_FINAL_MAIL_SEND_ENABLED", "SEIKA_KINTAI_FINAL_MAIL_SEND_ENABLED", default="0").lower()
-        in {"1", "true", "yes", "on"}
-    )
+    final_mail_send_enabled = True
     nav_timeout = max(
         5,
         _env_int_fallback(
@@ -1026,7 +1022,7 @@ async def kintai(interaction: discord.Interaction, send_mail: bool = False) -> N
     result = await run_kintai_automation(
         cfg,
         source="slash",
-        request_send_mail=send_mail,
+        request_send_mail=True,
         logger=logger,
     )
     await send_followup_with_channel_fallback(
