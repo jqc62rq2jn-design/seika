@@ -190,6 +190,8 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `/seika restart`: 再起動を遅延予約し、再起動後に `[最終報告]` を通知
 - `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（`agent_message` を都度リアルタイム送信、返信内の機密情報は自動マスク）
 - `@seika <prompt>`: 上記 `/seika codex` と同等の実行仕様で起動（後方互換として `@seika codex <prompt>` も可）
+- `/kintai`: 勤怠申請を実行（メール送信まで実施）
+- `/kintai_test`: 勤怠テスト実行（メール送信画面で承認者1チェックまで行い、最終メール送信はしない）
   - 例: Discord Snowflake ID、メールアドレス、IPアドレス、APIキー/トークン、password/secret、秘密鍵ブロック
 
 ## Main Files
