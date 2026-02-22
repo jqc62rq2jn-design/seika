@@ -941,8 +941,13 @@ async def seika_restart(interaction: discord.Interaction) -> None:
     )
 
 
-@tree.command(name="kintai", description="勤怠を申請")
-async def kintai(interaction: discord.Interaction) -> None:
+async def _run_kintai_slash(
+    interaction: discord.Interaction,
+    *,
+    request_send_mail: bool,
+    source: str,
+    result_tag: str,
+) -> None:
     if not await _ensure_operator(interaction):
         return
     if not await _ensure_leader(interaction):
@@ -1021,25 +1026,47 @@ async def kintai(interaction: discord.Interaction) -> None:
     )
     result = await run_kintai_automation(
         cfg,
-        source="slash",
-        request_send_mail=True,
+        source=source,
+        request_send_mail=request_send_mail,
         logger=logger,
     )
+    mode_line = "モード: テスト（メール送信直前で停止）" if not request_send_mail else None
+    lines = [
+        f"結果: ok={result.ok} skipped={result.skipped}",
+        f"メール送信: {'実行' if result.sent_mail else '未実行'}",
+        f"理由: {mask_sensitive_ids(result.reason)}",
+        f"スクリーンショット: `{result.screenshot_path}`",
+    ]
+    if mode_line is not None:
+        lines.insert(0, mode_line)
     await send_followup_with_channel_fallback(
         interaction=interaction,
-        content="\n".join(
-            [
-                f"結果: ok={result.ok} skipped={result.skipped}",
-                f"メール送信: {'実行' if result.sent_mail else '未実行'}",
-                f"理由: {mask_sensitive_ids(result.reason)}",
-                f"スクリーンショット: `{result.screenshot_path}`",
-            ]
-        ),
+        content="\n".join(lines),
         logger=logger,
         send_to_channel=_send_tagged_chunks_to_channel,
-        tag="[kintai結果]",
+        tag=result_tag,
         ephemeral=False,
         fetch_channel=client.fetch_channel,
+    )
+
+
+@tree.command(name="kintai", description="勤怠を申請（メール送信まで実行）")
+async def kintai(interaction: discord.Interaction) -> None:
+    await _run_kintai_slash(
+        interaction,
+        request_send_mail=True,
+        source="slash",
+        result_tag="[kintai結果]",
+    )
+
+
+@tree.command(name="kintai_test", description="勤怠をテスト実行（メール送信直前で停止）")
+async def kintai_test(interaction: discord.Interaction) -> None:
+    await _run_kintai_slash(
+        interaction,
+        request_send_mail=False,
+        source="slash_test",
+        result_tag="[kintaiテスト結果]",
     )
 
 
