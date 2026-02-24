@@ -68,6 +68,9 @@ def make_config(**overrides) -> SeikaConfig:
         "codex_exec_thread_state_path": "data/codex_exec_threads.json",
         "x_feed_enabled": False,
         "pixiv_feed_enabled": False,
+        "prompt_safety_log_suspicious_inputs": True,
+        "prompt_safety_log_snippet_chars": 80,
+        "prompt_injection_extra_keywords": (),
     }
     data.update(overrides)
     return SeikaConfig(**data)
