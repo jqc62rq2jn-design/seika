@@ -25,6 +25,7 @@ from seika_leader_controller import SeikaLeaderController
 from seika_leader_lock import SeikaLeaderLock
 from seika_leader_policy import normalize_instance_role, resolve_leader_eligibility
 from seika_runtime_policy import should_start_codex_worker
+from features.common import summarize_bot_behavior_metrics
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
 from features.starter_feature import StarterFeature
@@ -33,7 +34,7 @@ from interaction_response_utils import send_followup_with_channel_fallback
 from seika_env import load_config
 from seika_env import env_int
 from seika_env import first_env
-from seika_status import build_status_lines
+from seika_status import build_behavior_metric_lines, build_status_lines
 from seika_state import create_runtime_state
 from sensitive_masking import mask_sensitive_ids
 from usage_tracker import UsageTracker
@@ -666,6 +667,11 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
         pixiv_feed_lock_path=pixiv_feed_lock_path,
         verbose=verbose,
     )
+    behavior_metrics = summarize_bot_behavior_metrics(
+        state=state,
+        channel_ids=config.target_channel_ids,
+    )
+    status_lines.extend(build_behavior_metric_lines(behavior_metrics, verbose=verbose))
     await interaction.response.send_message("\n".join(status_lines), ephemeral=False)
 
 
@@ -859,6 +865,7 @@ async def seika_doctor(interaction: discord.Interaction) -> None:
         generate_doctor_checks,
         config,
         x_feed_started=x_feed_service.started,
+        state=state,
     )
     error_count = sum(1 for check in checks if check.level == "ERROR")
     warn_count = sum(1 for check in checks if check.level == "WARN")
