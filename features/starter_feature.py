@@ -9,7 +9,8 @@ from collections import deque
 from typing import Any
 from typing import Optional
 
-from features.common import can_call_openai
+from features.common import openai_call_block_reason
+from features.common import record_bot_message_activity
 from openai_retry import create_chat_completion_with_retry
 from seika_env import SeikaConfig, clamp
 from seika_state import RuntimeState
@@ -383,16 +384,17 @@ class StarterFeature:
             return False
         if random.random() >= probability:
             return False
-        if not can_call_openai(
+        block_reason = openai_call_block_reason(
             config=self.config,
             state=self.state,
             usage_tracker=self.usage_tracker,
             channel_id=channel_id,
-        ):
+        )
+        if block_reason is not None:
             self._log_starter_decision(
                 channel_id=channel_id,
                 result="skip",
-                reason="rate_limit_or_budget",
+                reason=block_reason,
                 silence_seconds=silence_seconds,
                 probability=probability,
             )
@@ -480,16 +482,17 @@ class StarterFeature:
                     phase="recheck",
                 )
                 return False
-            if not can_call_openai(
+            block_reason = openai_call_block_reason(
                 config=self.config,
                 state=self.state,
                 usage_tracker=self.usage_tracker,
                 channel_id=channel_id,
-            ):
+            )
+            if block_reason is not None:
                 self._log_starter_decision(
                     channel_id=channel_id,
                     result="cancelled",
-                    reason="rate_limit_or_budget",
+                    reason=block_reason,
                     silence_seconds=silence_seconds,
                     probability=probability,
                     starter_mode=starter_mode,
@@ -571,6 +574,11 @@ class StarterFeature:
                 self.state.starter_last_activity_at[channel_id] = now_sent
                 self.state.starter_recent_topics[channel_id].append(starter_text)
                 self.state.messages_since_join[channel_id] = 0
+                record_bot_message_activity(
+                    state=self.state,
+                    channel_id=channel_id,
+                    sent_at=now_sent,
+                )
                 self._log_starter_decision(
                     channel_id=channel_id,
                     result="sent",

@@ -133,3 +133,25 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         text = "\n".join(item["content"] for item in prompt)
         self.assertIn("starter_mode: context_followup", text)
         self.assertIn("intent: shared_context_ping", text)
+
+    async def test_maybe_start_suppressed_when_bot_recent_ratio_too_high(self) -> None:
+        channel_id = 456
+        now = dt.datetime.now(dt.timezone.utc)
+        self.config = replace(
+            self.config,
+            starter_human_active_suppress_seconds=0,
+            join_cooldown_seconds=0,
+            bot_max_messages_per_hour_per_channel=0,
+            bot_max_recent_message_ratio=0.3,
+        )
+        self.feature.config = self.config
+        self.state.last_human_message_at[channel_id] = now - dt.timedelta(seconds=240)
+        self.state.recent_channel_speakers_are_bot[channel_id].extend(
+            [True, False, True, False, True, False]
+        )
+
+        with patch("features.starter_feature.random.random", return_value=0.0):
+            sent = await self.feature.maybe_start(channel_id)
+
+        self.assertFalse(sent)
+        self.channel.send.assert_not_awaited()
