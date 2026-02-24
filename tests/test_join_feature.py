@@ -46,6 +46,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         )
         return SimpleNamespace(
             channel=channel,
+            author=SimpleNamespace(id=123, display_name="alice"),
             mentions=[],
             content="",
             created_at=dt.datetime.now(dt.timezone.utc),
@@ -171,6 +172,102 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("人格プリセット:", text)
         self.assertIn("口調メモ: 語尾はやわらかめ", text)
         self.assertIn("返答は日本語で1文", text)
+
+    def test_build_direct_reply_prompt_includes_persona_and_empty_reply_hint(self) -> None:
+        self.config = replace(
+            self.config,
+            persona_style_notes="語尾はやわらかめ",
+            persona_max_sentences=1,
+        )
+        self.feature.config = self.config
+        context = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "こんにちは"},
+                {"author_id": 2, "author_name": "b", "text": "おつかれ"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+
+        prompt = self.feature.build_direct_reply_prompt(
+            "general",
+            context,
+            author_name="alice",
+            prompt_text="",
+            intent="ack",
+        )
+        text = "\n".join(item["content"] for item in prompt)
+        self.assertIn("人格プリセット:", text)
+        self.assertIn("口調メモ: 語尾はやわらかめ", text)
+        self.assertIn("返答は日本語で1文", text)
+        self.assertIn("(本文なしの返信 / 呼びかけ)", text)
+
+    async def test_handle_direct_mention_reply_sends_generated_reply_and_updates_state(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.content = "<@999> こんにちは"
+
+        with patch.object(
+            self.feature,
+            "generate_direct_reply",
+            new=AsyncMock(return_value=("やっほ", 24)),
+        ) as generate_direct_reply:
+            handled = await self.feature.handle_direct_mention_reply(
+                message,
+                prompt_text="こんにちは",
+            )
+
+        self.assertTrue(handled)
+        generate_direct_reply.assert_awaited_once()
+        message.channel.send.assert_awaited_once_with("やっほ")
+        self.assertEqual(self.usage.tokens_used_today(), 24)
+        self.assertEqual(self.state.messages_since_join[channel_id], 0)
+        self.assertEqual(
+            self.state.recent_messages[channel_id][-1]["text"],
+            "こんにちは",
+        )
+        self.assertIn(channel_id, self.state.pending_bot_reply_at)
+
+    async def test_handle_direct_mention_reply_empty_prompt_uses_fallback(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.content = ""
+
+        with patch.object(
+            self.feature,
+            "generate_direct_reply",
+            new=AsyncMock(return_value=("unused", 1)),
+        ) as generate_direct_reply:
+            handled = await self.feature.handle_direct_mention_reply(
+                message,
+                prompt_text="",
+            )
+
+        self.assertTrue(handled)
+        generate_direct_reply.assert_not_called()
+        message.channel.send.assert_awaited_once_with("うん、どうした？")
+        self.assertEqual(self.usage.tokens_used_today(), 0)
+
+    async def test_handle_direct_mention_reply_budget_exceeded_uses_fallback(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.content = "返信して"
+        self.usage.total = self.config.join_daily_token_budget
+
+        with patch.object(
+            self.feature,
+            "generate_direct_reply",
+            new=AsyncMock(return_value=("unused", 1)),
+        ) as generate_direct_reply:
+            handled = await self.feature.handle_direct_mention_reply(
+                message,
+                prompt_text="返信して",
+            )
+
+        self.assertTrue(handled)
+        generate_direct_reply.assert_not_called()
+        send_arg = message.channel.send.await_args.args[0]
+        self.assertIn("口数を抑えてる", send_arg)
+        self.assertEqual(self.usage.tokens_used_today(), self.config.join_daily_token_budget)
 
     def test_evaluate_join_decision_suppressed_by_bot_hourly_limit(self) -> None:
         channel_id = 456
