@@ -14,6 +14,7 @@ import discord
 from features.common import openai_call_block_reason
 from features.common import record_bot_message_activity
 from openai_retry import create_chat_completion_with_retry
+from persona_profile import persona_profile_from_config, persona_prompt_guidance
 from seika_env import SeikaConfig, clamp
 from seika_state import RuntimeState
 from usage_tracker import UsageTracker, utc_now
@@ -359,10 +360,14 @@ class JoinFeature:
         lines = [f"{m['author_name']}: {m['text']}" for m in context if m["text"]]
         transcript = "\n".join(lines[-self.config.join_context_messages :])
         intent_guidance = JOIN_INTENT_GUIDANCE.get(intent, JOIN_INTENT_GUIDANCE["ack"])
+        persona = persona_profile_from_config(self.config)
+        persona_guidance = persona_prompt_guidance(persona)
+        max_sentences = max(1, min(2, persona.max_sentences))
+        sentence_limit_text = "1文" if max_sentences == 1 else f"1〜{max_sentences}文"
 
         system_prompt = (
             "あなたはDiscordサーバーの参加者として、たまに自然に会話へ参加します。"
-            "返答は日本語で1〜2文、簡潔に。"
+            f"返答は日本語で{sentence_limit_text}、簡潔に。"
             "断定しすぎず、攻撃的・説教口調・宣伝は避ける。"
             "わからない事実は推測で断言しない。"
             "会話を奪わず、必要以上に長く話さない。"
@@ -370,6 +375,7 @@ class JoinFeature:
         user_prompt = (
             f"チャンネル: {channel_name}\n"
             f"{intent_guidance}\n"
+            f"{persona_guidance}\n"
             "最近の会話:\n"
             f"{transcript}\n\n"
             "今の流れに自然に混ざる短い一言を返してください。"

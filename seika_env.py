@@ -115,6 +115,13 @@ class SeikaConfig:
     join_daily_token_budget: int
     bot_max_messages_per_hour_per_channel: int
     bot_max_recent_message_ratio: float
+    persona_politeness: float
+    persona_emoji_rate: float
+    persona_humor_rate: float
+    persona_assertiveness: float
+    persona_question_rate: float
+    persona_max_sentences: int
+    persona_style_notes: str
     usage_file: str
     usage_retention_days: int
     starter_idle_start_seconds: int
@@ -271,6 +278,13 @@ def load_config() -> SeikaConfig:
             0.0,
             1.0,
         ),
+        persona_politeness=clamp(env_float("PERSONA_POLITENESS", 0.65), 0.0, 1.0),
+        persona_emoji_rate=clamp(env_float("PERSONA_EMOJI_RATE", 0.15), 0.0, 1.0),
+        persona_humor_rate=clamp(env_float("PERSONA_HUMOR_RATE", 0.20), 0.0, 1.0),
+        persona_assertiveness=clamp(env_float("PERSONA_ASSERTIVENESS", 0.40), 0.0, 1.0),
+        persona_question_rate=clamp(env_float("PERSONA_QUESTION_RATE", 0.35), 0.0, 1.0),
+        persona_max_sentences=env_int("PERSONA_MAX_SENTENCES", 2, minimum=1),
+        persona_style_notes=first_env("PERSONA_STYLE_NOTES"),
         usage_file=first_env("JOIN_USAGE_FILE", default="reply_usage.json"),
         usage_retention_days=env_int("JOIN_USAGE_RETENTION_DAYS", 90, minimum=1),
         starter_idle_start_seconds=starter_idle_start_seconds,
