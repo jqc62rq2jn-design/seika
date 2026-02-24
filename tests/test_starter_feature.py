@@ -119,6 +119,12 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.channel.send.assert_not_awaited()
 
     def test_build_prompt_includes_mode_and_intent(self) -> None:
+        self.config = replace(
+            self.config,
+            persona_style_notes="顔文字は使わない",
+            persona_max_sentences=1,
+        )
+        self.feature.config = self.config
         now = dt.datetime.now(dt.timezone.utc)
         context = self.state.recent_messages[456]
         context.append({"author_id": 1, "author_name": "alice", "text": "hello", "created_at": now})
@@ -133,6 +139,9 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         text = "\n".join(item["content"] for item in prompt)
         self.assertIn("starter_mode: context_followup", text)
         self.assertIn("intent: shared_context_ping", text)
+        self.assertIn("人格プリセット:", text)
+        self.assertIn("口調メモ: 顔文字は使わない", text)
+        self.assertIn("自然に1文で投稿してください", text)
 
     async def test_maybe_start_suppressed_when_bot_recent_ratio_too_high(self) -> None:
         channel_id = 456
