@@ -152,6 +152,12 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         message.channel.send.assert_not_awaited()
 
     def test_build_prompt_includes_intent_guidance(self) -> None:
+        self.config = replace(
+            self.config,
+            persona_style_notes="語尾はやわらかめ",
+            persona_max_sentences=1,
+        )
+        self.feature.config = self.config
         context = deque(
             [
                 {"author_id": 1, "author_name": "a", "text": "これどう思う？"},
@@ -162,6 +168,9 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         prompt = self.feature.build_prompt("general", context, intent="clarify_question")
         text = "\n".join(item["content"] for item in prompt)
         self.assertIn("目的: 確認質問", text)
+        self.assertIn("人格プリセット:", text)
+        self.assertIn("口調メモ: 語尾はやわらかめ", text)
+        self.assertIn("返答は日本語で1文", text)
 
     def test_evaluate_join_decision_suppressed_by_bot_hourly_limit(self) -> None:
         channel_id = 456

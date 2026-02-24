@@ -91,6 +91,13 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `JOIN_LOG_DECISION_DETAILS` (`true`/`false`, default: `true`)
 - `BOT_MAX_MESSAGES_PER_HOUR_PER_CHANNEL` (default: `8`)
 - `BOT_MAX_RECENT_MESSAGE_RATIO` (default: `0.45`)
+- `PERSONA_POLITENESS` (default: `0.65`)
+- `PERSONA_EMOJI_RATE` (default: `0.15`)
+- `PERSONA_HUMOR_RATE` (default: `0.20`)
+- `PERSONA_ASSERTIVENESS` (default: `0.40`)
+- `PERSONA_QUESTION_RATE` (default: `0.35`)
+- `PERSONA_MAX_SENTENCES` (default: `2`)
+- `PERSONA_STYLE_NOTES` (default: empty)
 - `STARTER_IDLE_START_SECONDS`
 - `STARTER_IDLE_MAX_SECONDS`
 - `STARTER_CHECK_INTERVAL_SECONDS`

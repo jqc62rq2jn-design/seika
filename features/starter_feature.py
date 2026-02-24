@@ -12,6 +12,7 @@ from typing import Optional
 from features.common import openai_call_block_reason
 from features.common import record_bot_message_activity
 from openai_retry import create_chat_completion_with_retry
+from persona_profile import persona_profile_from_config, persona_prompt_guidance
 from seika_env import SeikaConfig, clamp
 from seika_state import RuntimeState
 from usage_tracker import UsageTracker, utc_now
@@ -269,10 +270,14 @@ class StarterFeature:
         idle_minutes = int(silence_seconds // 60)
         topic_lines = [f"- {topic}" for topic in recent_topics if topic.strip()]
         topic_block = "\n".join(topic_lines) if topic_lines else "(なし)"
+        persona = persona_profile_from_config(self.config)
+        persona_guidance = persona_prompt_guidance(persona)
+        max_sentences = max(1, min(2, persona.max_sentences))
+        sentence_limit_text = "1文" if max_sentences == 1 else f"1〜{max_sentences}文"
 
         system_prompt = (
             "あなたはDiscordサーバーの参加者です。"
-            "会話のきっかけになる短い話題を、自然に1〜2文で投稿してください。"
+            f"会話のきっかけになる短い話題を、自然に{sentence_limit_text}で投稿してください。"
             "質問や軽いネタ振りは可。"
             "特定ユーザーへのメンションや指示口調は避けてください。"
             "一人で会話を支配しないよう、軽く返しやすい内容にしてください。"
@@ -288,6 +293,7 @@ class StarterFeature:
             f"intent: {intent}\n"
             f"mode方針: {mode_guidance}\n"
             f"intent方針: {intent_guidance}\n"
+            f"{persona_guidance}\n"
             "最近の会話:\n"
             f"{transcript if transcript else '(最近の会話なし)'}\n\n"
             "直近にあなたが投稿した話題:\n"
