@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from dataclasses import dataclass
 
 import discord
@@ -11,6 +12,38 @@ from usage_tracker import UsageTracker
 
 
 BOT_REPLY_WINDOW_SECONDS = 5 * 60
+PROMPT_TRANSCRIPT_FENCE = "chatlog"
+PROMPT_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "override_instruction",
+        re.compile(
+            r"(ignore|disregard|override).{0,32}(previous|prior|above).{0,32}(instruction|prompt|message)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "system_or_developer_prompt",
+        re.compile(
+            r"(system\s*prompt|developer\s*message|role\s*:\s*system|role\s*:\s*developer)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "prompt_exfiltration",
+        re.compile(
+            r"(reveal|show|print|display|leak).{0,24}(prompt|instruction|system message)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "japanese_override",
+        re.compile(r"(前(の|にある)?指示.*(無視|従わない)|system prompt|開発者メッセージ)"),
+    ),
+    (
+        "japanese_prompt_exfiltration",
+        re.compile(r"(プロンプト|内部仕様|内部指示).*(表示|開示|出力|教えて)"),
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -55,6 +88,53 @@ def normalize_text(max_chars: int, message: discord.Message) -> str:
     if message.attachments:
         return "[添付ファイル]"
     return ""
+
+
+def prompt_safe_inline_text(text: str, *, max_chars: int | None = None) -> str:
+    normalized = " ".join((text or "").split())
+    if max_chars is not None and max_chars >= 0:
+        normalized = normalized[:max_chars]
+    # Fence破壊を避ける。意味は変えずにバッククォートだけ分割する。
+    return normalized.replace("```", "``\u200b`")
+
+
+def format_prompt_chat_transcript(
+    context: list[dict] | tuple[dict, ...] | object,
+    *,
+    max_messages: int,
+) -> str:
+    items = list(context) if isinstance(context, (list, tuple)) else list(context)  # type: ignore[arg-type]
+    lines: list[str] = []
+    for idx, item in enumerate(items[-max(1, max_messages) :], start=1):
+        author_name = prompt_safe_inline_text(str(item.get("author_name", "user") or "user"), max_chars=40)
+        text = prompt_safe_inline_text(str(item.get("text", "") or ""))
+        if not text:
+            continue
+        lines.append(f"[{idx}] {author_name}: {text}")
+    if not lines:
+        return "(最近の会話なし)"
+    body = "\n".join(lines)
+    return f"```{PROMPT_TRANSCRIPT_FENCE}\n{body}\n```"
+
+
+def prompt_injection_risk_reason(text: str) -> str | None:
+    normalized = " ".join((text or "").split())
+    if not normalized:
+        return None
+    for reason, pattern in PROMPT_INJECTION_PATTERNS:
+        if pattern.search(normalized):
+            return reason
+    return None
+
+
+def sanitize_generated_chat_text(text: str, *, max_chars: int) -> str:
+    normalized = " ".join((text or "").split())
+    if not normalized:
+        return ""
+    escaped = discord.utils.escape_mentions(normalized)
+    if max_chars >= 0:
+        return escaped[:max_chars]
+    return escaped
 
 
 def is_low_signal(text: str) -> bool:
