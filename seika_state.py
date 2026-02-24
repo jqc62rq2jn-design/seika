@@ -12,6 +12,8 @@ from seika_env import SeikaConfig
 @dataclass
 class RuntimeState:
     recent_messages: dict[int, deque[dict]]
+    recent_channel_speakers_are_bot: dict[int, deque[bool]]
+    bot_message_timestamps: dict[int, deque[dt.datetime]]
     messages_since_join: dict[int, int]
     last_bot_activity_at: dict[int, dt.datetime]
     last_human_message_at: dict[int, dt.datetime]
@@ -23,8 +25,13 @@ class RuntimeState:
 
 
 def create_runtime_state(config: SeikaConfig) -> RuntimeState:
+    recent_speaker_history_size = max(12, config.join_context_messages * 2)
     return RuntimeState(
         recent_messages=defaultdict(lambda: deque(maxlen=config.join_context_messages)),
+        recent_channel_speakers_are_bot=defaultdict(
+            lambda: deque(maxlen=recent_speaker_history_size)
+        ),
+        bot_message_timestamps=defaultdict(lambda: deque(maxlen=256)),
         messages_since_join=defaultdict(int),
         last_bot_activity_at=defaultdict(
             lambda: dt.datetime.min.replace(tzinfo=dt.timezone.utc)

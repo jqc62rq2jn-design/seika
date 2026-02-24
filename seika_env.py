@@ -113,6 +113,8 @@ class SeikaConfig:
     join_max_message_chars: int
     join_max_completion_tokens: int
     join_daily_token_budget: int
+    bot_max_messages_per_hour_per_channel: int
+    bot_max_recent_message_ratio: float
     usage_file: str
     usage_retention_days: int
     starter_idle_start_seconds: int
@@ -259,6 +261,16 @@ def load_config() -> SeikaConfig:
         join_max_message_chars=env_int("JOIN_MAX_MESSAGE_CHARS", 120),
         join_max_completion_tokens=env_int("JOIN_MAX_COMPLETION_TOKENS", 90),
         join_daily_token_budget=env_int("JOIN_DAILY_TOKEN_BUDGET", 1200),
+        bot_max_messages_per_hour_per_channel=env_int(
+            "BOT_MAX_MESSAGES_PER_HOUR_PER_CHANNEL",
+            8,
+            minimum=0,
+        ),
+        bot_max_recent_message_ratio=clamp(
+            env_float("BOT_MAX_RECENT_MESSAGE_RATIO", 0.45),
+            0.0,
+            1.0,
+        ),
         usage_file=first_env("JOIN_USAGE_FILE", default="reply_usage.json"),
         usage_retention_days=env_int("JOIN_USAGE_RETENTION_DAYS", 90, minimum=1),
         starter_idle_start_seconds=starter_idle_start_seconds,

@@ -162,3 +162,29 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         prompt = self.feature.build_prompt("general", context, intent="clarify_question")
         text = "\n".join(item["content"] for item in prompt)
         self.assertIn("目的: 確認質問", text)
+
+    def test_evaluate_join_decision_suppressed_by_bot_hourly_limit(self) -> None:
+        channel_id = 456
+        self.config = replace(
+            self.config,
+            join_cooldown_seconds=0,
+            bot_max_messages_per_hour_per_channel=1,
+        )
+        self.feature.config = self.config
+        self.state.messages_since_join[channel_id] = 4
+        now = dt.datetime.now(dt.timezone.utc)
+        self.state.recent_messages[channel_id].extend(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello", "created_at": now - dt.timedelta(seconds=20)},
+                {"author_id": 2, "author_name": "b", "text": "world", "created_at": now - dt.timedelta(seconds=10)},
+            ]
+        )
+        self.state.bot_message_timestamps[channel_id].append(now - dt.timedelta(minutes=10))
+        self.state.recent_channel_speakers_are_bot[channel_id].extend(
+            [False, True, False, False, True, False]
+        )
+
+        decision = self.feature.evaluate_join_decision(self._build_message(channel_id=channel_id), channel_id)
+
+        self.assertFalse(decision.should_try)
+        self.assertEqual(decision.reason, "bot_hourly_limit")

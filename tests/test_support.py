@@ -31,6 +31,8 @@ def make_config(**overrides) -> SeikaConfig:
         "join_max_message_chars": 120,
         "join_max_completion_tokens": 90,
         "join_daily_token_budget": 1200,
+        "bot_max_messages_per_hour_per_channel": 8,
+        "bot_max_recent_message_ratio": 0.45,
         "usage_file": "reply_usage.json",
         "usage_retention_days": 90,
         "starter_idle_start_seconds": 60,
