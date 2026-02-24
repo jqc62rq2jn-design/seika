@@ -63,6 +63,7 @@ class MessagePipeline:
                 "author_id": message.author.id,
                 "author_name": message.author.display_name,
                 "text": text,
+                "created_at": message.created_at,
             }
         )
         self.state.messages_since_join[channel_id] += 1

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -73,3 +74,62 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.channel.send.assert_awaited_once_with("starter text")
         self.assertEqual(self.usage.tokens_used_today(), 11)
         self.assertEqual(self.state.messages_since_join[channel_id], 0)
+
+    async def test_maybe_start_suppressed_when_human_recently_active(self) -> None:
+        channel_id = 456
+        now = dt.datetime.now(dt.timezone.utc)
+        self.config = replace(self.config, starter_human_active_suppress_seconds=300)
+        self.feature.config = self.config
+        self.state.last_human_message_at[channel_id] = now - dt.timedelta(seconds=120)
+
+        sent = await self.feature.maybe_start(channel_id)
+
+        self.assertFalse(sent)
+        self.channel.send.assert_not_awaited()
+
+    async def test_maybe_start_cancels_after_delay_recheck(self) -> None:
+        channel_id = 456
+        now = dt.datetime.now(dt.timezone.utc)
+        self.config = replace(
+            self.config,
+            starter_human_active_suppress_seconds=0,
+            starter_delay_min_seconds=0.01,
+            starter_delay_max_seconds=0.01,
+        )
+        self.feature.config = self.config
+        self.state.last_human_message_at[channel_id] = now - dt.timedelta(seconds=240)
+        self.state.recent_messages[channel_id].append(
+            {"author_id": 1, "author_name": "alice", "text": "hello", "created_at": now}
+        )
+
+        async def fake_sleep(_: float) -> None:
+            self.state.last_human_message_at[channel_id] = dt.datetime.now(dt.timezone.utc)
+
+        with patch("features.starter_feature.random.random", side_effect=[0.0, 0.0]):
+            with patch("features.starter_feature.asyncio.sleep", new=AsyncMock(side_effect=fake_sleep)):
+                with patch.object(
+                    self.feature,
+                    "generate_starter",
+                    new=AsyncMock(return_value=("starter text", 11)),
+                ) as generate_starter:
+                    sent = await self.feature.maybe_start(channel_id)
+
+        self.assertFalse(sent)
+        generate_starter.assert_not_called()
+        self.channel.send.assert_not_awaited()
+
+    def test_build_prompt_includes_mode_and_intent(self) -> None:
+        now = dt.datetime.now(dt.timezone.utc)
+        context = self.state.recent_messages[456]
+        context.append({"author_id": 1, "author_name": "alice", "text": "hello", "created_at": now})
+        prompt = self.feature.build_prompt(
+            "general",
+            context,
+            silence_seconds=120,
+            recent_topics=["昨日の話題"],
+            starter_mode="context_followup",
+            intent="shared_context_ping",
+        )
+        text = "\n".join(item["content"] for item in prompt)
+        self.assertIn("starter_mode: context_followup", text)
+        self.assertIn("intent: shared_context_ping", text)

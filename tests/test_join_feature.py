@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import datetime as dt
 import unittest
 from collections import deque
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -45,6 +47,8 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         return SimpleNamespace(
             channel=channel,
             mentions=[],
+            content="",
+            created_at=dt.datetime.now(dt.timezone.utc),
         )
 
     def test_should_try_join_false_when_not_enough_messages(self) -> None:
@@ -87,3 +91,74 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         message.channel.send.assert_awaited_once_with("joined")
         self.assertEqual(self.usage.tokens_used_today(), 42)
         self.assertEqual(self.state.messages_since_join[channel_id], 0)
+
+    def test_evaluate_join_decision_mention_bonus_increases_score(self) -> None:
+        channel_id = 456
+        self.state.messages_since_join[channel_id] = 4
+        now = dt.datetime.now(dt.timezone.utc)
+        self.state.recent_messages[channel_id] = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "相談いい？", "created_at": now - dt.timedelta(seconds=12)},
+                {"author_id": 2, "author_name": "b", "text": "いいよ", "created_at": now - dt.timedelta(seconds=8)},
+                {"author_id": 1, "author_name": "a", "text": "これどう思う？", "created_at": now - dt.timedelta(seconds=3)},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        plain = self._build_message(channel_id=channel_id)
+        mentioned = self._build_message(channel_id=channel_id)
+        mentioned.mentions = [SimpleNamespace(id=999)]
+        mentioned.content = "seikaどう思う？"
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            plain_decision = self.feature.evaluate_join_decision(plain, channel_id)
+        with patch("features.join_feature.random.random", return_value=0.0):
+            mention_decision = self.feature.evaluate_join_decision(mentioned, channel_id)
+
+        self.assertGreater(mention_decision.score, plain_decision.score)
+        self.assertTrue(mention_decision.mention)
+
+    async def test_handle_message_cancels_after_delay_recheck(self) -> None:
+        channel_id = 456
+        self.config = replace(
+            self.config,
+            join_delay_min_seconds=0.01,
+            join_delay_max_seconds=0.01,
+        )
+        self.feature.config = self.config
+        self.state.messages_since_join[channel_id] = 4
+        now = dt.datetime.now(dt.timezone.utc)
+        self.state.recent_messages[channel_id].extend(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello", "created_at": now - dt.timedelta(seconds=20)},
+                {"author_id": 2, "author_name": "b", "text": "world", "created_at": now - dt.timedelta(seconds=10)},
+            ]
+        )
+        message = self._build_message(channel_id=channel_id)
+
+        async def fake_sleep(_: float) -> None:
+            self.state.last_bot_activity_at[channel_id] = dt.datetime.now(dt.timezone.utc)
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            with patch("features.join_feature.asyncio.sleep", new=AsyncMock(side_effect=fake_sleep)):
+                with patch.object(
+                    self.feature,
+                    "generate_join",
+                    new=AsyncMock(return_value=("joined", 42)),
+                ) as generate_join:
+                    sent = await self.feature.handle_message(message, channel_id)
+
+        self.assertFalse(sent)
+        generate_join.assert_not_called()
+        message.channel.send.assert_not_awaited()
+
+    def test_build_prompt_includes_intent_guidance(self) -> None:
+        context = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "これどう思う？"},
+                {"author_id": 2, "author_name": "b", "text": "たしかに"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        prompt = self.feature.build_prompt("general", context, intent="clarify_question")
+        text = "\n".join(item["content"] for item in prompt)
+        self.assertIn("目的: 確認質問", text)
