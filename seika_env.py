@@ -102,6 +102,13 @@ class SeikaConfig:
     join_mention_boost: float
     join_cooldown_seconds: int
     join_min_messages: int
+    join_score_threshold: float
+    join_delay_min_seconds: float
+    join_delay_max_seconds: float
+    join_delay_mention_min_seconds: float
+    join_delay_mention_max_seconds: float
+    join_recent_bot_penalty_window_seconds: int
+    join_log_decision_details: bool
     join_context_messages: int
     join_max_message_chars: int
     join_max_completion_tokens: int
@@ -113,6 +120,12 @@ class SeikaConfig:
     starter_probability_min: float
     starter_probability_max: float
     starter_check_interval_seconds: int
+    starter_delay_min_seconds: float
+    starter_delay_max_seconds: float
+    starter_human_active_suppress_seconds: int
+    starter_mode_time_based_weight: float
+    starter_mode_context_weight: float
+    starter_mode_ambient_weight: float
     starter_recent_history_size: int
     starter_similarity_threshold: float
     starter_generation_attempts: int
@@ -171,6 +184,22 @@ def load_config() -> SeikaConfig:
     if not target_channel_ids and fallback_channel_id:
         target_channel_ids.add(fallback_channel_id)
 
+    join_delay_min_seconds = max(0.0, env_float("JOIN_DELAY_MIN_SECONDS", 8.0))
+    join_delay_max_seconds = max(join_delay_min_seconds, env_float("JOIN_DELAY_MAX_SECONDS", 45.0))
+    join_delay_mention_min_seconds = max(
+        0.0, env_float("JOIN_DELAY_MENTION_MIN_SECONDS", 2.0)
+    )
+    join_delay_mention_max_seconds = max(
+        join_delay_mention_min_seconds,
+        env_float("JOIN_DELAY_MENTION_MAX_SECONDS", 12.0),
+    )
+
+    starter_delay_min_seconds = max(0.0, env_float("STARTER_DELAY_MIN_SECONDS", 10.0))
+    starter_delay_max_seconds = max(
+        starter_delay_min_seconds,
+        env_float("STARTER_DELAY_MAX_SECONDS", 60.0),
+    )
+
     starter_idle_start_default = 2 * 60 * 60
     starter_idle_max_default = 6 * 60 * 60
     starter_idle_start_seconds = max(
@@ -215,6 +244,17 @@ def load_config() -> SeikaConfig:
         join_mention_boost=env_float("JOIN_MENTION_BOOST", 2.5),
         join_cooldown_seconds=env_int("JOIN_COOLDOWN_SECONDS", 200),
         join_min_messages=env_int("JOIN_MIN_MESSAGES", 20),
+        join_score_threshold=clamp(env_float("JOIN_SCORE_THRESHOLD", 0.55), 0.0, 2.0),
+        join_delay_min_seconds=join_delay_min_seconds,
+        join_delay_max_seconds=join_delay_max_seconds,
+        join_delay_mention_min_seconds=join_delay_mention_min_seconds,
+        join_delay_mention_max_seconds=join_delay_mention_max_seconds,
+        join_recent_bot_penalty_window_seconds=env_int(
+            "JOIN_RECENT_BOT_PENALTY_WINDOW_SECONDS",
+            180,
+            minimum=0,
+        ),
+        join_log_decision_details=env_bool("JOIN_LOG_DECISION_DETAILS", True),
         join_context_messages=env_int("JOIN_CONTEXT_MESSAGES", 8),
         join_max_message_chars=env_int("JOIN_MAX_MESSAGE_CHARS", 120),
         join_max_completion_tokens=env_int("JOIN_MAX_COMPLETION_TOKENS", 90),
@@ -226,6 +266,18 @@ def load_config() -> SeikaConfig:
         starter_probability_min=0.0,
         starter_probability_max=1.0,
         starter_check_interval_seconds=env_int("STARTER_CHECK_INTERVAL_SECONDS", 60),
+        starter_delay_min_seconds=starter_delay_min_seconds,
+        starter_delay_max_seconds=starter_delay_max_seconds,
+        starter_human_active_suppress_seconds=env_int(
+            "STARTER_HUMAN_ACTIVE_SUPPRESS_SECONDS",
+            120,
+            minimum=0,
+        ),
+        starter_mode_time_based_weight=max(
+            0.0, env_float("STARTER_MODE_TIME_BASED_WEIGHT", 1.0)
+        ),
+        starter_mode_context_weight=max(0.0, env_float("STARTER_MODE_CONTEXT_WEIGHT", 1.2)),
+        starter_mode_ambient_weight=max(0.0, env_float("STARTER_MODE_AMBIENT_WEIGHT", 1.0)),
         starter_recent_history_size=max(1, env_int("STARTER_RECENT_HISTORY_SIZE", 4)),
         starter_similarity_threshold=clamp(
             env_float("STARTER_SIMILARITY_THRESHOLD", 0.60),
