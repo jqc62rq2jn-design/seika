@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+import datetime as dt
+import unittest
+
+from features.common import BOT_REPLY_WINDOW_SECONDS
+from features.common import record_bot_message_activity
+from features.common import record_human_message_activity
+from features.common import summarize_bot_behavior_metrics
+from seika_state import create_runtime_state
+from tests.test_support import make_config
+
+
+class FeaturesCommonMetricsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.config = make_config()
+        self.state = create_runtime_state(self.config)
+
+    def test_summarize_bot_behavior_metrics_counts_natural_reply(self) -> None:
+        channel_id = 456
+        base = dt.datetime.now(dt.timezone.utc)
+
+        record_bot_message_activity(state=self.state, channel_id=channel_id, sent_at=base)
+        record_human_message_activity(
+            state=self.state,
+            channel_id=channel_id,
+            message_at=base + dt.timedelta(seconds=30),
+        )
+
+        summary = summarize_bot_behavior_metrics(
+            state=self.state,
+            channel_ids={channel_id},
+            now=base + dt.timedelta(seconds=40),
+        )
+
+        self.assertEqual(summary.total_bot_messages_last_hour, 1)
+        self.assertEqual(summary.reply_samples, 1)
+        self.assertEqual(summary.reply_rate, 1.0)
+        self.assertEqual(summary.pending_reply_channels, 0)
+
+    def test_summarize_bot_behavior_metrics_marks_no_reply_on_next_bot_message(self) -> None:
+        channel_id = 456
+        base = dt.datetime.now(dt.timezone.utc)
+
+        record_bot_message_activity(state=self.state, channel_id=channel_id, sent_at=base)
+        record_bot_message_activity(
+            state=self.state,
+            channel_id=channel_id,
+            sent_at=base + dt.timedelta(seconds=20),
+        )
+
+        summary = summarize_bot_behavior_metrics(
+            state=self.state,
+            channel_ids={channel_id},
+            now=base + dt.timedelta(seconds=25),
+        )
+
+        self.assertEqual(summary.total_bot_messages_last_hour, 2)
+        self.assertEqual(summary.reply_samples, 1)
+        self.assertEqual(summary.reply_rate, 0.0)
+        self.assertEqual(summary.pending_reply_channels, 1)
+        self.assertTrue(summary.channels[0].pending_reply)
+
+    def test_summarize_bot_behavior_metrics_expires_pending_reply(self) -> None:
+        channel_id = 456
+        base = dt.datetime.now(dt.timezone.utc)
+
+        record_bot_message_activity(state=self.state, channel_id=channel_id, sent_at=base)
+        summary = summarize_bot_behavior_metrics(
+            state=self.state,
+            channel_ids={channel_id},
+            now=base + dt.timedelta(seconds=BOT_REPLY_WINDOW_SECONDS + 1),
+        )
+
+        self.assertEqual(summary.reply_samples, 1)
+        self.assertEqual(summary.reply_rate, 0.0)
+        self.assertEqual(summary.pending_reply_channels, 0)

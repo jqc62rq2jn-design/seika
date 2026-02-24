@@ -1,12 +1,38 @@
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import dataclass
 
 import discord
 
 from seika_env import SeikaConfig, clamp
 from seika_state import RuntimeState
 from usage_tracker import UsageTracker
+
+
+BOT_REPLY_WINDOW_SECONDS = 5 * 60
+
+
+@dataclass(frozen=True)
+class BotBehaviorChannelMetrics:
+    channel_id: int
+    bot_messages_last_hour: int
+    recent_message_count: int
+    recent_bot_ratio: float | None
+    reply_rate: float | None
+    reply_samples: int
+    pending_reply: bool
+    pending_reply_age_seconds: int | None
+
+
+@dataclass(frozen=True)
+class BotBehaviorMetricsSummary:
+    total_bot_messages_last_hour: int
+    recent_bot_ratio: float | None
+    reply_rate: float | None
+    reply_samples: int
+    pending_reply_channels: int
+    channels: list[BotBehaviorChannelMetrics]
 
 
 def utc_now() -> dt.datetime:
@@ -42,8 +68,45 @@ def is_low_signal(text: str) -> bool:
     return False
 
 
-def record_human_message_activity(*, state: RuntimeState, channel_id: int) -> None:
+def _finalize_expired_pending_bot_reply(
+    *,
+    state: RuntimeState,
+    channel_id: int,
+    now: dt.datetime,
+    reply_window_seconds: int = BOT_REPLY_WINDOW_SECONDS,
+) -> bool:
+    pending = state.pending_bot_reply_at.get(channel_id)
+    if pending is None:
+        return False
+    if (now - pending).total_seconds() <= reply_window_seconds:
+        return False
+    state.bot_reply_outcomes[channel_id].append(False)
+    state.pending_bot_reply_at.pop(channel_id, None)
+    return True
+
+
+def record_human_message_activity(
+    *,
+    state: RuntimeState,
+    channel_id: int,
+    message_at: dt.datetime | None = None,
+    reply_window_seconds: int = BOT_REPLY_WINDOW_SECONDS,
+) -> None:
+    now = message_at or utc_now()
     state.recent_channel_speakers_are_bot[channel_id].append(False)
+    _finalize_expired_pending_bot_reply(
+        state=state,
+        channel_id=channel_id,
+        now=now,
+        reply_window_seconds=reply_window_seconds,
+    )
+    pending = state.pending_bot_reply_at.get(channel_id)
+    if pending is None:
+        return
+    age = (now - pending).total_seconds()
+    if 0 <= age <= reply_window_seconds:
+        state.bot_reply_outcomes[channel_id].append(True)
+        state.pending_bot_reply_at.pop(channel_id, None)
 
 
 def _prune_old_bot_messages(*, state: RuntimeState, channel_id: int, now: dt.datetime) -> None:
@@ -58,11 +121,23 @@ def record_bot_message_activity(
     state: RuntimeState,
     channel_id: int,
     sent_at: dt.datetime | None = None,
+    reply_window_seconds: int = BOT_REPLY_WINDOW_SECONDS,
 ) -> None:
     now = sent_at or utc_now()
     state.recent_channel_speakers_are_bot[channel_id].append(True)
     state.bot_message_timestamps[channel_id].append(now)
     _prune_old_bot_messages(state=state, channel_id=channel_id, now=now)
+    _finalize_expired_pending_bot_reply(
+        state=state,
+        channel_id=channel_id,
+        now=now,
+        reply_window_seconds=reply_window_seconds,
+    )
+    if channel_id in state.pending_bot_reply_at:
+        # 次のbot発話が来た時点で、前回bot発話への自然返信は無かったとみなす。
+        state.bot_reply_outcomes[channel_id].append(False)
+        state.pending_bot_reply_at.pop(channel_id, None)
+    state.pending_bot_reply_at[channel_id] = now
 
 
 def bot_suppression_reason(
@@ -90,6 +165,89 @@ def bot_suppression_reason(
                 return "bot_recent_ratio"
 
     return None
+
+
+def _snapshot_channel_bot_behavior_metrics(
+    *,
+    state: RuntimeState,
+    channel_id: int,
+    now: dt.datetime,
+    reply_window_seconds: int = BOT_REPLY_WINDOW_SECONDS,
+) -> BotBehaviorChannelMetrics:
+    _prune_old_bot_messages(state=state, channel_id=channel_id, now=now)
+    _finalize_expired_pending_bot_reply(
+        state=state,
+        channel_id=channel_id,
+        now=now,
+        reply_window_seconds=reply_window_seconds,
+    )
+
+    recent = state.recent_channel_speakers_are_bot[channel_id]
+    recent_count = len(recent)
+    bot_count_recent = sum(1 for is_bot in recent if is_bot)
+    ratio = (bot_count_recent / recent_count) if recent_count else None
+
+    outcomes = state.bot_reply_outcomes[channel_id]
+    reply_samples = len(outcomes)
+    reply_rate = (sum(1 for ok in outcomes if ok) / reply_samples) if reply_samples else None
+
+    pending = state.pending_bot_reply_at.get(channel_id)
+    pending_age: int | None = None
+    if pending is not None:
+        pending_age = max(0, int((now - pending).total_seconds()))
+
+    return BotBehaviorChannelMetrics(
+        channel_id=channel_id,
+        bot_messages_last_hour=len(state.bot_message_timestamps[channel_id]),
+        recent_message_count=recent_count,
+        recent_bot_ratio=ratio,
+        reply_rate=reply_rate,
+        reply_samples=reply_samples,
+        pending_reply=pending is not None,
+        pending_reply_age_seconds=pending_age,
+    )
+
+
+def summarize_bot_behavior_metrics(
+    *,
+    state: RuntimeState,
+    channel_ids: set[int],
+    now: dt.datetime | None = None,
+    reply_window_seconds: int = BOT_REPLY_WINDOW_SECONDS,
+) -> BotBehaviorMetricsSummary:
+    current = now or utc_now()
+    channels = [
+        _snapshot_channel_bot_behavior_metrics(
+            state=state,
+            channel_id=channel_id,
+            now=current,
+            reply_window_seconds=reply_window_seconds,
+        )
+        for channel_id in sorted(channel_ids)
+    ]
+
+    total_bot_messages_last_hour = sum(item.bot_messages_last_hour for item in channels)
+    ratio_samples = [item.recent_bot_ratio for item in channels if item.recent_bot_ratio is not None]
+    recent_bot_ratio = (sum(ratio_samples) / len(ratio_samples)) if ratio_samples else None
+
+    reply_successes = 0
+    reply_samples_total = 0
+    for item in channels:
+        if item.reply_rate is None or item.reply_samples <= 0:
+            continue
+        reply_samples_total += item.reply_samples
+        reply_successes += int(round(item.reply_rate * item.reply_samples))
+    reply_rate = (reply_successes / reply_samples_total) if reply_samples_total else None
+
+    pending_reply_channels = sum(1 for item in channels if item.pending_reply)
+    return BotBehaviorMetricsSummary(
+        total_bot_messages_last_hour=total_bot_messages_last_hour,
+        recent_bot_ratio=recent_bot_ratio,
+        reply_rate=reply_rate,
+        reply_samples=reply_samples_total,
+        pending_reply_channels=pending_reply_channels,
+        channels=channels,
+    )
 
 
 def openai_call_block_reason(
