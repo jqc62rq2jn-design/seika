@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import datetime as dt
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+from seika_state import create_runtime_state
 from seika_doctor import generate_doctor_checks
+from tests.test_support import make_config
 
 
 class SeikaDoctorTests(unittest.TestCase):
@@ -66,3 +69,20 @@ class SeikaDoctorTests(unittest.TestCase):
         self.assertEqual(by_name["file.thread_state_dir"].level, "OK")
         self.assertEqual(by_name["file.usage_dir"].level, "OK")
 
+    def test_generate_doctor_checks_includes_runtime_bot_metrics(self) -> None:
+        config = make_config()
+        state = create_runtime_state(config)
+        state.bot_message_timestamps[456].append(dt.datetime.now(dt.timezone.utc))
+        state.recent_channel_speakers_are_bot[456].extend([True, False, True, False, False, False])
+        state.bot_reply_outcomes[456].extend([True, False, True])
+
+        checks = generate_doctor_checks(
+            config,
+            x_feed_started=False,
+            state=state,
+            which=lambda _: "/usr/bin/codex",
+            run_command=lambda _cmd, _timeout: (0, "ok", ""),
+        )
+        by_name = {check.name: check for check in checks}
+        self.assertIn("metrics.bot_behavior", by_name)
+        self.assertIn("natural_reply_rate", by_name["metrics.bot_behavior"].detail)

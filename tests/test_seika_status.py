@@ -4,7 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from features.common import BotBehaviorChannelMetrics, BotBehaviorMetricsSummary
 from seika_status import (
+    build_behavior_metric_lines,
     build_status_lines,
     detect_pixiv_feed_lock_state,
     detect_x_feed_lock_state,
@@ -97,3 +99,31 @@ class SeikaStatusTests(unittest.TestCase):
             )
         text = "\n".join(lines)
         self.assertIn("pixiv_feed_lock: disabled", text)
+
+    def test_build_behavior_metric_lines_formats_summary_and_verbose(self) -> None:
+        summary = BotBehaviorMetricsSummary(
+            total_bot_messages_last_hour=5,
+            recent_bot_ratio=0.4,
+            reply_rate=0.5,
+            reply_samples=6,
+            pending_reply_channels=1,
+            channels=[
+                BotBehaviorChannelMetrics(
+                    channel_id=10,
+                    bot_messages_last_hour=3,
+                    recent_message_count=8,
+                    recent_bot_ratio=0.375,
+                    reply_rate=0.5,
+                    reply_samples=4,
+                    pending_reply=True,
+                    pending_reply_age_seconds=12,
+                )
+            ],
+        )
+        lines = build_behavior_metric_lines(summary, verbose=True)
+        text = "\n".join(lines)
+        self.assertIn("bot_metrics: msgs_last_hour=5", text)
+        self.assertIn("recent_bot_ratio=40%", text)
+        self.assertIn("natural_reply_rate(300s)=50%", text)
+        self.assertIn("bot_metrics_channel: channel=10", text)
+        self.assertIn("pending_reply=True(age=12s)", text)

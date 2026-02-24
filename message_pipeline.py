@@ -55,7 +55,11 @@ class MessagePipeline:
 
         channel_id = message.channel.id
         self.state.last_human_message_at[channel_id] = message.created_at
-        record_human_message_activity(state=self.state, channel_id=channel_id)
+        record_human_message_activity(
+            state=self.state,
+            channel_id=channel_id,
+            message_at=message.created_at,
+        )
 
         if await self.link_translation_feature.handle_message(message, channel_id):
             return

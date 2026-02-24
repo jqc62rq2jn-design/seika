@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from features.common import BOT_REPLY_WINDOW_SECONDS
+from features.common import BotBehaviorMetricsSummary
+
 
 def summarize_ids(ids: set[int], *, max_items: int = 5) -> str:
     values = sorted(ids)
@@ -36,6 +39,51 @@ def detect_x_feed_lock_state(lock_path: Path) -> str:
 
 def detect_pixiv_feed_lock_state(lock_path: Path) -> str:
     return _detect_lock_state(lock_path)
+
+
+def _format_ratio(value: float | None) -> str:
+    if value is None:
+        return "n/a"
+    return f"{value * 100:.0f}%"
+
+
+def build_behavior_metric_lines(
+    summary: BotBehaviorMetricsSummary,
+    *,
+    reply_window_seconds: int = BOT_REPLY_WINDOW_SECONDS,
+    verbose: bool = False,
+) -> list[str]:
+    lines = [
+        (
+            "bot_metrics: "
+            f"msgs_last_hour={summary.total_bot_messages_last_hour} "
+            f"recent_bot_ratio={_format_ratio(summary.recent_bot_ratio)} "
+            f"natural_reply_rate({reply_window_seconds}s)={_format_ratio(summary.reply_rate)} "
+            f"samples={summary.reply_samples} "
+            f"pending_reply_channels={summary.pending_reply_channels}"
+        )
+    ]
+    if not verbose:
+        return lines
+
+    for item in summary.channels:
+        lines.append(
+            (
+                "bot_metrics_channel: "
+                f"channel={item.channel_id} "
+                f"msgs_last_hour={item.bot_messages_last_hour} "
+                f"recent_ratio={_format_ratio(item.recent_bot_ratio)} "
+                f"reply_rate={_format_ratio(item.reply_rate)} "
+                f"reply_samples={item.reply_samples} "
+                f"pending_reply={item.pending_reply}"
+                + (
+                    f"(age={item.pending_reply_age_seconds}s)"
+                    if item.pending_reply and item.pending_reply_age_seconds is not None
+                    else ""
+                )
+            )
+        )
+    return lines
 
 
 def build_status_lines(

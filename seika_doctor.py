@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from features.common import BOT_REPLY_WINDOW_SECONDS
+from features.common import summarize_bot_behavior_metrics
 from seika_env import first_env
 from seika_status import detect_x_feed_lock_state
 
@@ -47,6 +49,7 @@ def generate_doctor_checks(
     config,
     *,
     x_feed_started: bool,
+    state=None,
     which: Callable[[str], str | None] = shutil.which,
     run_command: Callable[[list[str], int], tuple[int, str, str]] = _run_command,
 ) -> list[DoctorCheck]:
@@ -79,6 +82,21 @@ def generate_doctor_checks(
                 "JOIN_TARGET_CHANNEL_ID(S) is empty",
             )
         )
+
+    bot_hourly_limit = int(getattr(config, "bot_max_messages_per_hour_per_channel", 0) or 0)
+    bot_ratio_limit = float(getattr(config, "bot_max_recent_message_ratio", 1.0) or 0.0)
+    suppression_level = "OK"
+    if bot_hourly_limit == 0:
+        suppression_level = "WARN"
+    if not (0.0 <= bot_ratio_limit <= 1.0):
+        suppression_level = "WARN"
+    checks.append(
+        DoctorCheck(
+            suppression_level,
+            "config.bot_suppression",
+            f"hourly_limit={bot_hourly_limit} recent_ratio_limit={bot_ratio_limit:.2f}",
+        )
+    )
 
     if config.codex_exec_enabled:
         codex_bin = which("codex")
@@ -132,5 +150,40 @@ def generate_doctor_checks(
     else:
         checks.append(DoctorCheck("ERROR", "file.usage_dir", f"not writable: {usage_file_dir}"))
 
-    return checks
+    if state is not None:
+        summary = summarize_bot_behavior_metrics(
+            state=state,
+            channel_ids=set(getattr(config, "target_channel_ids", set()) or set()),
+        )
+        metrics_level = "OK"
+        if (
+            summary.reply_samples >= 6
+            and summary.reply_rate is not None
+            and summary.reply_rate < 0.20
+        ):
+            metrics_level = "WARN"
+        recent_ratio_text = (
+            f"{(summary.recent_bot_ratio * 100):.0f}%"
+            if summary.recent_bot_ratio is not None
+            else "n/a"
+        )
+        reply_rate_text = (
+            f"{(summary.reply_rate * 100):.0f}%"
+            if summary.reply_rate is not None
+            else "n/a"
+        )
+        checks.append(
+            DoctorCheck(
+                metrics_level,
+                "metrics.bot_behavior",
+                (
+                    f"msgs_last_hour={summary.total_bot_messages_last_hour} "
+                    f"recent_bot_ratio={recent_ratio_text} "
+                    f"natural_reply_rate({BOT_REPLY_WINDOW_SECONDS}s)={reply_rate_text} "
+                    f"samples={summary.reply_samples} "
+                    f"pending_channels={summary.pending_reply_channels}"
+                ),
+            )
+        )
 
+    return checks
