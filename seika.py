@@ -544,8 +544,13 @@ async def _handle_mention_codex_message(message: discord.Message) -> bool:
         return False
 
     if not _is_operator(message.author.id):
-        logger.warning("[mention] denied user_id=%s", message.author.id)
-        await message.channel.send("このコマンドは運用者ユーザーのみ実行できます。")
+        logger.info("[mention] non_operator_natural_reply user_id=%s", message.author.id)
+        handled = await join_feature.handle_direct_mention_reply(
+            message,
+            prompt_text=prompt or "",
+        )
+        if not handled:
+            await message.channel.send("ごめん、今ちょっと反応できないかも。また少ししてから話しかけて。")
         return True
 
     if not config.codex_exec_enabled:

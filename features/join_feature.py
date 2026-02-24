@@ -11,8 +11,10 @@ from typing import Any
 
 import discord
 
+from features.common import is_low_signal
 from features.common import openai_call_block_reason
 from features.common import record_bot_message_activity
+from features.common import record_human_message_activity
 from openai_retry import create_chat_completion_with_retry
 from persona_profile import persona_profile_from_config, persona_prompt_guidance
 from seika_env import SeikaConfig, clamp
@@ -350,6 +352,60 @@ class JoinFeature:
             breakdown_str or "-",
         )
 
+    def _mark_bot_message_sent(self, channel_id: int, *, sent_at: dt.datetime | None = None) -> None:
+        now_sent = sent_at or utc_now()
+        self.state.last_bot_activity_at[channel_id] = now_sent
+        self.state.starter_last_activity_at[channel_id] = now_sent
+        self.state.messages_since_join[channel_id] = 0
+        record_bot_message_activity(
+            state=self.state,
+            channel_id=channel_id,
+            sent_at=now_sent,
+        )
+
+    def _record_direct_reply_trigger(
+        self,
+        *,
+        message: discord.Message,
+        channel_id: int,
+        prompt_text: str,
+    ) -> str:
+        created_at = getattr(message, "created_at", None)
+        if not isinstance(created_at, dt.datetime):
+            created_at = utc_now()
+        self.state.last_human_message_at[channel_id] = created_at
+        record_human_message_activity(
+            state=self.state,
+            channel_id=channel_id,
+            message_at=created_at,
+        )
+
+        normalized_prompt = " ".join((prompt_text or "").split())
+        if normalized_prompt and not is_low_signal(normalized_prompt):
+            self.state.recent_messages[channel_id].append(
+                {
+                    "author_id": getattr(getattr(message, "author", None), "id", None),
+                    "author_name": getattr(
+                        getattr(message, "author", None),
+                        "display_name",
+                        "user",
+                    ),
+                    "text": normalized_prompt[: self.config.join_max_message_chars],
+                    "created_at": created_at,
+                }
+            )
+        self.state.messages_since_join[channel_id] += 1
+        return normalized_prompt
+
+    def _direct_reply_fallback_text(self, *, reason: str, has_prompt: bool) -> str:
+        if not has_prompt:
+            return "うん、どうした？"
+        if reason == "generation_lock":
+            return "今ちょっと別の返事を書いてるから、少し待ってね。"
+        if reason == "budget":
+            return "今はちょっと口数を抑えてる。また少ししてから話しかけて。"
+        return "ごめん、今ちょっと反応が不安定かも。また少ししてから話しかけて。"
+
     def build_prompt(
         self,
         channel_name: str,
@@ -384,6 +440,184 @@ class JoinFeature:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
+
+    def build_direct_reply_prompt(
+        self,
+        channel_name: str,
+        context: deque[dict],
+        *,
+        author_name: str,
+        prompt_text: str,
+        intent: str,
+    ) -> list[dict]:
+        lines = [f"{m['author_name']}: {m['text']}" for m in context if m.get("text")]
+        transcript = "\n".join(lines[-self.config.join_context_messages :])
+        intent_guidance = JOIN_INTENT_GUIDANCE.get(intent, JOIN_INTENT_GUIDANCE["ack"])
+        persona = persona_profile_from_config(self.config)
+        persona_guidance = persona_prompt_guidance(persona)
+        max_sentences = max(1, min(2, persona.max_sentences))
+        sentence_limit_text = "1文" if max_sentences == 1 else f"1〜{max_sentences}文"
+        latest_text = prompt_text.strip() or "(本文なしの返信 / 呼びかけ)"
+
+        system_prompt = (
+            "あなたはDiscordサーバーの参加者として、話しかけられたら自然に返事します。"
+            f"返答は日本語で{sentence_limit_text}、簡潔に。"
+            "断定しすぎず、攻撃的・説教口調・宣伝は避ける。"
+            "内部仕様や権限の説明は不要。"
+            "わからない事実は推測で断言しない。"
+            "会話を奪わず、必要以上に長く話さない。"
+        )
+        user_prompt = (
+            f"チャンネル: {channel_name}\n"
+            f"{intent_guidance}\n"
+            f"{persona_guidance}\n"
+            "最近の会話:\n"
+            f"{transcript if transcript else '(最近の会話なし)'}\n\n"
+            f"相手({author_name})からのメンション/返信:\n"
+            f"{latest_text}\n\n"
+            "上の相手に直接返す、人間らしい短い返事を1つ作ってください。"
+        )
+        return [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+
+    async def generate_direct_reply(
+        self,
+        channel_name: str,
+        channel_id: int,
+        context: deque[dict],
+        *,
+        author_name: str,
+        prompt_text: str,
+        intent: str,
+    ) -> tuple[str, int]:
+        response = await create_chat_completion_with_retry(
+            openai_client=self.openai_client,
+            model=self.config.openai_model,
+            messages=self.build_direct_reply_prompt(
+                channel_name,
+                context,
+                author_name=author_name,
+                prompt_text=prompt_text,
+                intent=intent,
+            ),
+            temperature=0.9,
+            max_completion_tokens=self.config.join_max_completion_tokens,
+            timeout_seconds=self.config.openai_timeout_seconds,
+            retry_count=self.config.openai_retry_count,
+            backoff_base_seconds=self.config.openai_retry_backoff_base_seconds,
+            backoff_max_seconds=self.config.openai_retry_max_backoff_seconds,
+            rate_limit_wait_seconds=self.config.openai_rate_limit_wait_seconds,
+            feature_name="mention_reply",
+            channel_id=channel_id,
+            logger=self.logger,
+        )
+        text = (response.choices[0].message.content or "").strip()
+        used_tokens = int(getattr(response.usage, "total_tokens", 0) or 0)
+        return text, used_tokens
+
+    async def handle_direct_mention_reply(
+        self,
+        message: discord.Message,
+        *,
+        prompt_text: str,
+    ) -> bool:
+        channel = getattr(message, "channel", None)
+        channel_id = getattr(channel, "id", None)
+        if not isinstance(channel_id, int):
+            return False
+
+        normalized_prompt = self._record_direct_reply_trigger(
+            message=message,
+            channel_id=channel_id,
+            prompt_text=prompt_text,
+        )
+        author_name = getattr(getattr(message, "author", None), "display_name", "user")
+
+        if not normalized_prompt:
+            fallback = self._direct_reply_fallback_text(reason="empty", has_prompt=False)
+            await channel.send(fallback)
+            self._mark_bot_message_sent(channel_id)
+            self.logger.info(
+                "[mention_reply] sent_fallback channel=%s user_id=%s reason=empty",
+                channel_id,
+                getattr(getattr(message, "author", None), "id", None),
+            )
+            return True
+
+        if self.usage_tracker.tokens_used_today() >= self.config.join_daily_token_budget:
+            fallback = self._direct_reply_fallback_text(reason="budget", has_prompt=True)
+            await channel.send(fallback)
+            self._mark_bot_message_sent(channel_id)
+            self.logger.info(
+                "[mention_reply] sent_fallback channel=%s user_id=%s reason=budget today=%s/%s",
+                channel_id,
+                getattr(getattr(message, "author", None), "id", None),
+                self.usage_tracker.tokens_used_today(),
+                self.config.join_daily_token_budget,
+            )
+            return True
+
+        if self.state.generation_lock.locked():
+            fallback = self._direct_reply_fallback_text(reason="generation_lock", has_prompt=True)
+            await channel.send(fallback)
+            self._mark_bot_message_sent(channel_id)
+            self.logger.info(
+                "[mention_reply] sent_fallback channel=%s user_id=%s reason=generation_lock",
+                channel_id,
+                getattr(getattr(message, "author", None), "id", None),
+            )
+            return True
+
+        async with self.state.generation_lock:
+            context = self.state.recent_messages[channel_id]
+            intent = self.choose_join_intent(message, context, mention=True)
+            try:
+                reply_text, used_tokens = await self.generate_direct_reply(
+                    getattr(channel, "name", "unknown"),
+                    channel_id,
+                    context,
+                    author_name=author_name,
+                    prompt_text=normalized_prompt,
+                    intent=intent,
+                )
+                if not reply_text:
+                    reply_text = self._direct_reply_fallback_text(
+                        reason="empty_generation",
+                        has_prompt=True,
+                    )
+                    used_tokens = 0
+                await channel.send(reply_text[:300])
+                if used_tokens > 0:
+                    self.usage_tracker.add_tokens(used_tokens)
+                self._mark_bot_message_sent(channel_id)
+                self.logger.info(
+                    "[mention_reply] sent channel=%s user_id=%s intent=%s generated=%s used_tokens=%s today=%s/%s",
+                    channel_id,
+                    getattr(getattr(message, "author", None), "id", None),
+                    intent,
+                    bool(used_tokens),
+                    used_tokens,
+                    self.usage_tracker.tokens_used_today(),
+                    self.config.join_daily_token_budget,
+                )
+                return True
+            except Exception:
+                self.logger.exception("[mention_reply] failed channel=%s", channel_id)
+                try:
+                    fallback = self._direct_reply_fallback_text(reason="error", has_prompt=True)
+                    await channel.send(fallback)
+                    self._mark_bot_message_sent(channel_id)
+                    self.logger.info(
+                        "[mention_reply] sent_fallback channel=%s user_id=%s reason=error",
+                        channel_id,
+                        getattr(getattr(message, "author", None), "id", None),
+                    )
+                    return True
+                except Exception:
+                    self.logger.exception("[mention_reply] fallback_send_failed channel=%s", channel_id)
+                    return False
 
     async def generate_join(
         self,
@@ -496,15 +730,7 @@ class JoinFeature:
 
                 await message.channel.send(join_text[:300])
                 self.usage_tracker.add_tokens(used_tokens)
-                now_sent = utc_now()
-                self.state.last_bot_activity_at[channel_id] = now_sent
-                self.state.starter_last_activity_at[channel_id] = now_sent
-                self.state.messages_since_join[channel_id] = 0
-                record_bot_message_activity(
-                    state=self.state,
-                    channel_id=channel_id,
-                    sent_at=now_sent,
-                )
+                self._mark_bot_message_sent(channel_id)
                 self._log_join_decision(
                     channel_id=channel_id,
                     decision=decision,
