@@ -293,6 +293,31 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("そのお願いには乗れない", send_arg)
         self.assertEqual(len(self.state.recent_messages[channel_id]), 0)
 
+    async def test_handle_direct_mention_reply_uses_custom_injection_keyword(self) -> None:
+        channel_id = 456
+        self.config = replace(
+            self.config,
+            prompt_injection_extra_keywords=("special-trigger",),
+        )
+        self.feature.config = self.config
+        message = self._build_message(channel_id=channel_id)
+        message.content = "<@999> special-trigger"
+
+        with patch.object(
+            self.feature,
+            "generate_direct_reply",
+            new=AsyncMock(return_value=("unused", 1)),
+        ) as generate_direct_reply:
+            handled = await self.feature.handle_direct_mention_reply(
+                message,
+                prompt_text="normal text + special-trigger",
+            )
+
+        self.assertTrue(handled)
+        generate_direct_reply.assert_not_called()
+        send_arg = message.channel.send.await_args.args[0]
+        self.assertIn("そのお願いには乗れない", send_arg)
+
     def test_evaluate_join_decision_suppressed_by_bot_hourly_limit(self) -> None:
         channel_id = 456
         self.config = replace(
