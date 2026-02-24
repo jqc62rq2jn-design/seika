@@ -1,17 +1,44 @@
 from __future__ import annotations
 
+import asyncio
+import datetime as dt
 import logging
 import random
+import re
 from collections import deque
+from dataclasses import dataclass
 from typing import Any
 
 import discord
 
 from features.common import can_call_openai
 from openai_retry import create_chat_completion_with_retry
-from seika_env import SeikaConfig
+from seika_env import SeikaConfig, clamp
 from seika_state import RuntimeState
 from usage_tracker import UsageTracker, utc_now
+
+
+QUESTION_SIGNAL_RE = re.compile(r"[?？]|(どう|なぜ|なんで|何|どうやって|教えて|相談)")
+
+JOIN_INTENT_GUIDANCE = {
+    "empathy": "目的: 共感。相手の気持ちや状況に寄り添う短い一言。",
+    "ack": "目的: 相づち。会話の流れを止めず、軽く受ける。",
+    "clarify_question": "目的: 確認質問。1つだけ短く確認する。",
+    "light_opinion": "目的: 軽い意見。断定しすぎず、短い所感を添える。",
+    "tip": "目的: 軽い提案。押しつけず、選択肢として一言だけ。",
+    "playful": "目的: 軽いツッコミ/冗談。場の空気を壊さない範囲で。",
+}
+
+
+@dataclass(frozen=True)
+class JoinDecision:
+    should_try: bool
+    reason: str
+    score: float
+    threshold: float
+    jitter_probability: float
+    mention: bool
+    breakdown: dict[str, float]
 
 
 class JoinFeature:
@@ -31,39 +58,316 @@ class JoinFeature:
         self.discord_client = discord_client
         self.logger = logging.getLogger(__name__)
 
-    def should_try_join(self, message: discord.Message, channel_id: int) -> bool:
+    def _is_mentioned(self, message: discord.Message) -> bool:
+        me = getattr(self.discord_client, "user", None)
+        if me is None:
+            return False
+        my_id = getattr(me, "id", None)
+        for mention in getattr(message, "mentions", []) or []:
+            if mention is me:
+                return True
+            if my_id is not None and getattr(mention, "id", None) == my_id:
+                return True
+        return False
+
+    def _last_context_text(self, context: deque[dict]) -> str:
+        for item in reversed(context):
+            text = str(item.get("text", "") or "").strip()
+            if text:
+                return text
+        return ""
+
+    def _has_question_signal(self, message: discord.Message, context: deque[dict]) -> bool:
+        raw = str(getattr(message, "content", "") or "").strip()
+        if raw and QUESTION_SIGNAL_RE.search(raw):
+            return True
+        return bool(QUESTION_SIGNAL_RE.search(self._last_context_text(context)))
+
+    def _conversation_velocity_bonus(self, context: deque[dict]) -> float:
+        timestamps: list[dt.datetime] = []
+        for item in list(context)[-5:]:
+            created_at = item.get("created_at")
+            if isinstance(created_at, dt.datetime):
+                timestamps.append(created_at)
+        if len(timestamps) < 3:
+            return 0.0
+        timestamps.sort()
+        deltas: list[float] = []
+        for prev, cur in zip(timestamps, timestamps[1:]):
+            delta = (cur - prev).total_seconds()
+            if delta > 0:
+                deltas.append(delta)
+        if not deltas:
+            return 0.0
+        avg_delta = sum(deltas) / len(deltas)
+        if avg_delta <= 10:
+            return 0.18
+        if avg_delta <= 25:
+            return 0.12
+        if avg_delta <= 60:
+            return 0.06
+        return 0.0
+
+    def _recent_bot_penalty(self, channel_id: int) -> float:
+        window = self.config.join_recent_bot_penalty_window_seconds
+        if window <= 0:
+            return 0.0
+        elapsed = (utc_now() - self.state.last_bot_activity_at[channel_id]).total_seconds()
+        if elapsed >= window:
+            return 0.0
+        progress = clamp(elapsed / window, 0.0, 1.0)
+        return -0.28 * (1.0 - progress)
+
+    def _streak_penalty(self, channel_id: int) -> float:
+        gap = self.state.messages_since_join[channel_id] - self.config.join_min_messages
+        if gap <= 0:
+            return -0.14
+        if gap <= 2:
+            return -0.08
+        return 0.0
+
+    def _quiet_humans_penalty(
+        self,
+        *,
+        unique_authors: int,
+        mention: bool,
+        question_signal: bool,
+        velocity_bonus: float,
+    ) -> float:
+        if mention or question_signal:
+            return 0.0
+        if unique_authors >= 3 and velocity_bonus >= 0.06:
+            return -0.12
+        return 0.0
+
+    def _join_jitter_probability(self, *, score: float, threshold: float, mention: bool) -> float:
+        base = clamp(self.config.join_probability, 0.01, 0.95)
+        if mention:
+            base = clamp(base * min(3.0, self.config.join_mention_boost), 0.05, 0.95)
+        surplus = max(0.0, score - threshold)
+        return clamp(base + min(0.25, surplus * 0.45), 0.01, 0.95)
+
+    def evaluate_join_decision(self, message: discord.Message, channel_id: int) -> JoinDecision:
+        empty = JoinDecision(
+            should_try=False,
+            reason="guard",
+            score=0.0,
+            threshold=self.config.join_score_threshold,
+            jitter_probability=0.0,
+            mention=False,
+            breakdown={},
+        )
         if not can_call_openai(
             config=self.config,
             state=self.state,
             usage_tracker=self.usage_tracker,
             channel_id=channel_id,
         ):
-            return False
+            return JoinDecision(**{**empty.__dict__, "reason": "rate_limit_or_budget"})
         if self.state.messages_since_join[channel_id] < self.config.join_min_messages:
-            return False
+            return JoinDecision(**{**empty.__dict__, "reason": "min_messages"})
 
         context = self.state.recent_messages[channel_id]
-        unique_authors = {item["author_id"] for item in context}
+        unique_authors = {item.get("author_id") for item in context if item.get("author_id") is not None}
         if len(unique_authors) < 2:
-            return False
+            return JoinDecision(**{**empty.__dict__, "reason": "single_author"})
 
-        probability = self.config.join_probability
-        if self.discord_client.user and self.discord_client.user in message.mentions:
-            probability = min(0.75, probability * self.config.join_mention_boost)
-        return random.random() < probability
+        mention = self._is_mentioned(message)
+        question_signal = self._has_question_signal(message, context)
+        velocity_bonus = self._conversation_velocity_bonus(context)
+        breakdown = {
+            "base": clamp(0.25 + (self.config.join_probability * 1.5), 0.20, 0.65),
+            "mention_bonus": (
+                min(0.55, 0.12 + (0.08 * self.config.join_mention_boost)) if mention else 0.0
+            ),
+            "multi_user_bonus": min(0.16, 0.04 * max(0, len(unique_authors) - 1)),
+            "conversation_velocity_bonus": velocity_bonus,
+            "question_bonus": 0.16 if question_signal else 0.0,
+            "recent_bot_penalty": self._recent_bot_penalty(channel_id),
+            "streak_penalty": self._streak_penalty(channel_id),
+            "quiet_humans_penalty": self._quiet_humans_penalty(
+                unique_authors=len(unique_authors),
+                mention=mention,
+                question_signal=question_signal,
+                velocity_bonus=velocity_bonus,
+            ),
+        }
+        score = sum(breakdown.values())
+        threshold = self.config.join_score_threshold
+        jitter_probability = self._join_jitter_probability(
+            score=score,
+            threshold=threshold,
+            mention=mention,
+        )
 
-    def build_prompt(self, channel_name: str, context: deque[dict]) -> list[dict]:
+        if score < threshold:
+            return JoinDecision(
+                should_try=False,
+                reason="score_below_threshold",
+                score=score,
+                threshold=threshold,
+                jitter_probability=jitter_probability,
+                mention=mention,
+                breakdown=breakdown,
+            )
+
+        if random.random() >= jitter_probability:
+            return JoinDecision(
+                should_try=False,
+                reason="jitter",
+                score=score,
+                threshold=threshold,
+                jitter_probability=jitter_probability,
+                mention=mention,
+                breakdown=breakdown,
+            )
+
+        return JoinDecision(
+            should_try=True,
+            reason="pass",
+            score=score,
+            threshold=threshold,
+            jitter_probability=jitter_probability,
+            mention=mention,
+            breakdown=breakdown,
+        )
+
+    def should_try_join(self, message: discord.Message, channel_id: int) -> bool:
+        return self.evaluate_join_decision(message, channel_id).should_try
+
+    def _weighted_choice(self, weights: dict[str, float], fallback: str) -> str:
+        total = sum(max(0.0, w) for w in weights.values())
+        if total <= 0:
+            return fallback
+        pick = random.uniform(0.0, total)
+        acc = 0.0
+        for key, weight in weights.items():
+            w = max(0.0, weight)
+            acc += w
+            if pick <= acc:
+                return key
+        return fallback
+
+    def choose_join_intent(self, message: discord.Message, context: deque[dict], *, mention: bool) -> str:
+        question_signal = self._has_question_signal(message, context)
+        weights: dict[str, float] = {
+            "empathy": 1.1,
+            "ack": 1.2,
+            "clarify_question": 0.6,
+            "light_opinion": 0.8,
+            "tip": 0.5,
+            "playful": 0.35,
+        }
+        if mention:
+            weights["ack"] += 0.6
+            weights["clarify_question"] += 0.6
+        if question_signal:
+            weights["clarify_question"] += 1.2
+            weights["tip"] += 0.8
+            weights["playful"] = 0.1
+        if self._conversation_velocity_bonus(context) >= 0.12:
+            weights["ack"] += 0.4
+            weights["empathy"] += 0.2
+        return self._weighted_choice(weights, fallback="ack")
+
+    def compute_join_delay_seconds(
+        self,
+        message: discord.Message,
+        channel_id: int,
+        context: deque[dict],
+        *,
+        mention: bool,
+    ) -> float:
+        if mention:
+            min_s = self.config.join_delay_mention_min_seconds
+            max_s = self.config.join_delay_mention_max_seconds
+        else:
+            min_s = self.config.join_delay_min_seconds
+            max_s = self.config.join_delay_max_seconds
+        if max_s <= 0:
+            return 0.0
+
+        velocity_bonus = self._conversation_velocity_bonus(context)
+        question_signal = self._has_question_signal(message, context)
+        avg_len = 0.0
+        texts = [str(item.get("text", "") or "") for item in list(context)[-4:] if item.get("text")]
+        if texts:
+            avg_len = sum(len(text) for text in texts) / len(texts)
+
+        speed_factor = 1.0
+        if velocity_bonus >= 0.12:
+            speed_factor *= 0.55
+        elif velocity_bonus > 0:
+            speed_factor *= 0.75
+        if question_signal and mention:
+            speed_factor *= 0.75
+        if avg_len >= 60:
+            speed_factor *= 1.2
+
+        low = max(0.0, min_s * speed_factor)
+        high = max(low, max_s * speed_factor)
+
+        # 最近Botが話しているなら待機を少し長めにして被りを避ける。
+        if channel_id in self.state.last_bot_activity_at:
+            elapsed = (utc_now() - self.state.last_bot_activity_at[channel_id]).total_seconds()
+            if elapsed < self.config.join_recent_bot_penalty_window_seconds:
+                high *= 1.15
+                low *= 1.05
+        return random.uniform(low, high)
+
+    def _log_join_decision(
+        self,
+        *,
+        channel_id: int,
+        decision: JoinDecision,
+        result: str,
+        intent: str | None = None,
+        delay_seconds: float | None = None,
+        phase: str = "initial",
+    ) -> None:
+        if not self.config.join_log_decision_details and result not in {"sent", "cancelled"}:
+            return
+        breakdown_str = ""
+        if decision.breakdown:
+            breakdown_str = ",".join(
+                f"{key}={value:+.3f}" for key, value in sorted(decision.breakdown.items())
+            )
+        self.logger.info(
+            "[join_decision] channel=%s phase=%s result=%s reason=%s score=%.3f threshold=%.3f p=%.3f mention=%s intent=%s delay_ms=%s breakdown=%s",
+            channel_id,
+            phase,
+            result,
+            decision.reason,
+            decision.score,
+            decision.threshold,
+            decision.jitter_probability,
+            decision.mention,
+            intent or "-",
+            int((delay_seconds or 0.0) * 1000),
+            breakdown_str or "-",
+        )
+
+    def build_prompt(
+        self,
+        channel_name: str,
+        context: deque[dict],
+        *,
+        intent: str,
+    ) -> list[dict]:
         lines = [f"{m['author_name']}: {m['text']}" for m in context if m["text"]]
         transcript = "\n".join(lines[-self.config.join_context_messages :])
+        intent_guidance = JOIN_INTENT_GUIDANCE.get(intent, JOIN_INTENT_GUIDANCE["ack"])
 
         system_prompt = (
             "あなたはDiscordサーバーの参加者として、たまに自然に会話へ参加します。"
             "返答は日本語で1〜2文、簡潔に。"
             "断定しすぎず、攻撃的・説教口調・宣伝は避ける。"
             "わからない事実は推測で断言しない。"
+            "会話を奪わず、必要以上に長く話さない。"
         )
         user_prompt = (
             f"チャンネル: {channel_name}\n"
+            f"{intent_guidance}\n"
             "最近の会話:\n"
             f"{transcript}\n\n"
             "今の流れに自然に混ざる短い一言を返してください。"
@@ -78,11 +382,13 @@ class JoinFeature:
         channel_name: str,
         channel_id: int,
         context: deque[dict],
+        *,
+        intent: str = "ack",
     ) -> tuple[str, int]:
         response = await create_chat_completion_with_retry(
             openai_client=self.openai_client,
             model=self.config.openai_model,
-            messages=self.build_prompt(channel_name, context),
+            messages=self.build_prompt(channel_name, context, intent=intent),
             temperature=0.9,
             max_completion_tokens=self.config.join_max_completion_tokens,
             timeout_seconds=self.config.openai_timeout_seconds,
@@ -99,22 +405,85 @@ class JoinFeature:
         return text, used_tokens
 
     async def handle_message(self, message: discord.Message, channel_id: int) -> bool:
-        if not self.should_try_join(message, channel_id):
+        decision = self.evaluate_join_decision(message, channel_id)
+        if not decision.should_try:
+            self._log_join_decision(
+                channel_id=channel_id,
+                decision=decision,
+                result="skip",
+                phase="initial",
+            )
             return False
         if self.state.generation_lock.locked():
+            self._log_join_decision(
+                channel_id=channel_id,
+                decision=decision,
+                result="skip_generation_lock",
+                phase="initial",
+            )
+            return False
+
+        context = self.state.recent_messages[channel_id]
+        intent = self.choose_join_intent(message, context, mention=decision.mention)
+        delay_seconds = self.compute_join_delay_seconds(
+            message,
+            channel_id,
+            context,
+            mention=decision.mention,
+        )
+        if delay_seconds > 0:
+            self._log_join_decision(
+                channel_id=channel_id,
+                decision=decision,
+                result="waiting",
+                intent=intent,
+                delay_seconds=delay_seconds,
+                phase="before_sleep",
+            )
+            await asyncio.sleep(delay_seconds)
+
+        if self.state.generation_lock.locked():
+            self._log_join_decision(
+                channel_id=channel_id,
+                decision=decision,
+                result="skip_generation_lock",
+                intent=intent,
+                delay_seconds=delay_seconds,
+                phase="after_sleep",
+            )
             return False
 
         async with self.state.generation_lock:
-            if not self.should_try_join(message, channel_id):
+            decision = self.evaluate_join_decision(message, channel_id)
+            if not decision.should_try:
+                self._log_join_decision(
+                    channel_id=channel_id,
+                    decision=decision,
+                    result="cancelled",
+                    intent=intent,
+                    delay_seconds=delay_seconds,
+                    phase="recheck",
+                )
                 return False
 
+            context = self.state.recent_messages[channel_id]
+            intent = self.choose_join_intent(message, context, mention=decision.mention)
             try:
                 join_text, used_tokens = await self.generate_join(
                     getattr(message.channel, "name", "unknown"),
                     channel_id,
-                    self.state.recent_messages[channel_id],
+                    context,
+                    intent=intent,
                 )
                 if not join_text:
+                    self._log_join_decision(
+                        channel_id=channel_id,
+                        decision=decision,
+                        result="empty_generation",
+                        intent=intent,
+                        delay_seconds=delay_seconds,
+                        phase="send",
+                    )
                     return False
 
                 await message.channel.send(join_text[:300])
@@ -123,9 +492,19 @@ class JoinFeature:
                 self.state.last_bot_activity_at[channel_id] = now_sent
                 self.state.starter_last_activity_at[channel_id] = now_sent
                 self.state.messages_since_join[channel_id] = 0
+                self._log_join_decision(
+                    channel_id=channel_id,
+                    decision=decision,
+                    result="sent",
+                    intent=intent,
+                    delay_seconds=delay_seconds,
+                    phase="send",
+                )
                 self.logger.info(
-                    "[join] sent channel=%s used_tokens=%s today=%s/%s",
+                    "[join] sent channel=%s intent=%s delay_ms=%s used_tokens=%s today=%s/%s",
                     channel_id,
+                    intent,
+                    int(delay_seconds * 1000),
                     used_tokens,
                     self.usage_tracker.tokens_used_today(),
                     self.config.join_daily_token_budget,

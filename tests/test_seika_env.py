@@ -21,6 +21,11 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.codex_exec_sandbox, "read-only")
         self.assertTrue(config.codex_exec_public)
         self.assertEqual(config.codex_exec_thread_state_path, "data/codex_exec_threads.json")
+        self.assertAlmostEqual(config.join_score_threshold, 0.55)
+        self.assertEqual(config.join_delay_min_seconds, 8.0)
+        self.assertEqual(config.join_delay_mention_max_seconds, 12.0)
+        self.assertEqual(config.starter_delay_min_seconds, 10.0)
+        self.assertEqual(config.starter_human_active_suppress_seconds, 120)
         self.assertTrue(config.pixiv_feed_enabled)
 
     def test_load_config_parses_openai_retry_and_operator_ids(self) -> None:
@@ -43,6 +48,19 @@ class SeikaEnvTests(unittest.TestCase):
             "SEIKA_CODEX_EXEC_MAX_REPLY_CHARS": "777",
             "SEIKA_CODEX_EXEC_PUBLIC": "false",
             "SEIKA_CODEX_EXEC_THREAD_STATE_PATH": "/tmp/seika_codex_threads.json",
+            "JOIN_SCORE_THRESHOLD": "0.7",
+            "JOIN_DELAY_MIN_SECONDS": "3",
+            "JOIN_DELAY_MAX_SECONDS": "9",
+            "JOIN_DELAY_MENTION_MIN_SECONDS": "1",
+            "JOIN_DELAY_MENTION_MAX_SECONDS": "4",
+            "JOIN_RECENT_BOT_PENALTY_WINDOW_SECONDS": "240",
+            "JOIN_LOG_DECISION_DETAILS": "false",
+            "STARTER_DELAY_MIN_SECONDS": "5",
+            "STARTER_DELAY_MAX_SECONDS": "15",
+            "STARTER_HUMAN_ACTIVE_SUPPRESS_SECONDS": "180",
+            "STARTER_MODE_TIME_BASED_WEIGHT": "0.8",
+            "STARTER_MODE_CONTEXT_WEIGHT": "1.7",
+            "STARTER_MODE_AMBIENT_WEIGHT": "0.4",
         }
         with patch.dict("os.environ", env, clear=True):
             with patch("seika_env.load_dotenv", return_value=True):
@@ -64,3 +82,16 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.codex_exec_max_reply_chars, 777)
         self.assertFalse(config.codex_exec_public)
         self.assertEqual(config.codex_exec_thread_state_path, "/tmp/seika_codex_threads.json")
+        self.assertAlmostEqual(config.join_score_threshold, 0.7)
+        self.assertEqual(config.join_delay_min_seconds, 3.0)
+        self.assertEqual(config.join_delay_max_seconds, 9.0)
+        self.assertEqual(config.join_delay_mention_min_seconds, 1.0)
+        self.assertEqual(config.join_delay_mention_max_seconds, 4.0)
+        self.assertEqual(config.join_recent_bot_penalty_window_seconds, 240)
+        self.assertFalse(config.join_log_decision_details)
+        self.assertEqual(config.starter_delay_min_seconds, 5.0)
+        self.assertEqual(config.starter_delay_max_seconds, 15.0)
+        self.assertEqual(config.starter_human_active_suppress_seconds, 180)
+        self.assertEqual(config.starter_mode_time_based_weight, 0.8)
+        self.assertEqual(config.starter_mode_context_weight, 1.7)
+        self.assertEqual(config.starter_mode_ambient_weight, 0.4)
