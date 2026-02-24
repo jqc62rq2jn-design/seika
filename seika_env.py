@@ -81,6 +81,22 @@ def env_csv_ints(name: str) -> set[int]:
     return parse_csv_ints(raw)
 
 
+def parse_csv_strings(raw: str) -> tuple[str, ...]:
+    values: list[str] = []
+    for part in raw.split(","):
+        part = part.strip()
+        if part:
+            values.append(part)
+    return tuple(values)
+
+
+def env_csv_strings(name: str) -> tuple[str, ...]:
+    raw = _clean_env(os.getenv(name))
+    if not raw:
+        return ()
+    return parse_csv_strings(raw)
+
+
 def clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
@@ -150,6 +166,9 @@ class SeikaConfig:
     codex_exec_thread_state_path: str
     x_feed_enabled: bool
     pixiv_feed_enabled: bool
+    prompt_safety_log_suspicious_inputs: bool
+    prompt_safety_log_snippet_chars: int
+    prompt_injection_extra_keywords: tuple[str, ...]
 
 
 def load_config() -> SeikaConfig:
@@ -323,4 +342,7 @@ def load_config() -> SeikaConfig:
         codex_exec_thread_state_path=codex_exec_thread_state_path,
         x_feed_enabled=env_bool("X_FEED_ENABLED", True),
         pixiv_feed_enabled=env_bool("PIXIV_FEED_ENABLED", True),
+        prompt_safety_log_suspicious_inputs=env_bool("PROMPT_SAFETY_LOG_SUSPICIOUS_INPUTS", True),
+        prompt_safety_log_snippet_chars=env_int("PROMPT_SAFETY_LOG_SNIPPET_CHARS", 80, minimum=0),
+        prompt_injection_extra_keywords=env_csv_strings("PROMPT_INJECTION_EXTRA_KEYWORDS"),
     )

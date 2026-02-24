@@ -98,6 +98,13 @@ def prompt_safe_inline_text(text: str, *, max_chars: int | None = None) -> str:
     return normalized.replace("```", "``\u200b`")
 
 
+def prompt_safe_log_snippet(text: str, *, max_chars: int) -> str:
+    # ログを1行に保ちつつ、メンション通知やコードフェンス崩しを避ける。
+    return discord.utils.escape_mentions(
+        prompt_safe_inline_text(text, max_chars=max(0, max_chars))
+    )
+
+
 def format_prompt_chat_transcript(
     context: list[dict] | tuple[dict, ...] | object,
     *,
@@ -117,13 +124,22 @@ def format_prompt_chat_transcript(
     return f"```{PROMPT_TRANSCRIPT_FENCE}\n{body}\n```"
 
 
-def prompt_injection_risk_reason(text: str) -> str | None:
+def prompt_injection_risk_reason(
+    text: str,
+    *,
+    extra_keywords: tuple[str, ...] | list[str] = (),
+) -> str | None:
     normalized = " ".join((text or "").split())
     if not normalized:
         return None
     for reason, pattern in PROMPT_INJECTION_PATTERNS:
         if pattern.search(normalized):
             return reason
+    lowered = normalized.lower()
+    for keyword in extra_keywords:
+        key = str(keyword or "").strip().lower()
+        if key and key in lowered:
+            return "custom_keyword"
     return None
 
 

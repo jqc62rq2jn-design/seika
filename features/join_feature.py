@@ -15,6 +15,7 @@ from features.common import format_prompt_chat_transcript
 from features.common import is_low_signal
 from features.common import openai_call_block_reason
 from features.common import prompt_injection_risk_reason
+from features.common import prompt_safe_log_snippet
 from features.common import prompt_safe_inline_text
 from features.common import record_bot_message_activity
 from features.common import record_human_message_activity
@@ -385,7 +386,7 @@ class JoinFeature:
         )
 
         normalized_prompt = " ".join((prompt_text or "").split())
-        injection_risk = prompt_injection_risk_reason(normalized_prompt)
+        injection_risk = self._prompt_injection_risk_reason(normalized_prompt)
         if normalized_prompt and not is_low_signal(normalized_prompt) and injection_risk is None:
             self.state.recent_messages[channel_id].append(
                 {
@@ -401,6 +402,35 @@ class JoinFeature:
             )
         self.state.messages_since_join[channel_id] += 1
         return normalized_prompt
+
+    def _prompt_injection_risk_reason(self, text: str) -> str | None:
+        return prompt_injection_risk_reason(
+            text,
+            extra_keywords=self.config.prompt_injection_extra_keywords,
+        )
+
+    def _log_suspicious_direct_prompt(
+        self,
+        *,
+        channel_id: int,
+        user_id: int | None,
+        risk: str,
+        prompt_text: str,
+    ) -> None:
+        if not self.config.prompt_safety_log_suspicious_inputs:
+            return
+        snippet = prompt_safe_log_snippet(
+            prompt_text,
+            max_chars=self.config.prompt_safety_log_snippet_chars,
+        )
+        self.logger.info(
+            "[prompt_safety] suspicious_direct_prompt channel=%s user_id=%s risk=%s len=%s snippet=%s",
+            channel_id,
+            user_id,
+            risk,
+            len(prompt_text or ""),
+            snippet or "-",
+        )
 
     def _direct_reply_fallback_text(self, *, reason: str, has_prompt: bool) -> str:
         if not has_prompt:
@@ -564,15 +594,22 @@ class JoinFeature:
             )
             return True
 
-        injection_risk = prompt_injection_risk_reason(normalized_prompt)
+        injection_risk = self._prompt_injection_risk_reason(normalized_prompt)
         if injection_risk is not None:
+            user_id = getattr(getattr(message, "author", None), "id", None)
+            self._log_suspicious_direct_prompt(
+                channel_id=channel_id,
+                user_id=user_id,
+                risk=injection_risk,
+                prompt_text=normalized_prompt,
+            )
             fallback = self._direct_reply_fallback_text(reason="unsafe_prompt", has_prompt=True)
             await channel.send(sanitize_generated_chat_text(fallback, max_chars=300))
             self._mark_bot_message_sent(channel_id)
             self.logger.info(
                 "[mention_reply] sent_fallback channel=%s user_id=%s reason=unsafe_prompt risk=%s",
                 channel_id,
-                getattr(getattr(message, "author", None), "id", None),
+                user_id,
                 injection_risk,
             )
             return True
