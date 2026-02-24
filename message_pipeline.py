@@ -4,7 +4,12 @@ from collections.abc import Awaitable, Callable
 
 import discord
 
-from features.common import in_target_scope, is_low_signal, normalize_text
+from features.common import (
+    in_target_scope,
+    is_low_signal,
+    normalize_text,
+    record_human_message_activity,
+)
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
 from features.starter_feature import StarterFeature
@@ -50,6 +55,7 @@ class MessagePipeline:
 
         channel_id = message.channel.id
         self.state.last_human_message_at[channel_id] = message.created_at
+        record_human_message_activity(state=self.state, channel_id=channel_id)
 
         if await self.link_translation_feature.handle_message(message, channel_id):
             return

@@ -11,7 +11,8 @@ from typing import Any
 
 import discord
 
-from features.common import can_call_openai
+from features.common import openai_call_block_reason
+from features.common import record_bot_message_activity
 from openai_retry import create_chat_completion_with_retry
 from seika_env import SeikaConfig, clamp
 from seika_state import RuntimeState
@@ -157,13 +158,14 @@ class JoinFeature:
             mention=False,
             breakdown={},
         )
-        if not can_call_openai(
+        block_reason = openai_call_block_reason(
             config=self.config,
             state=self.state,
             usage_tracker=self.usage_tracker,
             channel_id=channel_id,
-        ):
-            return JoinDecision(**{**empty.__dict__, "reason": "rate_limit_or_budget"})
+        )
+        if block_reason is not None:
+            return JoinDecision(**{**empty.__dict__, "reason": block_reason})
         if self.state.messages_since_join[channel_id] < self.config.join_min_messages:
             return JoinDecision(**{**empty.__dict__, "reason": "min_messages"})
 
@@ -492,6 +494,11 @@ class JoinFeature:
                 self.state.last_bot_activity_at[channel_id] = now_sent
                 self.state.starter_last_activity_at[channel_id] = now_sent
                 self.state.messages_since_join[channel_id] = 0
+                record_bot_message_activity(
+                    state=self.state,
+                    channel_id=channel_id,
+                    sent_at=now_sent,
+                )
                 self._log_join_decision(
                     channel_id=channel_id,
                     decision=decision,

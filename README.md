@@ -89,6 +89,8 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `JOIN_DELAY_MENTION_MAX_SECONDS` (default: `12`)
 - `JOIN_RECENT_BOT_PENALTY_WINDOW_SECONDS` (default: `180`)
 - `JOIN_LOG_DECISION_DETAILS` (`true`/`false`, default: `true`)
+- `BOT_MAX_MESSAGES_PER_HOUR_PER_CHANNEL` (default: `8`)
+- `BOT_MAX_RECENT_MESSAGE_RATIO` (default: `0.45`)
 - `STARTER_IDLE_START_SECONDS`
 - `STARTER_IDLE_MAX_SECONDS`
 - `STARTER_CHECK_INTERVAL_SECONDS`

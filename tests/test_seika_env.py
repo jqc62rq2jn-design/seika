@@ -24,6 +24,8 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertAlmostEqual(config.join_score_threshold, 0.55)
         self.assertEqual(config.join_delay_min_seconds, 8.0)
         self.assertEqual(config.join_delay_mention_max_seconds, 12.0)
+        self.assertEqual(config.bot_max_messages_per_hour_per_channel, 8)
+        self.assertAlmostEqual(config.bot_max_recent_message_ratio, 0.45)
         self.assertEqual(config.starter_delay_min_seconds, 10.0)
         self.assertEqual(config.starter_human_active_suppress_seconds, 120)
         self.assertTrue(config.pixiv_feed_enabled)
@@ -55,6 +57,8 @@ class SeikaEnvTests(unittest.TestCase):
             "JOIN_DELAY_MENTION_MAX_SECONDS": "4",
             "JOIN_RECENT_BOT_PENALTY_WINDOW_SECONDS": "240",
             "JOIN_LOG_DECISION_DETAILS": "false",
+            "BOT_MAX_MESSAGES_PER_HOUR_PER_CHANNEL": "3",
+            "BOT_MAX_RECENT_MESSAGE_RATIO": "0.25",
             "STARTER_DELAY_MIN_SECONDS": "5",
             "STARTER_DELAY_MAX_SECONDS": "15",
             "STARTER_HUMAN_ACTIVE_SUPPRESS_SECONDS": "180",
@@ -89,6 +93,8 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.join_delay_mention_max_seconds, 4.0)
         self.assertEqual(config.join_recent_bot_penalty_window_seconds, 240)
         self.assertFalse(config.join_log_decision_details)
+        self.assertEqual(config.bot_max_messages_per_hour_per_channel, 3)
+        self.assertAlmostEqual(config.bot_max_recent_message_ratio, 0.25)
         self.assertEqual(config.starter_delay_min_seconds, 5.0)
         self.assertEqual(config.starter_delay_max_seconds, 15.0)
         self.assertEqual(config.starter_human_active_suppress_seconds, 180)
