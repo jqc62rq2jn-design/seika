@@ -7,7 +7,9 @@ from pathlib import Path
 from youtube_feed import (
     JsonStateStore,
     extract_channel_id_from_html,
+    is_stream_target_source,
     parse_feed_videos,
+    parse_video_stage_from_watch_html,
     parse_target_channels,
 )
 
@@ -64,6 +66,72 @@ class YouTubeFeedParsingTests(unittest.TestCase):
         self.assertEqual(len(videos), 1)
         self.assertEqual(videos[0].video_id, "new456")
         self.assertEqual(videos[0].url, "https://www.youtube.com/watch?v=new456")
+
+    def test_is_stream_target_source_detects_streams_path(self) -> None:
+        self.assertTrue(is_stream_target_source("https://www.youtube.com/@TodorokiHajime/streams"))
+        self.assertTrue(is_stream_target_source("https://www.youtube.com/channel/UCx/live"))
+        self.assertFalse(is_stream_target_source("https://www.youtube.com/@TodorokiHajime"))
+
+    def test_parse_video_stage_from_watch_html(self) -> None:
+        def render_player_response(payload: str) -> str:
+            return f"<html><script>var ytInitialPlayerResponse = {payload};</script></html>"
+
+        upcoming_html = render_player_response(
+            """
+            {
+              "videoDetails": {"isLiveContent": true, "isUpcoming": true},
+              "microformat": {
+                "playerMicroformatRenderer": {
+                  "liveBroadcastDetails": {"isLiveNow": false, "startTimestamp": "2026-02-28T10:00:00+00:00"}
+                }
+              },
+              "playabilityStatus": {"status": "LIVE_STREAM_OFFLINE"}
+            }
+            """
+        )
+        archived_html = render_player_response(
+            """
+            {
+              "videoDetails": {"isLiveContent": true},
+              "microformat": {
+                "playerMicroformatRenderer": {
+                  "liveBroadcastDetails": {
+                    "isLiveNow": false,
+                    "startTimestamp": "2026-02-28T10:00:00+00:00",
+                    "endTimestamp": "2026-02-28T12:00:00+00:00"
+                  }
+                }
+              },
+              "playabilityStatus": {"status": "OK"}
+            }
+            """
+        )
+        live_html = render_player_response(
+            """
+            {
+              "videoDetails": {"isLiveContent": true},
+              "microformat": {
+                "playerMicroformatRenderer": {
+                  "liveBroadcastDetails": {"isLiveNow": true}
+                }
+              },
+              "playabilityStatus": {"status": "OK"}
+            }
+            """
+        )
+        regular_html = render_player_response(
+            """
+            {
+              "videoDetails": {"isLiveContent": false},
+              "playabilityStatus": {"status": "OK"}
+            }
+            """
+        )
+
+        self.assertEqual(parse_video_stage_from_watch_html(upcoming_html), "upcoming")
+        self.assertEqual(parse_video_stage_from_watch_html(archived_html), "archived")
+        self.assertEqual(parse_video_stage_from_watch_html(live_html), "live")
+        self.assertEqual(parse_video_stage_from_watch_html(regular_html), "regular")
 
 
 class YouTubeFeedStateTests(unittest.TestCase):

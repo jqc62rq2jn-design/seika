@@ -197,6 +197,9 @@ python3 x_feed.py --prepare-login
   - `https://www.youtube.com/@...` / `https://www.youtube.com/channel/...`
   - `@handle`
   - `UC...` 形式の channel ID
+  - `.../streams` または `.../live` を指定した場合は、ライブ配信向け判定になる
+    - `公開予定` と `アーカイブ済み` を新規として通知
+    - `ライブ中` は通知せず、アーカイブ化されるまで保留
 - `YOUTUBE_FEED_CHANNEL_ID`（未指定時は `JOIN_TARGET_CHANNEL_ID`）
 - `YOUTUBE_CHECK_INTERVAL_SECONDS` (default: `300`, min: `60`)
 - `YOUTUBE_MAX_VIDEOS_PER_CHANNEL` (default: `20`)

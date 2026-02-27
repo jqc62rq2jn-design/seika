@@ -39,6 +39,11 @@ HTML_CHANNEL_ID_RE = re.compile(
     r'"channelId":"(UC[\w-]{22})"|itemprop="channelId"\s+content="(UC[\w-]{22})"|'
     r'"externalId":"(UC[\w-]{22})"'
 )
+YOUTUBE_VIDEO_STAGE_UPCOMING = "upcoming"
+YOUTUBE_VIDEO_STAGE_LIVE = "live"
+YOUTUBE_VIDEO_STAGE_ARCHIVED = "archived"
+YOUTUBE_VIDEO_STAGE_REGULAR = "regular"
+YOUTUBE_VIDEO_STAGE_UNKNOWN = "unknown"
 
 
 def clean_env(raw: str | None) -> str:
@@ -136,6 +141,116 @@ def extract_channel_id_from_html(html: str) -> str | None:
         if group and CHANNEL_ID_RE.match(group):
             return group
     return None
+
+
+def is_stream_target_source(source: str) -> bool:
+    normalized = clean_env(source)
+    if not normalized:
+        return False
+    if not normalized.startswith("http://") and not normalized.startswith("https://"):
+        normalized = normalize_target_channel_source(normalized)
+    parsed = urlparse(normalized)
+    path = (parsed.path or "").lower()
+    return (
+        path.endswith("/streams")
+        or "/streams/" in path
+        or path.endswith("/live")
+        or "/live/" in path
+    )
+
+
+def _extract_json_object_after_marker(text: str, marker: str) -> str | None:
+    marker_pos = text.find(marker)
+    if marker_pos < 0:
+        return None
+
+    object_start = text.find("{", marker_pos + len(marker))
+    if object_start < 0:
+        return None
+
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(object_start, len(text)):
+        ch = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+
+        if ch == '"':
+            in_string = True
+            continue
+        if ch == "{":
+            depth += 1
+            continue
+        if ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[object_start : index + 1]
+    return None
+
+
+def parse_video_stage_from_watch_html(html: str) -> str:
+    if not html:
+        return YOUTUBE_VIDEO_STAGE_UNKNOWN
+
+    payload = _extract_json_object_after_marker(html, "ytInitialPlayerResponse =")
+    if payload is None:
+        payload = _extract_json_object_after_marker(html, "var ytInitialPlayerResponse =")
+    if payload is None:
+        return YOUTUBE_VIDEO_STAGE_UNKNOWN
+
+    try:
+        player_response = json.loads(payload)
+    except json.JSONDecodeError:
+        return YOUTUBE_VIDEO_STAGE_UNKNOWN
+    if not isinstance(player_response, dict):
+        return YOUTUBE_VIDEO_STAGE_UNKNOWN
+
+    video_details = player_response.get("videoDetails")
+    if not isinstance(video_details, dict):
+        video_details = {}
+    playability = player_response.get("playabilityStatus")
+    if not isinstance(playability, dict):
+        playability = {}
+    playability_status = str(playability.get("status") or "").strip().upper()
+
+    microformat = player_response.get("microformat")
+    if not isinstance(microformat, dict):
+        microformat = {}
+    player_microformat = microformat.get("playerMicroformatRenderer")
+    if not isinstance(player_microformat, dict):
+        player_microformat = {}
+    live_broadcast = player_microformat.get("liveBroadcastDetails")
+    if not isinstance(live_broadcast, dict):
+        live_broadcast = {}
+
+    is_live_content = bool(video_details.get("isLiveContent"))
+    is_upcoming = bool(video_details.get("isUpcoming"))
+    is_live_now = bool(live_broadcast.get("isLiveNow"))
+    start_timestamp = str(live_broadcast.get("startTimestamp") or "").strip()
+    end_timestamp = str(live_broadcast.get("endTimestamp") or "").strip()
+
+    if not is_live_content:
+        return YOUTUBE_VIDEO_STAGE_REGULAR
+    if is_upcoming:
+        return YOUTUBE_VIDEO_STAGE_UPCOMING
+    if is_live_now:
+        return YOUTUBE_VIDEO_STAGE_LIVE
+    if end_timestamp:
+        return YOUTUBE_VIDEO_STAGE_ARCHIVED
+    if playability_status == "OK":
+        return YOUTUBE_VIDEO_STAGE_ARCHIVED
+    if playability_status == "LIVE_STREAM_OFFLINE":
+        if start_timestamp and not end_timestamp:
+            return YOUTUBE_VIDEO_STAGE_UPCOMING
+        return YOUTUBE_VIDEO_STAGE_LIVE
+    return YOUTUBE_VIDEO_STAGE_UNKNOWN
 
 
 @dataclass
@@ -380,6 +495,14 @@ class YouTubeClient:
         )
         return parse_feed_videos(xml_text, channel_id=channel_id, limit=limit)
 
+    async def fetch_video_stage(self, *, video_id: str) -> str:
+        watch_url = f"https://www.youtube.com/watch?v={video_id}"
+        html = await self._fetch_text(
+            watch_url,
+            accept="text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
+        return parse_video_stage_from_watch_html(html)
+
     async def _fetch_text(self, url: str, *, accept: str) -> str:
         headers = {
             "User-Agent": (
@@ -457,6 +580,7 @@ class YouTubeFeedMonitor:
 
     async def _check_channel(self, source: str) -> None:
         channel_id = await self._resolve_channel_id_with_retry(source)
+        stream_source = is_stream_target_source(source)
         startup_sync_pending = channel_id not in self.startup_synced_channels
         was_bootstrapped = self.state_store.is_bootstrapped(channel_id)
         videos = await self._fetch_with_retry(source, channel_id)
@@ -490,11 +614,47 @@ class YouTubeFeedMonitor:
             logging.info("youtube channel=%s 新着なし", channel_id)
             return
 
-        for video in new_videos:
+        videos_to_notify = new_videos
+        if stream_source:
+            videos_to_notify = []
+            ignored_ids: list[str] = []
+            waiting_live = 0
+            unresolved = 0
+            for video in new_videos:
+                stage = await self._fetch_video_stage_with_retry(source, video.video_id)
+                if stage in {YOUTUBE_VIDEO_STAGE_UPCOMING, YOUTUBE_VIDEO_STAGE_ARCHIVED}:
+                    videos_to_notify.append(video)
+                    continue
+                if stage == YOUTUBE_VIDEO_STAGE_REGULAR:
+                    ignored_ids.append(video.video_id)
+                    continue
+                if stage == YOUTUBE_VIDEO_STAGE_LIVE:
+                    waiting_live += 1
+                    continue
+                unresolved += 1
+
+            for video_id in ignored_ids:
+                self.state_store.add_notified(channel_id, video_id)
+
+            if ignored_ids or waiting_live or unresolved:
+                logging.info(
+                    "youtube channel=%s streams判定: 通知対象=%d, ライブ継続=%d, 非配信=%d, 判定失敗=%d",
+                    channel_id,
+                    len(videos_to_notify),
+                    waiting_live,
+                    len(ignored_ids),
+                    unresolved,
+                )
+
+        if not videos_to_notify:
+            logging.info("youtube channel=%s 新着なし", channel_id)
+            return
+
+        for video in videos_to_notify:
             await self._notify_video(video)
             self.state_store.add_notified(channel_id, video.video_id)
 
-        logging.info("youtube channel=%s 新着 %d 件を通知", channel_id, len(new_videos))
+        logging.info("youtube channel=%s 新着 %d 件を通知", channel_id, len(videos_to_notify))
 
     async def _resolve_channel_id_with_retry(self, source: str) -> str:
         cached = self.channel_id_by_source.get(source)
@@ -547,6 +707,34 @@ class YouTubeFeedMonitor:
                 )
                 await asyncio.sleep(backoff)
         return []
+
+    async def _fetch_video_stage_with_retry(self, source: str, video_id: str) -> str:
+        for attempt in range(1, self.config.retry_count + 1):
+            try:
+                return await self.youtube.fetch_video_stage(video_id=video_id)
+            except RuntimeError as exc:
+                if attempt >= self.config.retry_count:
+                    logging.warning(
+                        "source=%s video_id=%s 状態取得失敗 (%d/%d): %s。次回周期で再試行します。",
+                        source,
+                        video_id,
+                        attempt,
+                        self.config.retry_count,
+                        exc,
+                    )
+                    return YOUTUBE_VIDEO_STAGE_UNKNOWN
+                backoff = min(2 * attempt, 8)
+                logging.warning(
+                    "source=%s video_id=%s 状態取得失敗 (%d/%d): %s。%d 秒後に再試行します。",
+                    source,
+                    video_id,
+                    attempt,
+                    self.config.retry_count,
+                    exc,
+                    backoff,
+                )
+                await asyncio.sleep(backoff)
+        return YOUTUBE_VIDEO_STAGE_UNKNOWN
 
     async def _notify_video(self, video: YouTubeVideo) -> None:
         channel = self.client.get_channel(self.config.notify_channel_id)
