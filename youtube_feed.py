@@ -1,0 +1,584 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import time
+import xml.etree.ElementTree as ET
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
+try:
+    import discord
+except ModuleNotFoundError as exc:
+    raise SystemExit(
+        "discord.py が見つかりません。`pip install discord.py` を実行してください。"
+    ) from exc
+
+try:
+    from dotenv import load_dotenv
+except ModuleNotFoundError as exc:
+    raise SystemExit(
+        "python-dotenv が見つかりません。`pip install python-dotenv` を実行してください。"
+    ) from exc
+
+
+DISCORD_MESSAGE_MAX_LENGTH = 2000
+YOUTUBE_RSS_BASE_URL = "https://www.youtube.com/feeds/videos.xml?channel_id="
+CHANNEL_ID_RE = re.compile(r"^UC[\w-]{22}$")
+CANONICAL_CHANNEL_RE = re.compile(r"https?://www\.youtube\.com/channel/(UC[\w-]{22})")
+HTML_CHANNEL_ID_RE = re.compile(
+    r'"channelId":"(UC[\w-]{22})"|itemprop="channelId"\s+content="(UC[\w-]{22})"|'
+    r'"externalId":"(UC[\w-]{22})"'
+)
+
+
+def clean_env(raw: str | None) -> str:
+    if raw is None:
+        return ""
+    return raw.strip().strip("'").strip('"')
+
+
+def first_env(*names: str, default: str = "") -> str:
+    for name in names:
+        value = clean_env(os.getenv(name))
+        if value:
+            return value
+    return default
+
+
+def env_int(name: str, default: int, *, minimum: int | None = None) -> int:
+    raw = clean_env(os.getenv(name))
+    if not raw:
+        value = default
+    else:
+        try:
+            value = int(raw)
+        except ValueError:
+            logging.warning("%s が整数でないため既定値 %d を使用します。", name, default)
+            value = default
+    if minimum is not None:
+        return max(minimum, value)
+    return value
+
+
+def env_bool(name: str, default: bool) -> bool:
+    raw = clean_env(os.getenv(name))
+    if not raw:
+        return default
+    return raw.lower() in {"1", "true", "yes", "on"}
+
+
+def parse_target_channels(raw: str) -> list[str]:
+    parts = [part.strip() for part in raw.replace("\n", ",").split(",")]
+    seen: set[str] = set()
+    result: list[str] = []
+    for part in parts:
+        normalized = normalize_target_channel_source(part)
+        if not normalized or normalized in seen:
+            continue
+        seen.add(normalized)
+        result.append(normalized)
+    return result
+
+
+def normalize_target_channel_source(raw: str) -> str:
+    source = clean_env(raw)
+    if not source:
+        return ""
+
+    if CHANNEL_ID_RE.match(source):
+        return source
+
+    if source.startswith("@"):
+        return f"https://www.youtube.com/{source}"
+
+    if source.startswith("http://") or source.startswith("https://"):
+        parsed = urlparse(source)
+        host = parsed.netloc.lower()
+        if host.endswith("youtube.com") or host.endswith("youtu.be"):
+            path = parsed.path or ""
+            if path.endswith("/") and path != "/":
+                path = path.rstrip("/")
+            return f"https://{host}{path}"
+        return source
+
+    if source.startswith("youtube.com/"):
+        return f"https://{source}"
+
+    if source.startswith("www.youtube.com/"):
+        return f"https://{source}"
+
+    return f"https://www.youtube.com/@{source.lstrip('@')}"
+
+
+def extract_channel_id_from_html(html: str) -> str | None:
+    if not html:
+        return None
+
+    canonical = CANONICAL_CHANNEL_RE.search(html)
+    if canonical:
+        return canonical.group(1)
+
+    matched = HTML_CHANNEL_ID_RE.search(html)
+    if not matched:
+        return None
+
+    for group in matched.groups():
+        if group and CHANNEL_ID_RE.match(group):
+            return group
+    return None
+
+
+@dataclass
+class MonitorConfig:
+    notify_channel_id: int
+    target_channels: list[str]
+    state_path: Path
+    interval_seconds: int
+    max_videos_per_channel: int
+    max_notified_ids: int
+    retry_count: int
+    request_timeout_seconds: int
+    bootstrap_silent: bool
+    sync_on_start_only: bool
+    lock_path: Path
+
+    @classmethod
+    def from_env(cls) -> "MonitorConfig":
+        load_dotenv(override=True)
+
+        notify_channel_raw = first_env(
+            "YOUTUBE_FEED_CHANNEL_ID",
+            "JOIN_TARGET_CHANNEL_ID",
+        )
+        if not notify_channel_raw:
+            raise ValueError("YOUTUBE_FEED_CHANNEL_ID または JOIN_TARGET_CHANNEL_ID を設定してください。")
+        try:
+            notify_channel_id = int(notify_channel_raw)
+        except ValueError as exc:
+            raise ValueError(
+                "通知先チャンネルIDが不正です。YOUTUBE_FEED_CHANNEL_ID または JOIN_TARGET_CHANNEL_ID に整数を設定してください。"
+            ) from exc
+
+        target_channels = parse_target_channels(
+            first_env("YOUTUBE_TARGET_CHANNELS", "YOUTUBE_TARGET_CHANNEL_URLS")
+        )
+        if not target_channels:
+            raise ValueError("YOUTUBE_TARGET_CHANNELS が空です。")
+
+        return cls(
+            notify_channel_id=notify_channel_id,
+            target_channels=target_channels,
+            state_path=Path(
+                first_env("YOUTUBE_STATE_PATH", default="data/youtube_feed_state.json")
+            ),
+            interval_seconds=env_int("YOUTUBE_CHECK_INTERVAL_SECONDS", 300, minimum=60),
+            max_videos_per_channel=env_int("YOUTUBE_MAX_VIDEOS_PER_CHANNEL", 20, minimum=5),
+            max_notified_ids=env_int("YOUTUBE_MAX_NOTIFIED_IDS", 500, minimum=100),
+            retry_count=env_int("YOUTUBE_RETRY_COUNT", 2, minimum=1),
+            request_timeout_seconds=env_int(
+                "YOUTUBE_REQUEST_TIMEOUT_SECONDS",
+                15,
+                minimum=5,
+            ),
+            bootstrap_silent=env_bool("YOUTUBE_BOOTSTRAP_SILENT", True),
+            sync_on_start_only=env_bool("YOUTUBE_SYNC_ON_START_ONLY", True),
+            lock_path=Path(
+                first_env(
+                    "YOUTUBE_FEED_LOCK_PATH",
+                    default="data/.youtube_feed.lock",
+                )
+            ),
+        )
+
+
+@dataclass
+class YouTubeVideo:
+    channel_id: str
+    channel_title: str
+    video_id: str
+    title: str
+    url: str
+    published_at: datetime
+
+
+def parse_feed_videos(xml_text: str, *, channel_id: str, limit: int) -> list[YouTubeVideo]:
+    if not xml_text.strip():
+        return []
+
+    root = ET.fromstring(xml_text)
+    ns = {
+        "atom": "http://www.w3.org/2005/Atom",
+        "yt": "http://www.youtube.com/xml/schemas/2015",
+    }
+
+    videos: list[YouTubeVideo] = []
+    entries = root.findall("atom:entry", ns)
+    for entry in entries:
+        video_id = (entry.findtext("yt:videoId", default="", namespaces=ns) or "").strip()
+        if not video_id:
+            continue
+        title = (entry.findtext("atom:title", default="", namespaces=ns) or "").strip()
+
+        link_url = ""
+        for link in entry.findall("atom:link", ns):
+            href = (link.get("href") or "").strip()
+            if not href:
+                continue
+            rel = (link.get("rel") or "").strip()
+            if rel == "alternate" or not link_url:
+                link_url = href
+        if not link_url:
+            link_url = f"https://www.youtube.com/watch?v={video_id}"
+
+        published_raw = (entry.findtext("atom:published", default="", namespaces=ns) or "").strip()
+        published_at = parse_datetime(published_raw)
+
+        channel_title = (
+            entry.findtext("atom:author/atom:name", default="", namespaces=ns) or ""
+        ).strip()
+
+        videos.append(
+            YouTubeVideo(
+                channel_id=channel_id,
+                channel_title=channel_title,
+                video_id=video_id,
+                title=title,
+                url=link_url,
+                published_at=published_at,
+            )
+        )
+
+    videos.sort(key=lambda item: item.published_at, reverse=True)
+    return videos[:limit]
+
+
+def parse_datetime(raw: str) -> datetime:
+    value = (raw or "").strip()
+    if not value:
+        return datetime.now(timezone.utc)
+    normalized = value.replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(normalized)
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt
+    except ValueError:
+        return datetime.now(timezone.utc)
+
+
+class JsonStateStore:
+    def __init__(self, path: Path, max_notified_ids: int) -> None:
+        self.path = path
+        self.max_notified_ids = max_notified_ids
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.state = self._load()
+        self.dirty = False
+
+    def _default_state(self) -> dict[str, Any]:
+        return {"schema_version": 1, "channels": {}}
+
+    def _load(self) -> dict[str, Any]:
+        if not self.path.exists():
+            return self._default_state()
+        try:
+            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(loaded, dict):
+                return self._default_state()
+            loaded.setdefault("channels", {})
+            return loaded
+        except json.JSONDecodeError:
+            backup = self.path.with_suffix(self.path.suffix + ".broken")
+            self.path.replace(backup)
+            logging.warning("state ファイルが壊れていたため %s に退避しました。", backup)
+            return self._default_state()
+
+    def ensure_channel(self, channel_id: str) -> dict[str, Any]:
+        channels = self.state.setdefault("channels", {})
+        channel = channels.setdefault(
+            channel_id,
+            {"bootstrapped": False, "latest_seen_id": None, "notified_ids": []},
+        )
+        channel.setdefault("bootstrapped", False)
+        channel.setdefault("latest_seen_id", None)
+        channel.setdefault("notified_ids", [])
+        return channel
+
+    def is_bootstrapped(self, channel_id: str) -> bool:
+        return bool(self.ensure_channel(channel_id)["bootstrapped"])
+
+    def set_bootstrapped(self, channel_id: str, value: bool) -> None:
+        self.ensure_channel(channel_id)["bootstrapped"] = value
+        self.dirty = True
+
+    def has_notified(self, channel_id: str, video_id: str) -> bool:
+        return video_id in self.ensure_channel(channel_id)["notified_ids"]
+
+    def add_notified(self, channel_id: str, video_id: str) -> None:
+        channel = self.ensure_channel(channel_id)
+        notified_ids = channel["notified_ids"]
+        if video_id in notified_ids:
+            return
+        notified_ids.append(video_id)
+        if len(notified_ids) > self.max_notified_ids:
+            channel["notified_ids"] = notified_ids[-self.max_notified_ids :]
+        self.dirty = True
+
+    def set_latest_seen(self, channel_id: str, video_id: str | None) -> None:
+        channel = self.ensure_channel(channel_id)
+        if channel.get("latest_seen_id") != video_id:
+            channel["latest_seen_id"] = video_id
+            self.dirty = True
+
+    def save(self, force: bool = False) -> None:
+        if not self.dirty and not force:
+            return
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        tmp.write_text(json.dumps(self.state, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.path)
+        self.dirty = False
+
+
+class YouTubeClient:
+    def __init__(self, *, timeout_seconds: int) -> None:
+        self.timeout_seconds = timeout_seconds
+
+    async def resolve_channel_id(self, source: str) -> str:
+        if CHANNEL_ID_RE.match(source):
+            return source
+
+        parsed = urlparse(source)
+        path = parsed.path or ""
+        if path.startswith("/channel/"):
+            candidate = path.split("/channel/", 1)[1].split("/", 1)[0]
+            if CHANNEL_ID_RE.match(candidate):
+                return candidate
+
+        html = await self._fetch_text(
+            source,
+            accept="text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
+        channel_id = extract_channel_id_from_html(html)
+        if channel_id and CHANNEL_ID_RE.match(channel_id):
+            return channel_id
+        raise RuntimeError(f"channel_id を解決できませんでした: source={source}")
+
+    async def fetch_recent_videos(self, *, channel_id: str, limit: int) -> list[YouTubeVideo]:
+        feed_url = f"{YOUTUBE_RSS_BASE_URL}{channel_id}"
+        xml_text = await self._fetch_text(
+            feed_url,
+            accept="application/atom+xml,application/xml,text/xml,*/*",
+        )
+        return parse_feed_videos(xml_text, channel_id=channel_id, limit=limit)
+
+    async def _fetch_text(self, url: str, *, accept: str) -> str:
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/124.0.0.0 Safari/537.36"
+            ),
+            "Accept": accept,
+            "Accept-Language": "ja,en-US;q=0.7,en;q=0.3",
+        }
+
+        def _do_request() -> str:
+            req = Request(url, headers=headers)
+            try:
+                with urlopen(req, timeout=self.timeout_seconds) as resp:
+                    payload = resp.read()
+            except HTTPError as exc:
+                raise RuntimeError(f"HTTP {exc.code} {exc.reason}: {url}") from exc
+            except URLError as exc:
+                raise RuntimeError(f"URL error: {exc.reason}: {url}") from exc
+            return payload.decode("utf-8", errors="replace")
+
+        return await asyncio.to_thread(_do_request)
+
+
+class YouTubeFeedMonitor:
+    def __init__(
+        self,
+        client: discord.Client,
+        config: MonitorConfig,
+        youtube: YouTubeClient,
+        state_store: JsonStateStore,
+    ) -> None:
+        self.client = client
+        self.config = config
+        self.youtube = youtube
+        self.state_store = state_store
+        self.semaphore = asyncio.Semaphore(4)
+        self.loop_task: asyncio.Task | None = None
+        self.started = False
+        self.channel_id_by_source: dict[str, str] = {}
+        self.startup_synced_channels: set[str] = set()
+
+    async def start_once(self) -> None:
+        if self.started:
+            return
+        self.started = True
+        self.loop_task = asyncio.create_task(self._run_loop(), name="youtube-feed-monitor")
+
+    async def stop(self) -> None:
+        if self.loop_task:
+            self.loop_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.loop_task
+
+    async def _run_loop(self) -> None:
+        while True:
+            await self.check_all_channels()
+            self.state_store.save()
+            await self._sleep_until_next_tick()
+
+    async def check_all_channels(self) -> None:
+        tasks = [
+            asyncio.create_task(self._check_channel_guarded(source))
+            for source in self.config.target_channels
+        ]
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for source, result in zip(self.config.target_channels, results):
+            if isinstance(result, Exception):
+                logging.exception("source=%s のチェック中に例外が発生しました: %s", source, result)
+
+    async def _check_channel_guarded(self, source: str) -> None:
+        async with self.semaphore:
+            await self._check_channel(source)
+
+    async def _check_channel(self, source: str) -> None:
+        channel_id = await self._resolve_channel_id_with_retry(source)
+        startup_sync_pending = channel_id not in self.startup_synced_channels
+        was_bootstrapped = self.state_store.is_bootstrapped(channel_id)
+        videos = await self._fetch_with_retry(source, channel_id)
+        if videos:
+            self.state_store.set_latest_seen(channel_id, videos[0].video_id)
+
+        if not self.state_store.is_bootstrapped(channel_id):
+            if self.config.bootstrap_silent:
+                for video in videos:
+                    self.state_store.add_notified(channel_id, video.video_id)
+                self.state_store.set_bootstrapped(channel_id, True)
+                self.startup_synced_channels.add(channel_id)
+                logging.info("youtube channel=%s を初期同期しました。件数=%d", channel_id, len(videos))
+                return
+            self.state_store.set_bootstrapped(channel_id, True)
+
+        if was_bootstrapped and self.config.sync_on_start_only and startup_sync_pending:
+            for video in videos:
+                self.state_store.add_notified(channel_id, video.video_id)
+            self.startup_synced_channels.add(channel_id)
+            logging.info("youtube channel=%s を起動時同期しました。件数=%d", channel_id, len(videos))
+            return
+
+        new_videos = [
+            video
+            for video in reversed(videos)
+            if not self.state_store.has_notified(channel_id, video.video_id)
+        ]
+        self.startup_synced_channels.add(channel_id)
+        if not new_videos:
+            logging.info("youtube channel=%s 新着なし", channel_id)
+            return
+
+        for video in new_videos:
+            await self._notify_video(video)
+            self.state_store.add_notified(channel_id, video.video_id)
+
+        logging.info("youtube channel=%s 新着 %d 件を通知", channel_id, len(new_videos))
+
+    async def _resolve_channel_id_with_retry(self, source: str) -> str:
+        cached = self.channel_id_by_source.get(source)
+        if cached and CHANNEL_ID_RE.match(cached):
+            return cached
+
+        for attempt in range(1, self.config.retry_count + 1):
+            try:
+                channel_id = await self.youtube.resolve_channel_id(source)
+                self.channel_id_by_source[source] = channel_id
+                return channel_id
+            except RuntimeError as exc:
+                if attempt >= self.config.retry_count:
+                    raise RuntimeError(
+                        f"channel_id 解決失敗: source={source}, retry={attempt}"
+                    ) from exc
+                backoff = min(2 * attempt, 8)
+                logging.warning(
+                    "source=%s channel_id解決失敗 (%d/%d): %s。%d 秒後に再試行します。",
+                    source,
+                    attempt,
+                    self.config.retry_count,
+                    exc,
+                    backoff,
+                )
+                await asyncio.sleep(backoff)
+        raise RuntimeError(f"channel_id 解決失敗: source={source}")
+
+    async def _fetch_with_retry(self, source: str, channel_id: str) -> list[YouTubeVideo]:
+        for attempt in range(1, self.config.retry_count + 1):
+            try:
+                return await self.youtube.fetch_recent_videos(
+                    channel_id=channel_id,
+                    limit=self.config.max_videos_per_channel,
+                )
+            except RuntimeError as exc:
+                if attempt >= self.config.retry_count:
+                    raise RuntimeError(
+                        f"fetch 失敗: source={source}, channel_id={channel_id}, retry={attempt}"
+                    ) from exc
+                backoff = min(2 * attempt, 8)
+                logging.warning(
+                    "source=%s channel_id=%s 取得失敗 (%d/%d): %s。%d 秒後に再試行します。",
+                    source,
+                    channel_id,
+                    attempt,
+                    self.config.retry_count,
+                    exc,
+                    backoff,
+                )
+                await asyncio.sleep(backoff)
+        return []
+
+    async def _notify_video(self, video: YouTubeVideo) -> None:
+        channel = self.client.get_channel(self.config.notify_channel_id)
+        if channel is None:
+            channel = await self.client.fetch_channel(self.config.notify_channel_id)
+
+        message = self._build_notify_message(video)
+        await channel.send(message)
+
+    def _build_notify_message(self, video: YouTubeVideo) -> str:
+        channel_name = video.channel_title or video.channel_id or "YouTube"
+        prefix = f"YouTube: {channel_name} 新しい動画\n"
+        title = (video.title or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+        if not title:
+            return f"{prefix}{video.url}"
+
+        suffix = f"\n{video.url}"
+        allowed_title = DISCORD_MESSAGE_MAX_LENGTH - len(prefix) - len(suffix)
+        if allowed_title <= 0:
+            return f"{prefix}{video.url}"
+
+        if len(title) > allowed_title:
+            if allowed_title == 1:
+                title = "…"
+            else:
+                title = title[: allowed_title - 1].rstrip() + "…"
+        return f"{prefix}{title}{suffix}"
+
+    async def _sleep_until_next_tick(self) -> None:
+        interval = self.config.interval_seconds
+        now = time.time()
+        sleep_for = interval - (now % interval)
+        if sleep_for < 0.5:
+            sleep_for += interval
+        await asyncio.sleep(sleep_for)

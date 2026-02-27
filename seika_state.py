@@ -45,7 +45,13 @@ def create_runtime_state(config: SeikaConfig) -> RuntimeState:
         starter_recent_topics=defaultdict(
             lambda: deque(maxlen=config.starter_recent_history_size)
         ),
-        feature_paused={"join": False, "starter": False, "x_feed": False, "pixiv_feed": False},
+        feature_paused={
+            "join": False,
+            "starter": False,
+            "x_feed": False,
+            "pixiv_feed": False,
+            "youtube_feed": False,
+        },
         generation_lock=asyncio.Lock(),
         starter_loop_task=None,
     )
