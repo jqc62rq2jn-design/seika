@@ -164,8 +164,13 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `TWITTER_FEED_CHANNEL_ID` または `X_FEED_CHANNEL_ID`
 - 監視先チャンネルは未設定時 `JOIN_TARGET_CHANNEL_ID` を利用
 - `X_FEED_LOCK_PATH` (default: `.x_feed.lock`)
+- `X_LOGIN_USERNAME`（任意）
+- `X_LOGIN_PASSWORD`（任意）
+- `X_LOGIN_EMAIL`（任意: 追加確認画面が出るアカウント向け）
 
 `x_feed.py` 単体起動と `seika.py` 統合起動の二重監視を防ぐため、`X_FEED_LOCK_PATH` のロックファイルで単一起動を強制します。既に他プロセスが保持中なら起動は失敗します。
+
+`/i/flow/login` へ遷移した場合、`X_LOGIN_USERNAME` と `X_LOGIN_PASSWORD` が設定済みなら自動ログインを試行します。未設定または失敗時は従来どおりログインセッション不足としてエラーになります。
 
 ログインセッション事前準備が必要な場合:
 
