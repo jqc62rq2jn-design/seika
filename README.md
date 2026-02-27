@@ -7,6 +7,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `starter`: 無言時間に応じて話題を開始
 - `x_feed`: X(Twitter) の監視通知（`seika.py` 起動時に同時起動）
 - `pixiv_feed`: Pixiv の新規投稿監視通知（`seika.py` 起動時に同時起動）
+- `youtube_feed`: YouTube の新着動画監視通知（`seika.py` 起動時に同時起動）
 - `slash commands`: `/seika status|pause|resume|codex|restart`（運用者ID allowlist 制御）
 - `mention codex`: `@seika <prompt>`（`/seika codex` と同等の実行仕様）
 
@@ -19,7 +20,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 3. `join`
 
 `starter` は定期ループで別途判定されます。  
-`x_feed` / `pixiv_feed` は `on_ready` で起動されます。
+`x_feed` / `pixiv_feed` / `youtube_feed` は `on_ready` で起動されます。
 
 ## Setup
 
@@ -189,6 +190,24 @@ python3 x_feed.py --prepare-login
 - `PIXIV_INCLUDE_MANGA` (default: `true`)
 - `PIXIV_MAX_SCAN_IDS` (default: `120`)
 
+## youtube_feed Env Vars
+
+- `YOUTUBE_FEED_ENABLED` (`true`/`false`, default: `false`)
+- `YOUTUBE_TARGET_CHANNELS`（カンマ区切り）
+  - `https://www.youtube.com/@...` / `https://www.youtube.com/channel/...`
+  - `@handle`
+  - `UC...` 形式の channel ID
+- `YOUTUBE_FEED_CHANNEL_ID`（未指定時は `JOIN_TARGET_CHANNEL_ID`）
+- `YOUTUBE_CHECK_INTERVAL_SECONDS` (default: `300`, min: `60`)
+- `YOUTUBE_MAX_VIDEOS_PER_CHANNEL` (default: `20`)
+- `YOUTUBE_MAX_NOTIFIED_IDS` (default: `500`)
+- `YOUTUBE_RETRY_COUNT` (default: `2`)
+- `YOUTUBE_REQUEST_TIMEOUT_SECONDS` (default: `15`)
+- `YOUTUBE_STATE_PATH` (default: `data/youtube_feed_state.json`)
+- `YOUTUBE_FEED_LOCK_PATH` (default: `data/.youtube_feed.lock`)
+- `YOUTUBE_BOOTSTRAP_SILENT` (default: `true`)
+- `YOUTUBE_SYNC_ON_START_ONLY` (default: `true`)
+
 ## Tests
 
 ```bash
@@ -212,8 +231,8 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 ## Operational Commands
 
 - `/seika status`: 稼働状態と当日トークン使用量
-- `/seika pause <join|starter|x_feed|pixiv_feed>`: 指定機能を停止
-- `/seika resume <join|starter|x_feed|pixiv_feed>`: 指定機能を再開
+- `/seika pause <join|starter|x_feed|pixiv_feed|youtube_feed>`: 指定機能を停止
+- `/seika resume <join|starter|x_feed|pixiv_feed|youtube_feed>`: 指定機能を再開
 - `/seika restart`: 再起動を遅延予約し、再起動後に `[最終報告]` を通知
 - `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（`agent_message` を都度リアルタイム送信、返信内の機密情報は自動マスク）
 - `@seika <prompt>`: 上記 `/seika codex` と同等の実行仕様で起動（後方互換として `@seika codex <prompt>` も可）
@@ -239,6 +258,9 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `pixiv_feed.py`: Pixiv監視ロジック（HTTP取得）
 - `pixiv_feed_service.py`: pixiv_feed 同時起動サービス
 - `pixiv_feed_lock.py`: pixiv_feed ロック
+- `youtube_feed.py`: YouTube監視ロジック（RSS取得）
+- `youtube_feed_service.py`: youtube_feed 同時起動サービス
+- `youtube_feed_lock.py`: youtube_feed ロック
 - `seika_env.py`: 設定ロード
 - `seika_state.py`: ランタイム状態
 - `usage_tracker.py`: 日次トークン使用量管理

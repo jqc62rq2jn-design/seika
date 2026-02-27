@@ -11,6 +11,7 @@ from features.common import BOT_REPLY_WINDOW_SECONDS
 from features.common import summarize_bot_behavior_metrics
 from seika_env import first_env
 from seika_status import detect_x_feed_lock_state
+from seika_status import detect_youtube_feed_lock_state
 
 
 DoctorLevel = str
@@ -137,6 +138,13 @@ def generate_doctor_checks(
         checks.append(DoctorCheck(level, "x_feed.lock", f"{lock_state} path={lock_path}"))
     else:
         checks.append(DoctorCheck("OK", "x_feed.enabled", "x_feed is disabled"))
+
+    if bool(getattr(config, "youtube_feed_enabled", False)):
+        lock_path = Path(first_env("YOUTUBE_FEED_LOCK_PATH", default="data/.youtube_feed.lock"))
+        lock_state = detect_youtube_feed_lock_state(lock_path)
+        checks.append(DoctorCheck("OK", "youtube_feed.lock", f"{lock_state} path={lock_path}"))
+    else:
+        checks.append(DoctorCheck("OK", "youtube_feed.enabled", "youtube_feed is disabled"))
 
     thread_state_dir = Path(config.codex_exec_thread_state_path).expanduser().parent
     if _ensure_dir_writable(thread_state_dir):
