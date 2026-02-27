@@ -99,6 +99,9 @@ class MonitorConfig:
     include_replies: bool
     include_pinned: bool
     use_fxtwitter: bool
+    login_username: str
+    login_password: str
+    login_email: str
     lock_path: Path
 
     @classmethod
@@ -156,6 +159,9 @@ class MonitorConfig:
             include_replies=env_bool("X_INCLUDE_REPLIES", False),
             include_pinned=env_bool("X_INCLUDE_PINNED", False),
             use_fxtwitter=env_bool("X_USE_FXTWITTER", True),
+            login_username=first_env("X_LOGIN_USERNAME", "X_LOGIN_USER"),
+            login_password=first_env("X_LOGIN_PASSWORD", "X_PASSWORD"),
+            login_email=first_env("X_LOGIN_EMAIL"),
             lock_path=Path(first_env("X_FEED_LOCK_PATH", default=".x_feed.lock")),
         )
 
@@ -247,17 +253,35 @@ class JsonStateStore:
 
 
 class XScraper:
-    def __init__(self, context: BrowserContext, timeout_ms: int) -> None:
+    def __init__(
+        self,
+        context: BrowserContext,
+        timeout_ms: int,
+        *,
+        login_username: str = "",
+        login_password: str = "",
+        login_email: str = "",
+    ) -> None:
         self.context = context
         self.timeout_ms = timeout_ms
+        self.login_username = clean_env(login_username)
+        self.login_password = clean_env(login_password)
+        self.login_email = clean_env(login_email)
 
     async def fetch_recent_tweets(self, handle: str, limit: int) -> list[Tweet]:
         page = await self.context.new_page()
         url = f"https://x.com/{handle}"
         try:
             await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
-            if "/i/flow/login" in page.url:
-                raise RuntimeError("X のログインセッションがありません。")
+            if self._is_login_flow_url(page.url):
+                logged_in = await self._try_auto_login(page)
+                if logged_in:
+                    await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+            if self._is_login_flow_url(page.url):
+                raise RuntimeError(
+                    "X のログインセッションがありません。"
+                    "X_LOGIN_USERNAME / X_LOGIN_PASSWORD を設定するか、`python3 x_feed.py --prepare-login` を実行してください。"
+                )
             try:
                 await page.wait_for_selector(
                     "article[data-testid='tweet']",
@@ -278,6 +302,123 @@ class XScraper:
             return tweets
         finally:
             await page.close()
+
+    @staticmethod
+    def _is_login_flow_url(url: str) -> bool:
+        normalized = (url or "").lower()
+        return "/i/flow/login" in normalized or normalized.rstrip("/").endswith("/login")
+
+    async def _try_auto_login(self, page) -> bool:
+        if not self.login_username or not self.login_password:
+            logging.warning(
+                "X ログイン画面を検知しましたが、X_LOGIN_USERNAME / X_LOGIN_PASSWORD が未設定のため自動ログインできません。"
+            )
+            return False
+
+        logging.warning("X ログイン画面を検知したため、自動ログインを試行します。")
+        try:
+            await page.goto(
+                "https://x.com/i/flow/login",
+                wait_until="domcontentloaded",
+                timeout=self.timeout_ms,
+            )
+
+            if not await self._fill_first_visible(
+                page,
+                "input[name='text'], input[autocomplete='username']",
+                self.login_username,
+            ):
+                logging.warning("X 自動ログイン: ユーザー名入力欄を検出できませんでした。")
+                return False
+            if not await self._click_first_visible(
+                page,
+                "button[data-testid='LoginForm_Login_Button'], button:has-text('次へ'), button:has-text('Next'), "
+                "div[role='button']:has-text('次へ'), div[role='button']:has-text('Next')",
+            ):
+                logging.warning("X 自動ログイン: 次へボタンを検出できませんでした。")
+                return False
+            await page.wait_for_timeout(800)
+
+            if not await self._has_visible(page, "input[name='password']"):
+                challenge_value = self.login_email or self.login_username
+                if await self._fill_first_visible(
+                    page,
+                    "input[name='text'], input[autocomplete='username']",
+                    challenge_value,
+                ):
+                    await self._click_first_visible(
+                        page,
+                        "button:has-text('次へ'), button:has-text('Next'), "
+                        "div[role='button']:has-text('次へ'), div[role='button']:has-text('Next')",
+                    )
+                    await page.wait_for_timeout(800)
+
+            if not await self._fill_first_visible(
+                page,
+                "input[name='password']",
+                self.login_password,
+            ):
+                logging.warning("X 自動ログイン: パスワード入力欄を検出できませんでした。")
+                return False
+
+            clicked = await self._click_first_visible(
+                page,
+                "button[data-testid='LoginForm_Login_Button'], button:has-text('ログイン'), button:has-text('Log in'), "
+                "div[role='button']:has-text('ログイン'), div[role='button']:has-text('Log in')",
+            )
+            if not clicked:
+                await page.keyboard.press("Enter")
+
+            await page.wait_for_timeout(1200)
+            with suppress(PlaywrightTimeoutError):
+                await page.wait_for_load_state("domcontentloaded", timeout=self.timeout_ms)
+        except (PlaywrightTimeoutError, PlaywrightError) as exc:
+            logging.warning("X 自動ログインに失敗しました: %s", exc)
+            return False
+
+        if self._is_login_flow_url(page.url):
+            logging.warning("X 自動ログインに失敗しました: ログイン画面から遷移できませんでした。")
+            return False
+
+        logging.info("X 自動ログインに成功しました。")
+        return True
+
+    async def _has_visible(self, page, selector: str, *, timeout_ms: int = 1200) -> bool:
+        locator = page.locator(selector)
+        count = await locator.count()
+        if count == 0:
+            return False
+        with suppress(PlaywrightTimeoutError):
+            await locator.first.wait_for(state="visible", timeout=timeout_ms)
+            return True
+        return False
+
+    async def _fill_first_visible(self, page, selector: str, value: str) -> bool:
+        if not value:
+            return False
+        locator = page.locator(selector)
+        if await locator.count() == 0:
+            return False
+        target = locator.first
+        try:
+            await target.wait_for(state="visible", timeout=min(self.timeout_ms, 5000))
+            await target.click()
+            await target.fill(value)
+            return True
+        except (PlaywrightTimeoutError, PlaywrightError):
+            return False
+
+    async def _click_first_visible(self, page, selector: str) -> bool:
+        locator = page.locator(selector)
+        if await locator.count() == 0:
+            return False
+        target = locator.first
+        try:
+            await target.wait_for(state="visible", timeout=min(self.timeout_ms, 5000))
+            await target.click()
+            return True
+        except (PlaywrightTimeoutError, PlaywrightError):
+            return False
 
     async def _parse_article(self, article) -> Tweet | None:
         status = await self._extract_status(article)
@@ -528,7 +669,13 @@ async def run_bot(config: MonitorConfig) -> None:
                 viewport={"width": 1280, "height": 960},
                 args=build_browser_args(),
             )
-            scraper = XScraper(context, config.navigation_timeout_ms)
+            scraper = XScraper(
+                context,
+                config.navigation_timeout_ms,
+                login_username=config.login_username,
+                login_password=config.login_password,
+                login_email=config.login_email,
+            )
             monitor = XFeedMonitor(client, config, scraper, state_store)
 
             @client.event

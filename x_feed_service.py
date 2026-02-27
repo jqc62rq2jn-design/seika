@@ -44,7 +44,13 @@ class XFeedService:
                 viewport={"width": 1280, "height": 960},
                 args=x_feed_module.build_browser_args(),
             )
-            scraper = x_feed_module.XScraper(self.browser_context, config.navigation_timeout_ms)
+            scraper = x_feed_module.XScraper(
+                self.browser_context,
+                config.navigation_timeout_ms,
+                login_username=getattr(config, "login_username", ""),
+                login_password=getattr(config, "login_password", ""),
+                login_email=getattr(config, "login_email", ""),
+            )
             self.monitor = x_feed_module.XFeedMonitor(
                 self.discord_client,
                 config,

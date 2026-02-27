@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from x_feed_service import XFeedService
 from x_feed_lock import XFeedLockError
@@ -37,6 +37,8 @@ class XFeedServiceTests(unittest.IsolatedAsyncioTestCase):
         fake_manager = FakePlaywrightManager(fake_playwright)
         fake_monitor = SimpleNamespace(start_once=AsyncMock(), stop=AsyncMock())
         fake_state_store = SimpleNamespace(save=lambda force=False: None)
+        fake_scraper = SimpleNamespace()
+        fake_scraper_factory = Mock(return_value=fake_scraper)
         fake_config = SimpleNamespace(
             state_path="x_feed_state.json",
             max_notified_ids=100,
@@ -46,12 +48,15 @@ class XFeedServiceTests(unittest.IsolatedAsyncioTestCase):
             target_accounts=["a", "b"],
             interval_seconds=60,
             lock_path=".x_feed.lock",
+            login_username="user@example.com",
+            login_password="secret",
+            login_email="user@example.com",
         )
 
         fake_module = SimpleNamespace(
             MonitorConfig=SimpleNamespace(from_env=lambda: fake_config),
             JsonStateStore=lambda path, limit: fake_state_store,
-            XScraper=lambda context, timeout: SimpleNamespace(),
+            XScraper=fake_scraper_factory,
             XFeedMonitor=lambda client, config, scraper, state_store: fake_monitor,
             async_playwright=lambda: fake_manager,
             build_browser_args=lambda: ["--no-sandbox"],
@@ -63,6 +68,13 @@ class XFeedServiceTests(unittest.IsolatedAsyncioTestCase):
                 await service.start()
 
         self.assertTrue(service.started)
+        fake_scraper_factory.assert_called_once_with(
+            fake_context,
+            10000,
+            login_username="user@example.com",
+            login_password="secret",
+            login_email="user@example.com",
+        )
         fake_monitor.start_once.assert_awaited_once()
 
         await service.stop()
