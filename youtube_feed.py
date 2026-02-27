@@ -618,12 +618,16 @@ class YouTubeFeedMonitor:
         if stream_source:
             videos_to_notify = []
             ignored_ids: list[str] = []
+            waiting_upcoming = 0
             waiting_live = 0
             unresolved = 0
             for video in new_videos:
                 stage = await self._fetch_video_stage_with_retry(source, video.video_id)
-                if stage in {YOUTUBE_VIDEO_STAGE_UPCOMING, YOUTUBE_VIDEO_STAGE_ARCHIVED}:
+                if stage == YOUTUBE_VIDEO_STAGE_ARCHIVED:
                     videos_to_notify.append(video)
+                    continue
+                if stage == YOUTUBE_VIDEO_STAGE_UPCOMING:
+                    waiting_upcoming += 1
                     continue
                 if stage == YOUTUBE_VIDEO_STAGE_REGULAR:
                     ignored_ids.append(video.video_id)
@@ -636,11 +640,12 @@ class YouTubeFeedMonitor:
             for video_id in ignored_ids:
                 self.state_store.add_notified(channel_id, video_id)
 
-            if ignored_ids or waiting_live or unresolved:
+            if ignored_ids or waiting_upcoming or waiting_live or unresolved:
                 logging.info(
-                    "youtube channel=%s streams判定: 通知対象=%d, ライブ継続=%d, 非配信=%d, 判定失敗=%d",
+                    "youtube channel=%s streams判定: 通知対象=%d, 公開待ち=%d, ライブ継続=%d, 非配信=%d, 判定失敗=%d",
                     channel_id,
                     len(videos_to_notify),
+                    waiting_upcoming,
                     waiting_live,
                     len(ignored_ids),
                     unresolved,
