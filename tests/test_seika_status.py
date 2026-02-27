@@ -10,6 +10,7 @@ from seika_status import (
     build_status_lines,
     detect_pixiv_feed_lock_state,
     detect_x_feed_lock_state,
+    detect_youtube_feed_lock_state,
     summarize_ids,
 )
 
@@ -39,6 +40,7 @@ class SeikaStatusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             lock_path = Path(tmp_dir) / ".x_feed.lock"
             pixiv_lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
+            youtube_lock_path = Path(tmp_dir) / ".youtube_feed.lock"
             lines = build_status_lines(
                 join_state="running",
                 starter_state="paused",
@@ -48,6 +50,9 @@ class SeikaStatusTests(unittest.TestCase):
                 pixiv_feed_state="running",
                 pixiv_feed_started=False,
                 pixiv_feed_enabled=True,
+                youtube_feed_state="running",
+                youtube_feed_started=False,
+                youtube_feed_enabled=True,
                 tokens_today=100,
                 token_budget=1200,
                 operator_user_ids={3, 1},
@@ -60,6 +65,7 @@ class SeikaStatusTests(unittest.TestCase):
                 starter_check_interval_seconds=60,
                 x_feed_lock_path=lock_path,
                 pixiv_feed_lock_path=pixiv_lock_path,
+                youtube_feed_lock_path=youtube_lock_path,
                 verbose=True,
             )
         text = "\n".join(lines)
@@ -68,12 +74,14 @@ class SeikaStatusTests(unittest.TestCase):
         self.assertIn("starter_check_interval: 60s", text)
         self.assertIn("x_feed_lock_path:", text)
         self.assertIn("pixiv_feed_lock_path:", text)
+        self.assertIn("youtube_feed_lock_path:", text)
         self.assertIn("operators_verbose: 1,3", text)
 
     def test_build_status_lines_marks_pixiv_lock_disabled_when_feature_disabled(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             lock_path = Path(tmp_dir) / ".x_feed.lock"
             pixiv_lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
+            youtube_lock_path = Path(tmp_dir) / ".youtube_feed.lock"
             lines = build_status_lines(
                 join_state="running",
                 starter_state="running",
@@ -83,6 +91,9 @@ class SeikaStatusTests(unittest.TestCase):
                 pixiv_feed_state="running",
                 pixiv_feed_started=False,
                 pixiv_feed_enabled=False,
+                youtube_feed_state="running",
+                youtube_feed_started=False,
+                youtube_feed_enabled=False,
                 tokens_today=0,
                 token_budget=1200,
                 operator_user_ids={1},
@@ -95,10 +106,17 @@ class SeikaStatusTests(unittest.TestCase):
                 starter_check_interval_seconds=60,
                 x_feed_lock_path=lock_path,
                 pixiv_feed_lock_path=pixiv_lock_path,
+                youtube_feed_lock_path=youtube_lock_path,
                 verbose=False,
             )
         text = "\n".join(lines)
         self.assertIn("pixiv_feed_lock: disabled", text)
+        self.assertIn("youtube_feed_lock: disabled", text)
+
+    def test_detect_youtube_feed_lock_state_reports_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lock_path = Path(tmp_dir) / ".youtube_feed.lock"
+            self.assertEqual(detect_youtube_feed_lock_state(lock_path), "absent")
 
     def test_build_behavior_metric_lines_formats_summary_and_verbose(self) -> None:
         summary = BotBehaviorMetricsSummary(

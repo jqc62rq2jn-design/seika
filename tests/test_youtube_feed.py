@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from youtube_feed import (
+    JsonStateStore,
+    extract_channel_id_from_html,
+    parse_feed_videos,
+    parse_target_channels,
+)
+
+
+class YouTubeFeedParsingTests(unittest.TestCase):
+    def test_parse_target_channels_normalizes_inputs(self) -> None:
+        raw = " @TodorokiHajime , UC1234567890123456789012 , https://www.youtube.com/@TodorokiHajime/streams "
+        channels = parse_target_channels(raw)
+        self.assertEqual(
+            channels,
+            [
+                "https://www.youtube.com/@TodorokiHajime",
+                "UC1234567890123456789012",
+                "https://www.youtube.com/@TodorokiHajime/streams",
+            ],
+        )
+
+    def test_extract_channel_id_from_html_prefers_canonical(self) -> None:
+        html = """
+        <html>
+          <head>
+            <link rel="canonical" href="https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv">
+            <meta itemprop="channelId" content="UCzzzzzzzzzzzzzzzzzzzzzz">
+          </head>
+        </html>
+        """
+        channel_id = extract_channel_id_from_html(html)
+        self.assertEqual(channel_id, "UCabcdefghijklmnopqrstuv")
+
+    def test_parse_feed_videos_sorts_and_limits(self) -> None:
+        xml_text = """
+        <feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+          <entry>
+            <yt:videoId>old123</yt:videoId>
+            <title>older</title>
+            <link rel="alternate" href="https://www.youtube.com/watch?v=old123" />
+            <published>2025-01-01T00:00:00+00:00</published>
+            <author><name>channel-a</name></author>
+          </entry>
+          <entry>
+            <yt:videoId>new456</yt:videoId>
+            <title>newer</title>
+            <link rel="alternate" href="https://www.youtube.com/watch?v=new456" />
+            <published>2025-01-02T00:00:00+00:00</published>
+            <author><name>channel-a</name></author>
+          </entry>
+        </feed>
+        """
+        videos = parse_feed_videos(
+            xml_text,
+            channel_id="UCabcdefghijklmnopqrstuv",
+            limit=1,
+        )
+        self.assertEqual(len(videos), 1)
+        self.assertEqual(videos[0].video_id, "new456")
+        self.assertEqual(videos[0].url, "https://www.youtube.com/watch?v=new456")
+
+
+class YouTubeFeedStateTests(unittest.TestCase):
+    def test_state_store_trims_notified_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "youtube_state.json"
+            store = JsonStateStore(state_path, max_notified_ids=2)
+            store.add_notified("UCabcdefghijklmnopqrstuv", "a")
+            store.add_notified("UCabcdefghijklmnopqrstuv", "b")
+            store.add_notified("UCabcdefghijklmnopqrstuv", "c")
+            channel = store.ensure_channel("UCabcdefghijklmnopqrstuv")
+            self.assertEqual(channel["notified_ids"], ["b", "c"])
