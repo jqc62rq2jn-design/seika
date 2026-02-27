@@ -317,15 +317,17 @@ class XScraper:
 
         logging.warning("X ログイン画面を検知したため、自動ログインを試行します。")
         try:
-            await page.goto(
-                "https://x.com/i/flow/login",
-                wait_until="domcontentloaded",
-                timeout=self.timeout_ms,
-            )
+            if not self._is_login_flow_url(page.url):
+                await page.goto(
+                    "https://x.com/i/flow/login",
+                    wait_until="domcontentloaded",
+                    timeout=self.timeout_ms,
+                )
 
             if not await self._fill_first_visible(
                 page,
-                "input[name='text'], input[autocomplete='username']",
+                "input[name='text'], input[autocomplete='username'], input[autocomplete='email'], "
+                "input[data-testid='ocfEnterTextTextInput'], input[inputmode='text']",
                 self.login_username,
             ):
                 logging.warning("X 自動ログイン: ユーザー名入力欄を検出できませんでした。")
@@ -333,17 +335,22 @@ class XScraper:
             if not await self._click_first_visible(
                 page,
                 "button[data-testid='LoginForm_Login_Button'], button:has-text('次へ'), button:has-text('Next'), "
-                "div[role='button']:has-text('次へ'), div[role='button']:has-text('Next')",
+                "div[role='button']:has-text('次へ'), div[role='button']:has-text('Next'), "
+                "button:has-text('Sign in'), div[role='button']:has-text('Sign in')",
             ):
                 logging.warning("X 自動ログイン: 次へボタンを検出できませんでした。")
                 return False
             await page.wait_for_timeout(800)
 
-            if not await self._has_visible(page, "input[name='password']"):
+            if not await self._has_visible(
+                page,
+                "input[name='password'], input[type='password'], input[autocomplete='current-password']",
+            ):
                 challenge_value = self.login_email or self.login_username
                 if await self._fill_first_visible(
                     page,
-                    "input[name='text'], input[autocomplete='username']",
+                    "input[name='text'], input[autocomplete='username'], input[autocomplete='email'], "
+                    "input[data-testid='ocfEnterTextTextInput'], input[inputmode='text']",
                     challenge_value,
                 ):
                     await self._click_first_visible(
@@ -355,7 +362,7 @@ class XScraper:
 
             if not await self._fill_first_visible(
                 page,
-                "input[name='password']",
+                "input[name='password'], input[type='password'], input[autocomplete='current-password']",
                 self.login_password,
             ):
                 logging.warning("X 自動ログイン: パスワード入力欄を検出できませんでした。")
@@ -383,25 +390,40 @@ class XScraper:
         logging.info("X 自動ログインに成功しました。")
         return True
 
-    async def _has_visible(self, page, selector: str, *, timeout_ms: int = 1200) -> bool:
+    async def _find_visible_target(self, page, selector: str, *, timeout_ms: int):
         locator = page.locator(selector)
         count = await locator.count()
-        if count == 0:
-            return False
-        with suppress(PlaywrightTimeoutError):
-            await locator.first.wait_for(state="visible", timeout=timeout_ms)
-            return True
-        return False
+        if count <= 0:
+            return None
+        max_candidates = min(count, 12)
+        timeout = max(200, timeout_ms)
+        deadline = time.monotonic() + (timeout / 1000.0)
+        while time.monotonic() < deadline:
+            for index in range(max_candidates):
+                target = locator.nth(index)
+                try:
+                    if await target.is_visible():
+                        return target
+                except PlaywrightError:
+                    continue
+            await page.wait_for_timeout(120)
+        return None
+
+    async def _has_visible(self, page, selector: str, *, timeout_ms: int = 1200) -> bool:
+        target = await self._find_visible_target(page, selector, timeout_ms=timeout_ms)
+        return target is not None
 
     async def _fill_first_visible(self, page, selector: str, value: str) -> bool:
         if not value:
             return False
-        locator = page.locator(selector)
-        if await locator.count() == 0:
+        target = await self._find_visible_target(
+            page,
+            selector,
+            timeout_ms=min(self.timeout_ms, 6000),
+        )
+        if target is None:
             return False
-        target = locator.first
         try:
-            await target.wait_for(state="visible", timeout=min(self.timeout_ms, 5000))
             await target.click()
             await target.fill(value)
             return True
@@ -409,12 +431,14 @@ class XScraper:
             return False
 
     async def _click_first_visible(self, page, selector: str) -> bool:
-        locator = page.locator(selector)
-        if await locator.count() == 0:
+        target = await self._find_visible_target(
+            page,
+            selector,
+            timeout_ms=min(self.timeout_ms, 6000),
+        )
+        if target is None:
             return False
-        target = locator.first
         try:
-            await target.wait_for(state="visible", timeout=min(self.timeout_ms, 5000))
             await target.click()
             return True
         except (PlaywrightTimeoutError, PlaywrightError):
