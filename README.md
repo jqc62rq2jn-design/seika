@@ -149,7 +149,7 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `SEIKA_YEAR_PROGRESS_ENABLED` (`true`/`false`, default: `true`)
 - `SEIKA_YEAR_PROGRESS_CHANNEL_ID`（任意。未指定時は `JOIN_TARGET_CHANNEL_ID(S)` を利用）
 - `SEIKA_YEAR_PROGRESS_CHANNEL_IDS`（任意。カンマ区切り）
-- `SEIKA_YEAR_PROGRESS_CHECK_INTERVAL_SECONDS` (default: `3600`, min: `60`)
+- `SEIKA_YEAR_PROGRESS_CHECK_INTERVAL_SECONDS` (default: `3600`, min: `60`, ローカル時刻境界に揃えて判定)
 - `SEIKA_YEAR_PROGRESS_TIMEZONE` (default: `Asia/Tokyo`)
 - `SEIKA_YEAR_PROGRESS_STATE_PATH` (default: `data/year_progress_state.json`)
 - `SEIKA_CODEX_WORKER_ENABLED` (`true`/`false`, default: `true`)

@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from year_progress_service import (
     YearProgressService,
     build_year_progress_message,
+    compute_next_aligned_check_time,
     compute_year_progress_snapshot,
 )
 
@@ -55,6 +56,22 @@ class YearProgressServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(message.endswith("だなも。"))
         self.assertIn("2026年", message)
+
+    def test_compute_next_aligned_check_time_aligns_to_top_of_hour(self) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        now = dt.datetime(2026, 3, 2, 5, 45, 12, tzinfo=tz)
+
+        next_check = compute_next_aligned_check_time(now, 3600)
+
+        self.assertEqual(next_check, dt.datetime(2026, 3, 2, 6, 0, 0, tzinfo=tz))
+
+    def test_compute_next_aligned_check_time_moves_to_next_hour_on_boundary(self) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        now = dt.datetime(2026, 3, 2, 5, 0, 0, tzinfo=tz)
+
+        next_check = compute_next_aligned_check_time(now, 3600)
+
+        self.assertEqual(next_check, dt.datetime(2026, 3, 2, 6, 0, 0, tzinfo=tz))
 
     async def test_check_and_notify_sends_once_per_milestone(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
