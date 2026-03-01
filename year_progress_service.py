@@ -5,7 +5,7 @@ import contextlib
 import json
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -39,6 +39,17 @@ def build_year_progress_message(snapshot: YearProgressSnapshot) -> str:
     return f"{snapshot.year}年はもう{snapshot.milestone_percent}%終わったのだなも。"
 
 
+def compute_next_aligned_check_time(now: datetime, interval_seconds: int) -> datetime:
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+
+    interval_seconds = max(60, interval_seconds)
+    day_start = datetime(now.year, now.month, now.day, tzinfo=now.tzinfo)
+    elapsed_seconds = max(0.0, (now - day_start).total_seconds())
+    next_offset_seconds = (int(elapsed_seconds) // interval_seconds + 1) * interval_seconds
+    return day_start + timedelta(seconds=next_offset_seconds)
+
+
 class YearProgressService:
     def __init__(
         self,
@@ -67,14 +78,15 @@ class YearProgressService:
         if self.started:
             return
 
-        await self.check_and_notify()
         self.task = asyncio.create_task(self._run_loop(), name="seika-year-progress-loop")
         self.started = True
+        next_check = compute_next_aligned_check_time(self._local_now(), self.interval_seconds)
         self.logger.info(
-            "[year_progress] started channels=%s timezone=%s interval=%ss state_path=%s",
+            "[year_progress] started channels=%s timezone=%s interval=%ss next_check=%s state_path=%s",
             ",".join(str(channel_id) for channel_id in self.channel_ids) or "none",
             self.timezone_name,
             self.interval_seconds,
+            next_check.isoformat(),
             self.state_path,
         )
 
@@ -89,9 +101,11 @@ class YearProgressService:
 
     async def _run_loop(self) -> None:
         while True:
-            await asyncio.sleep(self.interval_seconds)
+            now = self._local_now()
+            next_check = compute_next_aligned_check_time(now, self.interval_seconds)
+            await asyncio.sleep(max(0.0, (next_check - now).total_seconds()))
             try:
-                await self.check_and_notify()
+                await self.check_and_notify(now=next_check)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -144,6 +158,9 @@ class YearProgressService:
             sent_count,
         )
         return True
+
+    def _local_now(self) -> datetime:
+        return datetime.now(ZoneInfo(self.timezone_name))
 
     def _load_state(self) -> dict[str, int]:
         try:
