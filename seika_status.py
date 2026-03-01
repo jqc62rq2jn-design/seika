@@ -94,6 +94,11 @@ def build_status_lines(
     *,
     join_state: str,
     starter_state: str,
+    year_progress_state: str,
+    year_progress_started: bool,
+    year_progress_enabled: bool,
+    year_progress_timezone: str,
+    year_progress_check_interval_seconds: int,
     x_feed_state: str,
     x_feed_started: bool,
     x_feed_enabled: bool,
@@ -135,6 +140,11 @@ def build_status_lines(
     lines = [
         f"join: {join_state}",
         f"starter: {starter_state}",
+        (
+            "year_progress: "
+            f"{year_progress_state} (started={year_progress_started}, enabled={year_progress_enabled}, "
+            f"tz={year_progress_timezone}, check={year_progress_check_interval_seconds}s)"
+        ),
         f"x_feed: {x_feed_state} (started={x_feed_started}, enabled={x_feed_enabled})",
         f"pixiv_feed: {pixiv_feed_state} (started={pixiv_feed_started}, enabled={pixiv_feed_enabled})",
         f"youtube_feed: {youtube_feed_state} (started={youtube_feed_started}, enabled={youtube_feed_enabled})",
