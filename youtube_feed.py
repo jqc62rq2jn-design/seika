@@ -44,6 +44,11 @@ YOUTUBE_VIDEO_STAGE_LIVE = "live"
 YOUTUBE_VIDEO_STAGE_ARCHIVED = "archived"
 YOUTUBE_VIDEO_STAGE_REGULAR = "regular"
 YOUTUBE_VIDEO_STAGE_UNKNOWN = "unknown"
+ARCHIVED_LIVE_TEXT_RE = re.compile(r"(ライブ配信|streamed live)", re.IGNORECASE)
+ARCHIVED_LIVE_HTML_RE = re.compile(
+    r'"(?:publishDate|dateText)"\s*:\s*\{\s*"simpleText"\s*:\s*"[^"]*(?:ライブ配信|Streamed live)[^"]*"',
+    re.IGNORECASE,
+)
 
 
 def clean_env(raw: str | None) -> str:
@@ -235,8 +240,21 @@ def parse_video_stage_from_watch_html(html: str) -> str:
     is_live_now = bool(live_broadcast.get("isLiveNow"))
     start_timestamp = str(live_broadcast.get("startTimestamp") or "").strip()
     end_timestamp = str(live_broadcast.get("endTimestamp") or "").strip()
+    archived_live_text = False
+
+    for key in ("publishDate", "dateText"):
+        value = player_microformat.get(key)
+        if isinstance(value, dict):
+            simple_text = str(value.get("simpleText") or "").strip()
+            if simple_text and ARCHIVED_LIVE_TEXT_RE.search(simple_text):
+                archived_live_text = True
+                break
+    if not archived_live_text and ARCHIVED_LIVE_HTML_RE.search(html):
+        archived_live_text = True
 
     if not is_live_content:
+        if archived_live_text:
+            return YOUTUBE_VIDEO_STAGE_ARCHIVED
         return YOUTUBE_VIDEO_STAGE_REGULAR
     if is_upcoming:
         return YOUTUBE_VIDEO_STAGE_UPCOMING

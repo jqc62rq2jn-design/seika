@@ -127,11 +127,46 @@ class YouTubeFeedParsingTests(unittest.TestCase):
             }
             """
         )
+        archived_without_live_flag_html = render_player_response(
+            """
+            {
+              "videoDetails": {"isLiveContent": false},
+              "microformat": {
+                "playerMicroformatRenderer": {
+                  "publishDate": {"simpleText": "4 時間前にライブ配信"}
+                }
+              },
+              "playabilityStatus": {"status": "OK"}
+            }
+            """
+        )
 
         self.assertEqual(parse_video_stage_from_watch_html(upcoming_html), "upcoming")
         self.assertEqual(parse_video_stage_from_watch_html(archived_html), "archived")
         self.assertEqual(parse_video_stage_from_watch_html(live_html), "live")
         self.assertEqual(parse_video_stage_from_watch_html(regular_html), "regular")
+        self.assertEqual(
+            parse_video_stage_from_watch_html(archived_without_live_flag_html),
+            "archived",
+        )
+
+    def test_parse_video_stage_from_watch_html_detects_archived_from_html_fallback(self) -> None:
+        html = """
+        <html>
+          <script>
+            var ytInitialPlayerResponse = {
+              "videoDetails": {"isLiveContent": false},
+              "playabilityStatus": {"status": "OK"}
+            };
+          </script>
+          <script>
+            var ytInitialData = {
+              "dateText": {"simpleText": "4 時間前にライブ配信"}
+            };
+          </script>
+        </html>
+        """
+        self.assertEqual(parse_video_stage_from_watch_html(html), "archived")
 
 
 class YouTubeFeedStateTests(unittest.TestCase):
