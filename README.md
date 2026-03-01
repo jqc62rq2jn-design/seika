@@ -5,6 +5,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `link_translation`: Apple Music <-> Spotify リンク変換（通常投稿）
 - `join`: 会話に低頻度で参加
 - `starter`: 無言時間に応じて話題を開始
+- `year_progress`: 1年の経過率を 5% 刻みで通知
 - `x_feed`: X(Twitter) の監視通知（`seika.py` 起動時に同時起動）
 - `pixiv_feed`: Pixiv の新規投稿監視通知（`seika.py` 起動時に同時起動）
 - `youtube_feed`: YouTube の新着動画監視通知（`seika.py` 起動時に同時起動）
@@ -145,6 +146,12 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `SEIKA_CODEX_EXEC_MAX_REPLY_CHARS` (default: `1800`, max: `1900`)
 - `SEIKA_CODEX_EXEC_PUBLIC` (`true`/`false`, default: `true`)
 - `SEIKA_CODEX_EXEC_THREAD_STATE_PATH` (default: `data/codex_exec_threads.json`)
+- `SEIKA_YEAR_PROGRESS_ENABLED` (`true`/`false`, default: `true`)
+- `SEIKA_YEAR_PROGRESS_CHANNEL_ID`（任意。未指定時は `JOIN_TARGET_CHANNEL_ID(S)` を利用）
+- `SEIKA_YEAR_PROGRESS_CHANNEL_IDS`（任意。カンマ区切り）
+- `SEIKA_YEAR_PROGRESS_CHECK_INTERVAL_SECONDS` (default: `3600`, min: `60`)
+- `SEIKA_YEAR_PROGRESS_TIMEZONE` (default: `Asia/Tokyo`)
+- `SEIKA_YEAR_PROGRESS_STATE_PATH` (default: `data/year_progress_state.json`)
 - `SEIKA_CODEX_WORKER_ENABLED` (`true`/`false`, default: `true`)
 - `SEIKA_CODEX_JOB_QUEUE_PATH` (default: `data/codex_jobs.sqlite3`)
 - `SEIKA_CODEX_WORKER_STALE_SECONDS` (default: `120`)
@@ -239,8 +246,8 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 ## Operational Commands
 
 - `/seika status`: 稼働状態と当日トークン使用量
-- `/seika pause <join|starter|x_feed|pixiv_feed|youtube_feed>`: 指定機能を停止
-- `/seika resume <join|starter|x_feed|pixiv_feed|youtube_feed>`: 指定機能を再開
+- `/seika pause <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed>`: 指定機能を停止
+- `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed>`: 指定機能を再開
 - `/seika restart`: 再起動を遅延予約し、再起動後に `[最終報告]` を通知
 - `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（`agent_message` を都度リアルタイム送信、返信内の機密情報は自動マスク）
 - `@seika <prompt>`: 上記 `/seika codex` と同等の実行仕様で起動（後方互換として `@seika codex <prompt>` も可）
