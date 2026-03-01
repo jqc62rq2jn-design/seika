@@ -164,6 +164,11 @@ class SeikaConfig:
     codex_exec_max_reply_chars: int
     codex_exec_public: bool
     codex_exec_thread_state_path: str
+    year_progress_enabled: bool
+    year_progress_channel_ids: set[int]
+    year_progress_check_interval_seconds: int
+    year_progress_timezone: str
+    year_progress_state_path: str
     x_feed_enabled: bool
     pixiv_feed_enabled: bool
     youtube_feed_enabled: bool
@@ -202,6 +207,7 @@ def load_config() -> SeikaConfig:
         "SEIKA_CODEX_EXEC_THREAD_STATE_PATH",
         default="data/codex_exec_threads.json",
     )
+    year_progress_enabled = env_bool("SEIKA_YEAR_PROGRESS_ENABLED", True)
 
     target_guild_id = env_int("JOIN_TARGET_GUILD_ID", 0)
     common_channel_id = env_int("JOIN_TARGET_CHANNEL_ID", 0)
@@ -212,6 +218,23 @@ def load_config() -> SeikaConfig:
     target_channel_ids.update(env_csv_ints("JOIN_TARGET_CHANNEL_IDS"))
     if not target_channel_ids and fallback_channel_id:
         target_channel_ids.add(fallback_channel_id)
+    year_progress_channel_ids = set()
+    year_progress_common_channel_id = env_int("SEIKA_YEAR_PROGRESS_CHANNEL_ID", 0)
+    if year_progress_common_channel_id:
+        year_progress_channel_ids.add(year_progress_common_channel_id)
+    year_progress_channel_ids.update(env_csv_ints("SEIKA_YEAR_PROGRESS_CHANNEL_IDS"))
+    if not year_progress_channel_ids:
+        year_progress_channel_ids = set(target_channel_ids)
+    year_progress_check_interval_seconds = env_int(
+        "SEIKA_YEAR_PROGRESS_CHECK_INTERVAL_SECONDS",
+        3600,
+        minimum=60,
+    )
+    year_progress_timezone = first_env("SEIKA_YEAR_PROGRESS_TIMEZONE", default="Asia/Tokyo")
+    year_progress_state_path = first_env(
+        "SEIKA_YEAR_PROGRESS_STATE_PATH",
+        default="data/year_progress_state.json",
+    )
 
     join_delay_min_seconds = max(0.0, env_float("JOIN_DELAY_MIN_SECONDS", 8.0))
     join_delay_max_seconds = max(join_delay_min_seconds, env_float("JOIN_DELAY_MAX_SECONDS", 45.0))
@@ -341,6 +364,11 @@ def load_config() -> SeikaConfig:
         codex_exec_max_reply_chars=codex_exec_max_reply_chars,
         codex_exec_public=codex_exec_public,
         codex_exec_thread_state_path=codex_exec_thread_state_path,
+        year_progress_enabled=year_progress_enabled,
+        year_progress_channel_ids=year_progress_channel_ids,
+        year_progress_check_interval_seconds=year_progress_check_interval_seconds,
+        year_progress_timezone=year_progress_timezone,
+        year_progress_state_path=year_progress_state_path,
         x_feed_enabled=env_bool("X_FEED_ENABLED", True),
         pixiv_feed_enabled=env_bool("PIXIV_FEED_ENABLED", True),
         youtube_feed_enabled=env_bool("YOUTUBE_FEED_ENABLED", False),

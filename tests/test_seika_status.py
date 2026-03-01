@@ -44,6 +44,11 @@ class SeikaStatusTests(unittest.TestCase):
             lines = build_status_lines(
                 join_state="running",
                 starter_state="paused",
+                year_progress_state="running",
+                year_progress_started=True,
+                year_progress_enabled=True,
+                year_progress_timezone="Asia/Tokyo",
+                year_progress_check_interval_seconds=3600,
                 x_feed_state="running",
                 x_feed_started=True,
                 x_feed_enabled=True,
@@ -70,6 +75,10 @@ class SeikaStatusTests(unittest.TestCase):
             )
         text = "\n".join(lines)
         self.assertIn("channels: 2 [10,20]", text)
+        self.assertIn(
+            "year_progress: running (started=True, enabled=True, tz=Asia/Tokyo, check=3600s)",
+            text,
+        )
         self.assertIn("codex: enabled=True public=False sandbox=workspace-write timeout=120s", text)
         self.assertIn("starter_check_interval: 60s", text)
         self.assertIn("x_feed_lock_path:", text)
@@ -85,6 +94,11 @@ class SeikaStatusTests(unittest.TestCase):
             lines = build_status_lines(
                 join_state="running",
                 starter_state="running",
+                year_progress_state="paused",
+                year_progress_started=False,
+                year_progress_enabled=True,
+                year_progress_timezone="Asia/Tokyo",
+                year_progress_check_interval_seconds=3600,
                 x_feed_state="running",
                 x_feed_started=True,
                 x_feed_enabled=True,

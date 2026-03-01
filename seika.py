@@ -41,6 +41,7 @@ from usage_tracker import UsageTracker
 from x_feed_service import XFeedService
 from pixiv_feed_service import PixivFeedService
 from youtube_feed_service import YouTubeFeedService
+from year_progress_service import YearProgressService
 
 logging.basicConfig(
     level=logging.INFO,
@@ -94,6 +95,14 @@ pixiv_feed_service = PixivFeedService(discord_client=client, enabled=config.pixi
 youtube_feed_service = YouTubeFeedService(
     discord_client=client,
     enabled=config.youtube_feed_enabled,
+)
+year_progress_service = YearProgressService(
+    discord_client=client,
+    enabled=config.year_progress_enabled,
+    channel_ids=config.year_progress_channel_ids,
+    timezone_name=config.year_progress_timezone,
+    interval_seconds=config.year_progress_check_interval_seconds,
+    state_path=config.year_progress_state_path,
 )
 codex_exec_config = CodexExecConfig(
     workspace=config.codex_exec_workspace,
@@ -634,6 +643,8 @@ async def _handle_mention_codex_message(message: discord.Message) -> bool:
 
 async def _pause_feature(feature: str) -> None:
     state.feature_paused[feature] = True
+    if feature == "year_progress":
+        await year_progress_service.stop()
     if feature == "x_feed":
         await x_feed_service.stop()
     if feature == "pixiv_feed":
@@ -644,6 +655,8 @@ async def _pause_feature(feature: str) -> None:
 
 async def _resume_feature(feature: str) -> None:
     state.feature_paused[feature] = False
+    if feature == "year_progress":
+        await year_progress_service.start()
     if feature == "x_feed":
         await x_feed_service.start()
     if feature == "pixiv_feed":
@@ -664,6 +677,11 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
     status_lines = build_status_lines(
         join_state=_feature_state_text("join"),
         starter_state=_feature_state_text("starter"),
+        year_progress_state=_feature_state_text("year_progress"),
+        year_progress_started=year_progress_service.started,
+        year_progress_enabled=config.year_progress_enabled,
+        year_progress_timezone=config.year_progress_timezone,
+        year_progress_check_interval_seconds=config.year_progress_check_interval_seconds,
         x_feed_state=_feature_state_text("x_feed"),
         x_feed_started=x_feed_service.started,
         x_feed_enabled=config.x_feed_enabled,
@@ -696,7 +714,7 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
     await interaction.response.send_message("\n".join(status_lines), ephemeral=False)
 
 
-FeatureName = Literal["join", "starter", "x_feed", "pixiv_feed", "youtube_feed"]
+FeatureName = Literal["join", "starter", "year_progress", "x_feed", "pixiv_feed", "youtube_feed"]
 
 
 @seika_group.command(name="pause", description="機能を一時停止")
@@ -1129,6 +1147,16 @@ async def _start_leader_runtime() -> None:
     if state.starter_loop_task is None or state.starter_loop_task.done():
         state.starter_loop_task = asyncio.create_task(starter_loop(), name="seika-starter-loop")
 
+    if state.feature_paused.get("year_progress", False):
+        logger.info("[year_progress] startup skipped because paused")
+    elif not year_progress_service.started:
+        try:
+            await year_progress_service.start()
+        except Exception:
+            logger.exception("[boot] year_progress startup failed; shutting down")
+            await client.close()
+            return
+
     if state.feature_paused.get("x_feed", False):
         logger.info("[x_feed] startup skipped because paused")
     elif not x_feed_service.started:
@@ -1235,6 +1263,14 @@ async def on_ready() -> None:
         config.starter_generation_attempts,
         config.starter_check_interval_seconds,
     )
+    logger.info(
+        "[year_progress] config enabled=%s channels=%s timezone=%s check=%ss state_path=%s",
+        config.year_progress_enabled,
+        sorted(config.year_progress_channel_ids) if config.year_progress_channel_ids else "ALL",
+        config.year_progress_timezone,
+        config.year_progress_check_interval_seconds,
+        config.year_progress_state_path,
+    )
     logger.info("[command] operators=%s", sorted(config.operator_user_ids))
     logger.info(
         "[command] codex enabled=%s workspace=%s sandbox=%s timeout=%ss thread_state_path=%s",
@@ -1282,7 +1318,7 @@ async def on_ready() -> None:
     if not leader_controller.is_leader:
         if codex_worker_enabled:
             logger.info("[codex_worker] standby instance: worker startup skipped")
-        logger.info("[leader] standby instance: starter/x_feed/pixiv_feed/youtube_feed startup skipped")
+        logger.info("[leader] standby instance: starter/year_progress/x_feed/pixiv_feed/youtube_feed startup skipped")
         if not leader_eligible:
             logger.info("[leader] promotion disabled for role=%s", instance_role)
             return
@@ -1313,6 +1349,7 @@ async def shutdown() -> None:
             await task
         except asyncio.CancelledError:
             pass
+    await year_progress_service.stop()
     await x_feed_service.stop()
     await pixiv_feed_service.stop()
     await youtube_feed_service.stop()

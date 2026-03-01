@@ -48,6 +48,7 @@ def create_runtime_state(config: SeikaConfig) -> RuntimeState:
         feature_paused={
             "join": False,
             "starter": False,
+            "year_progress": False,
             "x_feed": False,
             "pixiv_feed": False,
             "youtube_feed": False,
