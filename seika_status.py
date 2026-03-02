@@ -45,6 +45,10 @@ def detect_youtube_feed_lock_state(lock_path: Path) -> str:
     return _detect_lock_state(lock_path)
 
 
+def detect_apple_newsroom_feed_lock_state(lock_path: Path) -> str:
+    return _detect_lock_state(lock_path)
+
+
 def _format_ratio(value: float | None) -> str:
     if value is None:
         return "n/a"
@@ -108,6 +112,9 @@ def build_status_lines(
     youtube_feed_state: str,
     youtube_feed_started: bool,
     youtube_feed_enabled: bool,
+    apple_newsroom_feed_state: str,
+    apple_newsroom_feed_started: bool,
+    apple_newsroom_feed_enabled: bool,
     tokens_today: int,
     token_budget: int,
     operator_user_ids: set[int],
@@ -121,6 +128,7 @@ def build_status_lines(
     x_feed_lock_path: Path,
     pixiv_feed_lock_path: Path,
     youtube_feed_lock_path: Path,
+    apple_newsroom_feed_lock_path: Path,
     verbose: bool = False,
 ) -> list[str]:
     channels_summary = summarize_ids(target_channel_ids, max_items=5)
@@ -136,6 +144,11 @@ def build_status_lines(
         if not youtube_feed_enabled
         else detect_youtube_feed_lock_state(youtube_feed_lock_path)
     )
+    apple_newsroom_feed_lock_state = (
+        "disabled"
+        if not apple_newsroom_feed_enabled
+        else detect_apple_newsroom_feed_lock_state(apple_newsroom_feed_lock_path)
+    )
 
     lines = [
         f"join: {join_state}",
@@ -148,6 +161,11 @@ def build_status_lines(
         f"x_feed: {x_feed_state} (started={x_feed_started}, enabled={x_feed_enabled})",
         f"pixiv_feed: {pixiv_feed_state} (started={pixiv_feed_started}, enabled={pixiv_feed_enabled})",
         f"youtube_feed: {youtube_feed_state} (started={youtube_feed_started}, enabled={youtube_feed_enabled})",
+        (
+            "apple_newsroom_feed: "
+            f"{apple_newsroom_feed_state} (started={apple_newsroom_feed_started}, "
+            f"enabled={apple_newsroom_feed_enabled})"
+        ),
         f"tokens_today: {tokens_today}/{token_budget}",
         f"channels: {len(target_channel_ids)} [{channels_summary}]",
         (
@@ -159,6 +177,7 @@ def build_status_lines(
         f"x_feed_lock: {x_feed_lock_state}",
         f"pixiv_feed_lock: {pixiv_feed_lock_state}",
         f"youtube_feed_lock: {youtube_feed_lock_state}",
+        f"apple_newsroom_feed_lock: {apple_newsroom_feed_lock_state}",
         f"operators: {operators_summary}",
     ]
     if verbose:
@@ -169,6 +188,7 @@ def build_status_lines(
         lines.append(f"x_feed_lock_path: {x_feed_lock_path}")
         lines.append(f"pixiv_feed_lock_path: {pixiv_feed_lock_path}")
         lines.append(f"youtube_feed_lock_path: {youtube_feed_lock_path}")
+        lines.append(f"apple_newsroom_feed_lock_path: {apple_newsroom_feed_lock_path}")
         lines.append(
             "operators_verbose: "
             + (",".join(str(v) for v in sorted(operator_user_ids)) if operator_user_ids else "none")

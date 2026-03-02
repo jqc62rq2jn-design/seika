@@ -172,6 +172,7 @@ class SeikaConfig:
     x_feed_enabled: bool
     pixiv_feed_enabled: bool
     youtube_feed_enabled: bool
+    apple_newsroom_feed_enabled: bool
     prompt_safety_log_suspicious_inputs: bool
     prompt_safety_log_snippet_chars: int
     prompt_injection_extra_keywords: tuple[str, ...]
@@ -372,6 +373,7 @@ def load_config() -> SeikaConfig:
         x_feed_enabled=env_bool("X_FEED_ENABLED", True),
         pixiv_feed_enabled=env_bool("PIXIV_FEED_ENABLED", True),
         youtube_feed_enabled=env_bool("YOUTUBE_FEED_ENABLED", False),
+        apple_newsroom_feed_enabled=env_bool("APPLE_NEWSROOM_FEED_ENABLED", False),
         prompt_safety_log_suspicious_inputs=env_bool("PROMPT_SAFETY_LOG_SUSPICIOUS_INPUTS", True),
         prompt_safety_log_snippet_chars=env_int("PROMPT_SAFETY_LOG_SNIPPET_CHARS", 80, minimum=0),
         prompt_injection_extra_keywords=env_csv_strings("PROMPT_INJECTION_EXTRA_KEYWORDS"),
