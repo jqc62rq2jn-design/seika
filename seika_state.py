@@ -52,6 +52,7 @@ def create_runtime_state(config: SeikaConfig) -> RuntimeState:
             "x_feed": False,
             "pixiv_feed": False,
             "youtube_feed": False,
+            "apple_newsroom_feed": False,
         },
         generation_lock=asyncio.Lock(),
         starter_loop_task=None,
