@@ -39,6 +39,7 @@ from seika_state import create_runtime_state
 from sensitive_masking import mask_sensitive_ids
 from usage_tracker import UsageTracker
 from apple_newsroom_feed_service import AppleNewsroomFeedService
+from white_house_feed_service import WhiteHouseFeedService
 from x_feed_service import XFeedService
 from pixiv_feed_service import PixivFeedService
 from youtube_feed_service import YouTubeFeedService
@@ -101,6 +102,10 @@ apple_newsroom_feed_service = AppleNewsroomFeedService(
     discord_client=client,
     enabled=config.apple_newsroom_feed_enabled,
 )
+white_house_feed_service = WhiteHouseFeedService(
+    discord_client=client,
+    enabled=config.white_house_feed_enabled,
+)
 year_progress_service = YearProgressService(
     discord_client=client,
     enabled=config.year_progress_enabled,
@@ -136,6 +141,12 @@ apple_newsroom_feed_lock_path = Path(
     first_env(
         "APPLE_NEWSROOM_FEED_LOCK_PATH",
         default="data/.apple_newsroom_feed.lock",
+    )
+)
+white_house_feed_lock_path = Path(
+    first_env(
+        "WHITE_HOUSE_FEED_LOCK_PATH",
+        default="data/.white_house_feed.lock",
     )
 )
 instance_role = normalize_instance_role(first_env("SEIKA_INSTANCE_ROLE", default="legacy"))
@@ -664,6 +675,8 @@ async def _pause_feature(feature: str) -> None:
         await youtube_feed_service.stop()
     if feature == "apple_newsroom_feed":
         await apple_newsroom_feed_service.stop()
+    if feature == "white_house_feed":
+        await white_house_feed_service.stop()
 
 
 async def _resume_feature(feature: str) -> None:
@@ -678,6 +691,8 @@ async def _resume_feature(feature: str) -> None:
         await youtube_feed_service.start()
     if feature == "apple_newsroom_feed":
         await apple_newsroom_feed_service.start()
+    if feature == "white_house_feed":
+        await white_house_feed_service.start()
 
 
 seika_group = app_commands.Group(name="seika", description="seika operational commands")
@@ -709,6 +724,9 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
         apple_newsroom_feed_state=_feature_state_text("apple_newsroom_feed"),
         apple_newsroom_feed_started=apple_newsroom_feed_service.started,
         apple_newsroom_feed_enabled=config.apple_newsroom_feed_enabled,
+        white_house_feed_state=_feature_state_text("white_house_feed"),
+        white_house_feed_started=white_house_feed_service.started,
+        white_house_feed_enabled=config.white_house_feed_enabled,
         tokens_today=usage_tracker.tokens_used_today(),
         token_budget=config.join_daily_token_budget,
         operator_user_ids=config.operator_user_ids,
@@ -723,6 +741,7 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
         pixiv_feed_lock_path=pixiv_feed_lock_path,
         youtube_feed_lock_path=youtube_feed_lock_path,
         apple_newsroom_feed_lock_path=apple_newsroom_feed_lock_path,
+        white_house_feed_lock_path=white_house_feed_lock_path,
         verbose=verbose,
     )
     behavior_metrics = summarize_bot_behavior_metrics(
@@ -741,6 +760,7 @@ FeatureName = Literal[
     "pixiv_feed",
     "youtube_feed",
     "apple_newsroom_feed",
+    "white_house_feed",
 ]
 
 
@@ -1224,6 +1244,16 @@ async def _start_leader_runtime() -> None:
             await client.close()
             return
 
+    if state.feature_paused.get("white_house_feed", False):
+        logger.info("[white_house_feed] startup skipped because paused")
+    elif not white_house_feed_service.started:
+        try:
+            await white_house_feed_service.start()
+        except Exception:
+            logger.exception("[boot] white_house_feed startup failed; shutting down")
+            await client.close()
+            return
+
 
 async def _leader_probe_loop() -> None:
     await client.wait_until_ready()
@@ -1356,7 +1386,7 @@ async def on_ready() -> None:
         if codex_worker_enabled:
             logger.info("[codex_worker] standby instance: worker startup skipped")
         logger.info(
-            "[leader] standby instance: starter/year_progress/x_feed/pixiv_feed/youtube_feed/apple_newsroom_feed startup skipped"
+            "[leader] standby instance: starter/year_progress/x_feed/pixiv_feed/youtube_feed/apple_newsroom_feed/white_house_feed startup skipped"
         )
         if not leader_eligible:
             logger.info("[leader] promotion disabled for role=%s", instance_role)
@@ -1393,6 +1423,7 @@ async def shutdown() -> None:
     await pixiv_feed_service.stop()
     await youtube_feed_service.stop()
     await apple_newsroom_feed_service.stop()
+    await white_house_feed_service.stop()
     probe_task = leader_probe_task
     leader_probe_task = None
     if probe_task is not None:

@@ -10,6 +10,7 @@ from seika_status import (
     detect_apple_newsroom_feed_lock_state,
     build_status_lines,
     detect_pixiv_feed_lock_state,
+    detect_white_house_feed_lock_state,
     detect_x_feed_lock_state,
     detect_youtube_feed_lock_state,
     summarize_ids,
@@ -43,6 +44,7 @@ class SeikaStatusTests(unittest.TestCase):
             pixiv_lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
             youtube_lock_path = Path(tmp_dir) / ".youtube_feed.lock"
             apple_newsroom_lock_path = Path(tmp_dir) / ".apple_newsroom_feed.lock"
+            white_house_lock_path = Path(tmp_dir) / ".white_house_feed.lock"
             lines = build_status_lines(
                 join_state="running",
                 starter_state="paused",
@@ -63,6 +65,9 @@ class SeikaStatusTests(unittest.TestCase):
                 apple_newsroom_feed_state="running",
                 apple_newsroom_feed_started=False,
                 apple_newsroom_feed_enabled=True,
+                white_house_feed_state="running",
+                white_house_feed_started=False,
+                white_house_feed_enabled=True,
                 tokens_today=100,
                 token_budget=1200,
                 operator_user_ids={3, 1},
@@ -77,6 +82,7 @@ class SeikaStatusTests(unittest.TestCase):
                 pixiv_feed_lock_path=pixiv_lock_path,
                 youtube_feed_lock_path=youtube_lock_path,
                 apple_newsroom_feed_lock_path=apple_newsroom_lock_path,
+                white_house_feed_lock_path=white_house_lock_path,
                 verbose=True,
             )
         text = "\n".join(lines)
@@ -91,6 +97,7 @@ class SeikaStatusTests(unittest.TestCase):
         self.assertIn("pixiv_feed_lock_path:", text)
         self.assertIn("youtube_feed_lock_path:", text)
         self.assertIn("apple_newsroom_feed_lock_path:", text)
+        self.assertIn("white_house_feed_lock_path:", text)
         self.assertIn("operators_verbose: 1,3", text)
 
     def test_build_status_lines_marks_pixiv_lock_disabled_when_feature_disabled(self) -> None:
@@ -99,6 +106,7 @@ class SeikaStatusTests(unittest.TestCase):
             pixiv_lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
             youtube_lock_path = Path(tmp_dir) / ".youtube_feed.lock"
             apple_newsroom_lock_path = Path(tmp_dir) / ".apple_newsroom_feed.lock"
+            white_house_lock_path = Path(tmp_dir) / ".white_house_feed.lock"
             lines = build_status_lines(
                 join_state="running",
                 starter_state="running",
@@ -119,6 +127,9 @@ class SeikaStatusTests(unittest.TestCase):
                 apple_newsroom_feed_state="running",
                 apple_newsroom_feed_started=False,
                 apple_newsroom_feed_enabled=False,
+                white_house_feed_state="running",
+                white_house_feed_started=False,
+                white_house_feed_enabled=False,
                 tokens_today=0,
                 token_budget=1200,
                 operator_user_ids={1},
@@ -133,12 +144,14 @@ class SeikaStatusTests(unittest.TestCase):
                 pixiv_feed_lock_path=pixiv_lock_path,
                 youtube_feed_lock_path=youtube_lock_path,
                 apple_newsroom_feed_lock_path=apple_newsroom_lock_path,
+                white_house_feed_lock_path=white_house_lock_path,
                 verbose=False,
             )
         text = "\n".join(lines)
         self.assertIn("pixiv_feed_lock: disabled", text)
         self.assertIn("youtube_feed_lock: disabled", text)
         self.assertIn("apple_newsroom_feed_lock: disabled", text)
+        self.assertIn("white_house_feed_lock: disabled", text)
 
     def test_detect_youtube_feed_lock_state_reports_absent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -149,6 +162,11 @@ class SeikaStatusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             lock_path = Path(tmp_dir) / ".apple_newsroom_feed.lock"
             self.assertEqual(detect_apple_newsroom_feed_lock_state(lock_path), "absent")
+
+    def test_detect_white_house_feed_lock_state_reports_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lock_path = Path(tmp_dir) / ".white_house_feed.lock"
+            self.assertEqual(detect_white_house_feed_lock_state(lock_path), "absent")
 
     def test_build_behavior_metric_lines_formats_summary_and_verbose(self) -> None:
         summary = BotBehaviorMetricsSummary(
