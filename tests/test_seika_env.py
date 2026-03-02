@@ -38,6 +38,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertTrue(config.pixiv_feed_enabled)
         self.assertFalse(config.youtube_feed_enabled)
         self.assertFalse(config.apple_newsroom_feed_enabled)
+        self.assertFalse(config.white_house_feed_enabled)
 
     def test_load_config_parses_openai_retry_and_operator_ids(self) -> None:
         env = {
@@ -83,6 +84,7 @@ class SeikaEnvTests(unittest.TestCase):
             "STARTER_MODE_AMBIENT_WEIGHT": "0.4",
             "YOUTUBE_FEED_ENABLED": "true",
             "APPLE_NEWSROOM_FEED_ENABLED": "true",
+            "WHITE_HOUSE_FEED_ENABLED": "true",
         }
         with patch.dict("os.environ", env, clear=True):
             with patch("seika_env.load_dotenv", return_value=True):
@@ -128,3 +130,4 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.starter_mode_ambient_weight, 0.4)
         self.assertTrue(config.youtube_feed_enabled)
         self.assertTrue(config.apple_newsroom_feed_enabled)
+        self.assertTrue(config.white_house_feed_enabled)
