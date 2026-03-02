@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from apple_newsroom_feed import (
+    AppleNewsroomClient,
+    AppleNewsroomFeedMonitor,
+    JsonStateStore,
+    MonitorConfig,
+)
+from apple_newsroom_feed_lock import AppleNewsroomFeedMonitorLock
+
+
+class AppleNewsroomFeedService:
+    def __init__(self, *, discord_client: Any, enabled: bool) -> None:
+        self.logger = logging.getLogger(__name__)
+        self.discord_client = discord_client
+        self.enabled = enabled
+        self.started = False
+        self.monitor: AppleNewsroomFeedMonitor | None = None
+        self.state_store: JsonStateStore | None = None
+        self.monitor_lock: AppleNewsroomFeedMonitorLock | None = None
+
+    async def start(self) -> None:
+        if not self.enabled:
+            self.logger.info("[apple_newsroom_feed] disabled by APPLE_NEWSROOM_FEED_ENABLED=0")
+            return
+        if self.started:
+            return
+
+        try:
+            config = MonitorConfig.from_env()
+            self.monitor_lock = AppleNewsroomFeedMonitorLock(config.lock_path)
+            self.monitor_lock.acquire()
+            self.state_store = JsonStateStore(config.state_path, config.max_notified_ids)
+            apple_newsroom = AppleNewsroomClient(timeout_seconds=config.request_timeout_seconds)
+            self.monitor = AppleNewsroomFeedMonitor(
+                self.discord_client,
+                config,
+                apple_newsroom,
+                self.state_store,
+            )
+            await self.monitor.start_once()
+            self.started = True
+            self.logger.info(
+                "[apple_newsroom_feed] monitor started feed=%s interval=%ss",
+                config.feed_url,
+                config.interval_seconds,
+            )
+        except (Exception, SystemExit):
+            self.logger.exception("[apple_newsroom_feed] failed to start")
+            await self.stop()
+            raise
+
+    async def stop(self) -> None:
+        monitor = self.monitor
+        self.monitor = None
+        if monitor is not None:
+            try:
+                await monitor.stop()
+            except Exception:
+                self.logger.exception("[apple_newsroom_feed] monitor stop failed")
+
+        if self.state_store is not None:
+            try:
+                self.state_store.save(force=True)
+            except Exception:
+                self.logger.exception("[apple_newsroom_feed] state save failed")
+            self.state_store = None
+
+        lock = self.monitor_lock
+        self.monitor_lock = None
+        if lock is not None:
+            try:
+                lock.release()
+            except Exception:
+                self.logger.exception("[apple_newsroom_feed] lock release failed")
+
+        self.started = False

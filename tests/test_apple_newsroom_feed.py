@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from apple_newsroom_feed import JsonStateStore, parse_feed_articles
+
+
+class AppleNewsroomFeedParsingTests(unittest.TestCase):
+    def test_parse_feed_articles_sorts_and_limits(self) -> None:
+        xml_text = """
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <updated>2026-03-01T10:00:00Z</updated>
+            <category term="新着情報" />
+            <title><![CDATA[Older article]]></title>
+            <link href="https://www.apple.com/jp/newsroom/2026/03/older/" />
+            <id><![CDATA[https://www.apple.com/jp/newsroom/2026/03/older/]]></id>
+            <content><![CDATA[older summary]]></content>
+          </entry>
+          <entry>
+            <updated>2026-03-02T10:00:00Z</updated>
+            <category term="プレスリリース" />
+            <title><![CDATA[Newer article]]></title>
+            <link href="https://www.apple.com/jp/newsroom/2026/03/newer/" />
+            <link
+              href="https://www.apple.com/newsroom/images/2026/03/newer.jpg"
+              rel="enclosure"
+              type="image/jpeg"
+            />
+            <id><![CDATA[https://www.apple.com/jp/newsroom/2026/03/newer/]]></id>
+            <content><![CDATA[newer summary]]></content>
+          </entry>
+        </feed>
+        """
+
+        articles = parse_feed_articles(xml_text, limit=1)
+        self.assertEqual(len(articles), 1)
+        self.assertEqual(articles[0].title, "Newer article")
+        self.assertEqual(articles[0].category, "プレスリリース")
+        self.assertEqual(
+            articles[0].url,
+            "https://www.apple.com/jp/newsroom/2026/03/newer/",
+        )
+        self.assertEqual(
+            articles[0].image_url,
+            "https://www.apple.com/newsroom/images/2026/03/newer.jpg",
+        )
+
+
+class AppleNewsroomFeedStateTests(unittest.TestCase):
+    def test_state_store_trims_notified_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "apple_newsroom_state.json"
+            store = JsonStateStore(state_path, max_notified_ids=2)
+            store.add_notified("a")
+            store.add_notified("b")
+            store.add_notified("c")
+            self.assertEqual(store.state["notified_ids"], ["b", "c"])
