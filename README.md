@@ -10,6 +10,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `pixiv_feed`: Pixiv の新規投稿監視通知（`seika.py` 起動時に同時起動）
 - `youtube_feed`: YouTube の新着動画監視通知（`seika.py` 起動時に同時起動）
 - `apple_newsroom_feed`: Apple Newsroom の最新記事通知（`seika.py` 起動時に同時起動）
+- `white_house_feed`: White House News の最新記事通知（`seika.py` 起動時に同時起動）
 - `slash commands`: `/seika status|pause|resume|codex|restart`（運用者ID allowlist 制御）
 - `mention codex`: `@seika <prompt>`（`/seika codex` と同等の実行仕様）
 
@@ -22,7 +23,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 3. `join`
 
 `starter` は定期ループで別途判定されます。  
-`x_feed` / `pixiv_feed` / `youtube_feed` / `apple_newsroom_feed` は `on_ready` で起動されます。
+`x_feed` / `pixiv_feed` / `youtube_feed` / `apple_newsroom_feed` / `white_house_feed` は `on_ready` で起動されます。
 
 ## Setup
 
@@ -239,6 +240,23 @@ python3 x_feed.py --prepare-login
 - `APPLE_NEWSROOM_BOOTSTRAP_SILENT` (default: `true`)
 - `APPLE_NEWSROOM_SYNC_ON_START_ONLY` (default: `true`)
 
+## white_house_feed Env Vars
+
+- `WHITE_HOUSE_FEED_ENABLED` (`true`/`false`, default: `false`)
+- `WHITE_HOUSE_FEED_URL` (default: `https://www.whitehouse.gov/news/feed/`)
+- `WHITE_HOUSE_FEED_CHANNEL_ID`（未指定時は `JOIN_TARGET_CHANNEL_ID`）
+- `WHITE_HOUSE_CHECK_INTERVAL_SECONDS` (default: `1800`, min: `60`)
+- `WHITE_HOUSE_MAX_ARTICLES` (default: `20`)
+- `WHITE_HOUSE_MAX_NOTIFIED_IDS` (default: `500`)
+- `WHITE_HOUSE_RETRY_COUNT` (default: `2`)
+- `WHITE_HOUSE_REQUEST_TIMEOUT_SECONDS` (default: `15`)
+- `WHITE_HOUSE_CHALLENGE_COOLDOWN_SECONDS` (default: `31`)
+- `WHITE_HOUSE_STATE_PATH` (default: `data/white_house_feed_state.json`)
+- `WHITE_HOUSE_FEED_LOCK_PATH` (default: `data/.white_house_feed.lock`)
+- `WHITE_HOUSE_BOOTSTRAP_SILENT` (default: `true`)
+- `WHITE_HOUSE_SYNC_ON_START_ONLY` (default: `true`)
+- White House 側の anti-bot challenge が出た場合は、短いクールダウン後に再試行します
+
 ## Tests
 
 ```bash
@@ -262,8 +280,8 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 ## Operational Commands
 
 - `/seika status`: 稼働状態と当日トークン使用量
-- `/seika pause <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed>`: 指定機能を停止
-- `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed>`: 指定機能を再開
+- `/seika pause <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed|white_house_feed>`: 指定機能を停止
+- `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed|white_house_feed>`: 指定機能を再開
 - `/seika restart`: 再起動を遅延予約し、再起動後に `[最終報告]` を通知
 - `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（`agent_message` を都度リアルタイム送信、返信内の機密情報は自動マスク）
 - `@seika <prompt>`: 上記 `/seika codex` と同等の実行仕様で起動（後方互換として `@seika codex <prompt>` も可）
@@ -295,6 +313,9 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `apple_newsroom_feed.py`: Apple Newsroom 監視ロジック（Atom取得）
 - `apple_newsroom_feed_service.py`: apple_newsroom_feed 同時起動サービス
 - `apple_newsroom_feed_lock.py`: apple_newsroom_feed ロック
+- `white_house_feed.py`: White House News 監視ロジック（RSS取得）
+- `white_house_feed_service.py`: white_house_feed 同時起動サービス
+- `white_house_feed_lock.py`: white_house_feed ロック
 - `seika_env.py`: 設定ロード
 - `seika_state.py`: ランタイム状態
 - `usage_tracker.py`: 日次トークン使用量管理
