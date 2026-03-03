@@ -11,7 +11,9 @@ from kintai_automation import (
     is_allowed_kintai_url,
     is_execution_context_destroyed_error,
     is_shift_schedule_current_for_run_date,
+    normalize_shift_schedule,
     select_shift_schedule_for_run_date,
+    upsert_shift_schedule_month,
 )
 
 
@@ -70,7 +72,8 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
             schedule,
             run_date=dt.date(2026, 2, 2),
         )
-        self.assertTrue(ok, reason)
+        self.assertFalse(ok)
+        self.assertIn("missing=['2026-03']", reason)
 
         stale_schedule = dict(schedule)
         stale_schedule["target_month"] = "2026-01"
@@ -80,6 +83,66 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
         )
         self.assertFalse(stale_ok)
         self.assertIn("最新シフト未反映", stale_reason)
+
+    def test_is_shift_schedule_current_for_run_date_accepts_multi_month_schedule(self) -> None:
+        schedule = {
+            "months": [
+                {
+                    "version": 1,
+                    "updated_at": "2026-02-25T00:00:00+09:00",
+                    "target_month": "2026-02",
+                    "shift_templates": {
+                        "H": {"label": "20:00-08:00", "start_time": "2000", "end_time": "3200"}
+                    },
+                    "entries": [{"work_date": "2026-02-28", "shift": "H"}],
+                },
+                {
+                    "version": 1,
+                    "updated_at": "2026-03-01T00:00:00+09:00",
+                    "target_month": "2026-03",
+                    "shift_templates": {
+                        "D": {"label": "09:00-18:00", "start_time": "0900", "end_time": "1800"}
+                    },
+                    "entries": [{"work_date": "2026-03-02", "shift": "D"}],
+                },
+                {
+                    "version": 1,
+                    "updated_at": "2026-03-20T00:00:00+09:00",
+                    "target_month": "2026-04",
+                    "shift_templates": {
+                        "D": {"label": "09:00-18:00", "start_time": "0900", "end_time": "1800"}
+                    },
+                    "entries": [{"work_date": "2026-04-01", "shift": "D"}],
+                },
+            ]
+        }
+        ok, reason = is_shift_schedule_current_for_run_date(schedule, run_date=dt.date(2026, 3, 1))
+        self.assertTrue(ok, reason)
+
+    def test_is_shift_schedule_current_for_run_date_requires_next_month(self) -> None:
+        schedule = {
+            "months": [
+                {
+                    "version": 1,
+                    "target_month": "2026-02",
+                    "shift_templates": {
+                        "H": {"label": "20:00-08:00", "start_time": "2000", "end_time": "3200"}
+                    },
+                    "entries": [{"work_date": "2026-02-28", "shift": "H"}],
+                },
+                {
+                    "version": 1,
+                    "target_month": "2026-03",
+                    "shift_templates": {
+                        "D": {"label": "09:00-18:00", "start_time": "0900", "end_time": "1800"}
+                    },
+                    "entries": [{"work_date": "2026-03-02", "shift": "D"}],
+                },
+            ]
+        }
+        ok, reason = is_shift_schedule_current_for_run_date(schedule, run_date=dt.date(2026, 3, 1))
+        self.assertFalse(ok)
+        self.assertIn("missing=['2026-04']", reason)
 
     def test_select_shift_schedule_for_run_date_resolves_times(self) -> None:
         schedule = {
@@ -111,6 +174,45 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
         self.assertEqual(selected.end_time, "3210")
         self.assertEqual(selected.target_work_dates, ("2026-02-01",))
 
+    def test_select_shift_schedule_for_run_date_reads_months_array(self) -> None:
+        schedule = {
+            "months": [
+                {
+                    "version": 1,
+                    "target_month": "2026-02",
+                    "defaults": {"overtime_plus_minutes": 10},
+                    "shift_templates": {
+                        "H": {
+                            "label": "20:00-08:00",
+                            "start_time": "2000",
+                            "end_time": "3200",
+                        }
+                    },
+                    "entries": [{"work_date": "2026-02-28", "shift": "H"}],
+                },
+                {
+                    "version": 1,
+                    "target_month": "2026-03",
+                    "shift_templates": {
+                        "D": {"label": "09:00-18:00", "start_time": "0900", "end_time": "1800"}
+                    },
+                    "entries": [{"work_date": "2026-03-02", "shift": "D"}],
+                },
+            ]
+        }
+        selected = select_shift_schedule_for_run_date(
+            schedule,
+            run_date=dt.date(2026, 3, 1),
+            default_start_time="2000",
+            default_end_time="3210",
+            default_break_minutes="0",
+            default_night_break_minutes="120",
+        )
+        self.assertFalse(selected.skipped)
+        self.assertEqual(selected.target_date, dt.date(2026, 2, 28))
+        self.assertEqual(selected.end_time, "3210")
+        self.assertEqual(selected.target_work_dates, ("2026-02-28",))
+
     def test_select_shift_schedule_for_run_date_skips_without_match(self) -> None:
         schedule = {
             "version": 1,
@@ -128,3 +230,96 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
         )
         self.assertTrue(selected.skipped)
         self.assertIn("run_date に一致する勤務日がシフトJSONにありません", selected.skip_reason)
+
+    def test_normalize_shift_schedule_promotes_months_latest_month_to_root(self) -> None:
+        schedule = {
+            "target_month": "2026-03",
+            "shift_templates": {"D": {"start_time": "0900", "end_time": "1800"}},
+            "entries": [{"work_date": "2026-03-02", "shift": "D"}],
+            "months": [
+                {
+                    "version": 1,
+                    "target_month": "2026-02",
+                    "shift_templates": {"H": {"start_time": "2000", "end_time": "3200"}},
+                    "entries": [{"work_date": "2026-02-28", "shift": "H"}],
+                },
+                {
+                    "version": 2,
+                    "target_month": "2026-03",
+                    "shift_templates": {"D": {"start_time": "0900", "end_time": "1800"}},
+                    "entries": [{"work_date": "2026-03-02", "shift": "D"}],
+                },
+            ],
+        }
+        normalized = normalize_shift_schedule(schedule)
+        self.assertEqual(normalized["target_month"], "2026-03")
+        self.assertEqual(len(normalized["months"]), 2)
+        self.assertEqual(normalized["months"][0]["target_month"], "2026-02")
+        self.assertEqual(normalized["months"][1]["target_month"], "2026-03")
+
+    def test_upsert_shift_schedule_month_replaces_same_month(self) -> None:
+        schedule = {
+            "months": [
+                {
+                    "version": 1,
+                    "target_month": "2026-02",
+                    "shift_templates": {"H": {"start_time": "2000", "end_time": "3200"}},
+                    "entries": [{"work_date": "2026-02-28", "shift": "H"}],
+                },
+                {
+                    "version": 1,
+                    "target_month": "2026-03",
+                    "shift_templates": {"D": {"start_time": "0900", "end_time": "1800"}},
+                    "entries": [{"work_date": "2026-03-02", "shift": "D"}],
+                },
+            ]
+        }
+        updated = upsert_shift_schedule_month(
+            schedule,
+            {
+                "version": 2,
+                "target_month": "2026-03",
+                "shift_templates": {"N": {"start_time": "1000", "end_time": "1900"}},
+                "entries": [{"work_date": "2026-03-03", "shift": "N"}],
+            },
+        )
+        self.assertEqual([month["target_month"] for month in updated["months"]], ["2026-02", "2026-03"])
+        self.assertEqual(updated["months"][1]["version"], 2)
+        self.assertEqual(updated["months"][1]["entries"], [{"work_date": "2026-03-03", "shift": "N"}])
+
+    def test_upsert_shift_schedule_month_drops_oldest_when_adding_fourth_month(self) -> None:
+        schedule = {
+            "months": [
+                {
+                    "version": 1,
+                    "target_month": "2026-01",
+                    "shift_templates": {"D": {"start_time": "0900", "end_time": "1800"}},
+                    "entries": [{"work_date": "2026-01-05", "shift": "D"}],
+                },
+                {
+                    "version": 1,
+                    "target_month": "2026-02",
+                    "shift_templates": {"D": {"start_time": "0900", "end_time": "1800"}},
+                    "entries": [{"work_date": "2026-02-05", "shift": "D"}],
+                },
+                {
+                    "version": 1,
+                    "target_month": "2026-03",
+                    "shift_templates": {"D": {"start_time": "0900", "end_time": "1800"}},
+                    "entries": [{"work_date": "2026-03-05", "shift": "D"}],
+                },
+            ]
+        }
+        updated = upsert_shift_schedule_month(
+            schedule,
+            {
+                "version": 1,
+                "target_month": "2026-04",
+                "shift_templates": {"D": {"start_time": "0900", "end_time": "1800"}},
+                "entries": [{"work_date": "2026-04-05", "shift": "D"}],
+            },
+        )
+        self.assertEqual(
+            [month["target_month"] for month in updated["months"]],
+            ["2026-02", "2026-03", "2026-04"],
+        )
