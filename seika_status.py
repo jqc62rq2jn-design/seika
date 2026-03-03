@@ -1,9 +1,18 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from features.common import BOT_REPLY_WINDOW_SECONDS
 from features.common import BotBehaviorMetricsSummary
+
+
+@dataclass(frozen=True)
+class RuntimeGitState:
+    branch: str | None
+    head: str | None
+    tracked_dirty: bool | None
+    untracked_count: int | None
 
 
 def summarize_ids(ids: set[int], *, max_items: int = 5) -> str:
@@ -57,6 +66,28 @@ def _format_ratio(value: float | None) -> str:
     if value is None:
         return "n/a"
     return f"{value * 100:.0f}%"
+
+
+def format_runtime_git_state(runtime_git_state: RuntimeGitState | None) -> str:
+    if runtime_git_state is None:
+        return "runtime_git: unavailable"
+    tracked_dirty = (
+        "unknown"
+        if runtime_git_state.tracked_dirty is None
+        else str(runtime_git_state.tracked_dirty)
+    )
+    untracked_count = (
+        "unknown"
+        if runtime_git_state.untracked_count is None
+        else str(runtime_git_state.untracked_count)
+    )
+    return (
+        "runtime_git: "
+        f"branch={runtime_git_state.branch or 'unknown'} "
+        f"head={runtime_git_state.head or 'unknown'} "
+        f"tracked_dirty={tracked_dirty} "
+        f"untracked_count={untracked_count}"
+    )
 
 
 def build_behavior_metric_lines(
@@ -131,6 +162,7 @@ def build_status_lines(
     codex_sandbox: str,
     codex_timeout_seconds: int,
     codex_locked_keys: int,
+    runtime_git_state: RuntimeGitState | None,
     starter_check_interval_seconds: int,
     x_feed_lock_path: Path,
     pixiv_feed_lock_path: Path,
@@ -186,6 +218,7 @@ def build_status_lines(
         ),
         f"tokens_today: {tokens_today}/{token_budget}",
         f"channels: {len(target_channel_ids)} [{channels_summary}]",
+        format_runtime_git_state(runtime_git_state),
         (
             "codex: "
             f"enabled={codex_enabled} public={codex_public} sandbox={codex_sandbox} "
