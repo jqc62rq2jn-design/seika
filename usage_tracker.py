@@ -5,10 +5,21 @@ import json
 import logging
 from pathlib import Path
 from typing import Any
+from dataclasses import dataclass
 
 
 def utc_now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
+
+
+@dataclass(frozen=True)
+class UsageWindowSummary:
+    days: int
+    total_tokens: int
+    total_calls: int
+    average_tokens_per_day: float
+    average_calls_per_day: float
+    active_days: int
 
 
 class UsageTracker:
@@ -87,3 +98,29 @@ class UsageTracker:
         self.data[key]["tokens"] = int(self.data[key].get("tokens", 0)) + max(0, used)
         self.data[key]["calls"] = int(self.data[key].get("calls", 0)) + 1
         self._save()
+
+    def summarize_window(self, days: int) -> UsageWindowSummary:
+        window_days = max(1, int(days))
+        today = utc_now().date()
+        total_tokens = 0
+        total_calls = 0
+        active_days = 0
+        for offset in range(window_days):
+            key = (today - dt.timedelta(days=offset)).isoformat()
+            entry = self.data.get(key, {})
+            if not isinstance(entry, dict):
+                continue
+            tokens = int(entry.get("tokens", 0) or 0)
+            calls = int(entry.get("calls", 0) or 0)
+            total_tokens += tokens
+            total_calls += calls
+            if tokens > 0 or calls > 0:
+                active_days += 1
+        return UsageWindowSummary(
+            days=window_days,
+            total_tokens=total_tokens,
+            total_calls=total_calls,
+            average_tokens_per_day=(total_tokens / window_days),
+            average_calls_per_day=(total_calls / window_days),
+            active_days=active_days,
+        )

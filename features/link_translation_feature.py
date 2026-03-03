@@ -26,7 +26,7 @@ class LinkTranslationFeature:
             self.logger.exception("[link_translation] translate failed channel=%s", channel_id)
             return False
 
-        if result.status == "no_apple_link":
+        if result.status == "no_supported_link":
             return False
 
         if result.status == "converted":
@@ -40,7 +40,6 @@ class LinkTranslationFeature:
                 now_sent = utc_now()
                 self.state.last_bot_activity_at[channel_id] = now_sent
                 self.state.starter_last_activity_at[channel_id] = now_sent
-                self.state.messages_since_join[channel_id] = 0
                 self.logger.info(
                     "[link_translation] sent channel=%s spotify_url=%s",
                     channel_id,

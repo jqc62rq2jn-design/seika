@@ -1,23 +1,34 @@
 from __future__ import annotations
 
 import importlib
+import datetime as dt
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from x_feed_lock import XFeedMonitorLock
 
 
 class XFeedService:
-    def __init__(self, *, discord_client: Any, enabled: bool) -> None:
+    def __init__(
+        self,
+        *,
+        discord_client: Any,
+        enabled: bool,
+        notify_allowed_resolver: Callable[[int], bool] | None = None,
+    ) -> None:
         self.logger = logging.getLogger(__name__)
         self.discord_client = discord_client
         self.enabled = enabled
+        self.notify_allowed_resolver = notify_allowed_resolver
         self.started = False
         self.monitor: Any = None
         self.state_store: Any = None
         self.playwright_manager: Any = None
         self.browser_context: Any = None
         self.monitor_lock: XFeedMonitorLock | None = None
+        self.last_error = ""
+        self.last_error_at: dt.datetime | None = None
 
     async def start(self) -> None:
         if not self.enabled:
@@ -56,15 +67,20 @@ class XFeedService:
                 config,
                 scraper,
                 self.state_store,
+                notify_allowed_resolver=self.notify_allowed_resolver,
             )
             await self.monitor.start_once()
             self.started = True
+            self.last_error = ""
+            self.last_error_at = None
             self.logger.info(
                 "[x_feed] monitor started accounts=%s interval=%ss",
                 ",".join(config.target_accounts),
                 config.interval_seconds,
             )
-        except (Exception, SystemExit):
+        except (Exception, SystemExit) as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            self.last_error_at = dt.datetime.now(dt.timezone.utc)
             self.logger.exception("[x_feed] failed to start")
             await self.stop()
             raise
@@ -110,3 +126,21 @@ class XFeedService:
                 self.logger.exception("[x_feed] lock release failed")
 
         self.started = False
+
+    def last_status_error(self) -> str:
+        monitor = self.monitor
+        if monitor is not None and getattr(monitor, "last_loop_error", ""):
+            return str(getattr(monitor, "last_loop_error", "") or "")
+        return self.last_error
+
+    def loop_failure_count(self) -> int:
+        monitor = self.monitor
+        if monitor is None:
+            return 0
+        return int(getattr(monitor, "loop_failure_count", 0) or 0)
+
+    def consecutive_loop_failures(self) -> int:
+        monitor = self.monitor
+        if monitor is None:
+            return 0
+        return int(getattr(monitor, "consecutive_loop_failures", 0) or 0)

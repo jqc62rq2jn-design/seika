@@ -16,7 +16,7 @@ from features.common import sanitize_generated_chat_text
 from openai_retry import create_chat_completion_with_retry
 from persona_profile import persona_profile_from_config, persona_prompt_guidance
 from seika_env import SeikaConfig, clamp
-from seika_state import RuntimeState
+from seika_state import RuntimeState, generation_lock_for_channel
 from usage_tracker import UsageTracker, utc_now
 
 
@@ -386,6 +386,7 @@ class StarterFeature:
         probability = self.starter_probability(silence_seconds)
         if probability <= 0:
             return False
+        attempt_roll = random.random()
         if self._human_active_suppressed(channel_id, now=now):
             self._log_starter_decision(
                 channel_id=channel_id,
@@ -395,13 +396,14 @@ class StarterFeature:
                 probability=probability,
             )
             return False
-        if random.random() >= probability:
+        if attempt_roll >= probability:
             return False
         block_reason = openai_call_block_reason(
             config=self.config,
             state=self.state,
             usage_tracker=self.usage_tracker,
             channel_id=channel_id,
+            feature_name="starter",
         )
         if block_reason is not None:
             self._log_starter_decision(
@@ -412,7 +414,8 @@ class StarterFeature:
                 probability=probability,
             )
             return False
-        if self.state.generation_lock.locked():
+        generation_lock = generation_lock_for_channel(self.state, channel_id)
+        if generation_lock.locked():
             self._log_starter_decision(
                 channel_id=channel_id,
                 result="skip",
@@ -447,7 +450,7 @@ class StarterFeature:
             )
             await asyncio.sleep(delay_seconds)
 
-        if self.state.generation_lock.locked():
+        if generation_lock.locked():
             self._log_starter_decision(
                 channel_id=channel_id,
                 result="skip",
@@ -461,7 +464,7 @@ class StarterFeature:
             )
             return False
 
-        async with self.state.generation_lock:
+        async with generation_lock:
             anchor = self.starter_count_anchor(channel_id)
             if anchor is None:
                 return False
@@ -469,7 +472,7 @@ class StarterFeature:
             now = utc_now()
             silence_seconds = (now - anchor).total_seconds()
             probability = self.starter_probability(silence_seconds)
-            if probability <= 0 or random.random() >= probability:
+            if probability <= 0 or attempt_roll >= probability:
                 self._log_starter_decision(
                     channel_id=channel_id,
                     result="cancelled",
@@ -500,6 +503,7 @@ class StarterFeature:
                 state=self.state,
                 usage_tracker=self.usage_tracker,
                 channel_id=channel_id,
+                feature_name="starter",
             )
             if block_reason is not None:
                 self._log_starter_decision(
@@ -598,9 +602,9 @@ class StarterFeature:
                     self.usage_tracker.add_tokens(used_tokens_total)
                 now_sent = utc_now()
                 self.state.last_bot_activity_at[channel_id] = now_sent
+                self.state.starter_openai_last_activity_at[channel_id] = now_sent
                 self.state.starter_last_activity_at[channel_id] = now_sent
                 self.state.starter_recent_topics[channel_id].append(safe_starter_text)
-                self.state.messages_since_join[channel_id] = 0
                 record_bot_message_activity(
                     state=self.state,
                     channel_id=channel_id,
