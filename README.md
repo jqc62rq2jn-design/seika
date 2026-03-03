@@ -2,7 +2,8 @@
 
 Discordの会話を監視し、複数機能を `pipeline` 経由で処理するBotです。
 
-- `link_translation`: Apple Music <-> Spotify リンク変換、`x.com` / `twitter.com` -> `fxtwitter.com` 共有（通常投稿）
+- `x_link_translation`: `x.com` / `twitter.com` を `fxtwitter.com` として共有（通常投稿）
+- `link_translation`: Apple Music <-> Spotify リンク変換（通常投稿）
 - `join`: 会話に低頻度で参加
 - `starter`: 無言時間に応じて話題を開始
 - `year_progress`: 1年の経過率を 5% 刻みで通知
@@ -18,9 +19,10 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 
 メッセージ処理順は以下です。
 
-1. `link_translation`
-2. low-signal判定
-3. `join`
+1. `x_link_translation`
+2. `link_translation`
+3. low-signal判定
+4. `join`
 
 `starter` は定期ループで別途判定されます。  
 `x_feed` / `pixiv_feed` / `youtube_feed` / `apple_newsroom_feed` / `white_house_feed` は `on_ready` で起動されます。
@@ -328,8 +330,10 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `message_pipeline.py`: メッセージ処理順の制御
 - `features/join_feature.py`: join機能
 - `features/starter_feature.py`: starter機能
+- `features/x_link_translation_feature.py`: x_link_translation機能
 - `features/link_translation_feature.py`: link_translation機能
-- `link_translation.py`: Apple Music <-> Spotify 変換、`x/twitter` -> `fxtwitter` 変換ロジック
+- `x_link_translation.py`: `x/twitter` -> `fxtwitter` 変換ロジック
+- `link_translation.py`: Apple Music <-> Spotify 変換ロジック
 - `x_feed_service.py`: x_feed 同時起動サービス
 - `pixiv_feed.py`: Pixiv監視ロジック（HTTP取得）
 - `pixiv_feed_service.py`: pixiv_feed 同時起動サービス

@@ -30,6 +30,7 @@ FeatureName = Literal[
 PolicyFeatureName = Literal[
     "join",
     "starter",
+    "x_link_translation",
     "link_translation",
     "x_feed",
     "codex_output_mode",
@@ -698,7 +699,7 @@ class SeikaCommandHandlers:
     def _build_policy_lines(self, channel_id: int) -> list[str]:
         policy = self.deps.runtime_store.get_channel_policy(channel_id)
         lines = [f"policy: channel={channel_id}"]
-        for feature in ("join", "starter", "link_translation", "x_feed"):
+        for feature in ("join", "starter", "x_link_translation", "link_translation", "x_feed"):
             value = policy.get(feature)
             text = "inherit" if not isinstance(value, bool) else ("enabled" if value else "disabled")
             lines.append(f"policy_feature: {feature}={text}")

@@ -13,6 +13,7 @@ from features.common import (
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
 from features.starter_feature import StarterFeature
+from features.x_link_translation_feature import XLinkTranslationFeature
 from seika_env import SeikaConfig
 from seika_state import RuntimeState
 
@@ -25,6 +26,7 @@ class MessagePipeline:
         state: RuntimeState,
         join_feature: JoinFeature,
         starter_feature: StarterFeature,
+        x_link_translation_feature: XLinkTranslationFeature,
         link_translation_feature: LinkTranslationFeature,
         dm_codex_handler: Callable[[discord.Message], Awaitable[None]] | None = None,
         mention_codex_handler: Callable[[discord.Message], Awaitable[bool]] | None = None,
@@ -34,6 +36,7 @@ class MessagePipeline:
         self.state = state
         self.join_feature = join_feature
         self.starter_feature = starter_feature
+        self.x_link_translation_feature = x_link_translation_feature
         self.link_translation_feature = link_translation_feature
         self.dm_codex_handler = dm_codex_handler
         self.mention_codex_handler = mention_codex_handler
@@ -63,7 +66,12 @@ class MessagePipeline:
             message_at=message.created_at,
         )
 
-        if self._feature_allowed(channel_id, "link_translation") and await self.link_translation_feature.handle_message(message, channel_id):
+        handled = False
+        if self._feature_allowed(channel_id, "x_link_translation"):
+            handled = await self.x_link_translation_feature.handle_message(message, channel_id) or handled
+        if self._feature_allowed(channel_id, "link_translation"):
+            handled = await self.link_translation_feature.handle_message(message, channel_id) or handled
+        if handled:
             return
 
         text = normalize_text(self.config.join_max_message_chars, message)
