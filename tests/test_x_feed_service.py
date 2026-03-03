@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -78,7 +79,8 @@ class XFeedServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         fake_monitor.start_once.assert_awaited_once()
 
-        await service.stop()
+        with patch("x_feed_service.STOP_TIMEOUT_SECONDS", 0.01):
+            await service.stop()
         fake_monitor.stop.assert_awaited_once()
         fake_context.close.assert_awaited_once()
         self.assertTrue(fake_manager.exited)
@@ -101,3 +103,31 @@ class XFeedServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(service.started)
         self.assertIn("already running", service.last_error)
+
+    async def test_stop_continues_when_browser_close_times_out(self) -> None:
+        release = Mock()
+
+        async def _never_finish() -> None:
+            await asyncio.Future()
+
+        fake_monitor = SimpleNamespace(stop=AsyncMock())
+        fake_state_store = SimpleNamespace(save=Mock())
+        fake_context = SimpleNamespace(close=AsyncMock(side_effect=_never_finish))
+        fake_manager = FakePlaywrightManager(SimpleNamespace())
+        service = XFeedService(discord_client=SimpleNamespace(), enabled=True)
+        service.started = True
+        service.monitor = fake_monitor
+        service.state_store = fake_state_store
+        service.browser_context = fake_context
+        service.playwright_manager = fake_manager
+        service.monitor_lock = SimpleNamespace(release=release)
+
+        with patch("x_feed_service.STOP_TIMEOUT_SECONDS", 0.01):
+            await service.stop()
+
+        fake_monitor.stop.assert_awaited_once()
+        fake_state_store.save.assert_called_once_with(force=True)
+        fake_context.close.assert_awaited_once()
+        self.assertTrue(fake_manager.exited)
+        release.assert_called_once_with()
+        self.assertFalse(service.started)
