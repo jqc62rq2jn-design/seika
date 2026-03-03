@@ -49,11 +49,14 @@ class XFeedService:
 
             self.playwright_manager = x_feed_module.async_playwright()
             playwright = await self.playwright_manager.__aenter__()
+            browser_args = x_feed_module.build_browser_args(
+                disable_browser_sandbox=getattr(config, "disable_browser_sandbox", False)
+            )
             self.browser_context = await playwright.chromium.launch_persistent_context(
                 user_data_dir=str(config.user_data_dir),
                 headless=config.headless,
                 viewport={"width": 1280, "height": 960},
-                args=x_feed_module.build_browser_args(),
+                args=browser_args,
             )
             scraper = x_feed_module.XScraper(
                 self.browser_context,
@@ -74,9 +77,10 @@ class XFeedService:
             self.last_error = ""
             self.last_error_at = None
             self.logger.info(
-                "[x_feed] monitor started accounts=%s interval=%ss",
+                "[x_feed] monitor started accounts=%s interval=%ss browser_sandbox=%s",
                 ",".join(config.target_accounts),
                 config.interval_seconds,
+                not getattr(config, "disable_browser_sandbox", False),
             )
         except (Exception, SystemExit) as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"

@@ -16,6 +16,7 @@ class SeikaDoctorTests(unittest.TestCase):
         return SimpleNamespace(
             target_channel_ids={123},
             codex_exec_enabled=True,
+            codex_exec_sandbox="read-only",
             x_feed_enabled=True,
             codex_exec_thread_state_path=str(Path(tmp_dir) / "data" / "threads.json"),
             usage_file=str(Path(tmp_dir) / "data" / "reply_usage.json"),
@@ -86,3 +87,19 @@ class SeikaDoctorTests(unittest.TestCase):
         by_name = {check.name: check for check in checks}
         self.assertIn("metrics.bot_behavior", by_name)
         self.assertIn("natural_reply_rate", by_name["metrics.bot_behavior"].detail)
+
+    def test_generate_doctor_checks_warns_when_danger_full_access_enabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = self._config(tmp_dir)
+            config.codex_exec_sandbox = "danger-full-access"
+
+            checks = generate_doctor_checks(
+                config,
+                x_feed_started=False,
+                which=lambda _: "/usr/bin/codex",
+                run_command=lambda _cmd, _timeout: (0, "ok", ""),
+            )
+
+        by_name = {check.name: check for check in checks}
+        self.assertEqual(by_name["codex.sandbox"].level, "WARN")
+        self.assertIn("danger-full-access", by_name["codex.sandbox"].detail)

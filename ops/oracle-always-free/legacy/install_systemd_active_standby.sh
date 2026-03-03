@@ -3,7 +3,7 @@ set -euo pipefail
 
 APP_DIR="${1:-/home/ubuntu/seika}"
 RUN_USER="${2:-$(id -un)}"
-TEMPLATE_PATH="${APP_DIR}/ops/oracle-always-free/seika-instance.service"
+TEMPLATE_PATH="${APP_DIR}/ops/oracle-always-free/legacy/seika-instance.service"
 ACTIVE_SERVICE="seika-active"
 STANDBY_SERVICE="seika-standby"
 LEGACY_SERVICE="seika"
