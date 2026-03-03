@@ -18,11 +18,13 @@ class RuntimeState:
     bot_reply_outcomes: dict[int, deque[bool]]
     messages_since_join: dict[int, int]
     last_bot_activity_at: dict[int, dt.datetime]
+    join_openai_last_activity_at: dict[int, dt.datetime]
+    starter_openai_last_activity_at: dict[int, dt.datetime]
     last_human_message_at: dict[int, dt.datetime]
     starter_last_activity_at: dict[int, dt.datetime]
     starter_recent_topics: dict[int, deque[str]]
     feature_paused: dict[str, bool]
-    generation_lock: asyncio.Lock
+    generation_locks: dict[int, asyncio.Lock]
     starter_loop_task: Optional[asyncio.Task]
 
 
@@ -40,6 +42,12 @@ def create_runtime_state(config: SeikaConfig) -> RuntimeState:
         last_bot_activity_at=defaultdict(
             lambda: dt.datetime.min.replace(tzinfo=dt.timezone.utc)
         ),
+        join_openai_last_activity_at=defaultdict(
+            lambda: dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+        ),
+        starter_openai_last_activity_at=defaultdict(
+            lambda: dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+        ),
         last_human_message_at={},
         starter_last_activity_at={},
         starter_recent_topics=defaultdict(
@@ -55,6 +63,10 @@ def create_runtime_state(config: SeikaConfig) -> RuntimeState:
             "apple_newsroom_feed": False,
             "white_house_feed": False,
         },
-        generation_lock=asyncio.Lock(),
+        generation_locks=defaultdict(asyncio.Lock),
         starter_loop_task=None,
     )
+
+
+def generation_lock_for_channel(state: RuntimeState, channel_id: int) -> asyncio.Lock:
+    return state.generation_locks[channel_id]
