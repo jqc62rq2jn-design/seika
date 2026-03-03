@@ -257,3 +257,16 @@ class CodexJobQueue:
                 (normalized,),
             )
             return int(cur.rowcount or 0)
+
+    def count_queued_by_thread_key(self, *, thread_key: str) -> int:
+        normalized = (thread_key or "").strip()
+        if not normalized:
+            return 0
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS count FROM codex_jobs WHERE status = 'queued' AND thread_key = ?",
+                (normalized,),
+            ).fetchone()
+            if row is None:
+                return 0
+            return int(row["count"] or 0)
