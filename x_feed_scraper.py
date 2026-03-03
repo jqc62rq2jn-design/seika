@@ -1,0 +1,254 @@
+from __future__ import annotations
+
+import logging
+import time
+from contextlib import suppress
+
+try:
+    from playwright.async_api import BrowserContext
+    from playwright.async_api import Error as PlaywrightError
+    from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+    from playwright.async_api import async_playwright
+except ModuleNotFoundError as exc:
+    raise SystemExit(
+        "playwright が見つかりません。`pip install playwright && playwright install chromium` を実行してください。"
+    ) from exc
+
+from x_feed_config import clean_env
+from x_feed_parsing import is_pinned_tweet, is_reply_tweet, parse_status_href
+from x_feed_state import Tweet
+
+
+class XScraper:
+    def __init__(
+        self,
+        context: BrowserContext,
+        timeout_ms: int,
+        *,
+        login_username: str = "",
+        login_password: str = "",
+        login_email: str = "",
+    ) -> None:
+        self.context = context
+        self.timeout_ms = timeout_ms
+        self.login_username = clean_env(login_username)
+        self.login_password = clean_env(login_password)
+        self.login_email = clean_env(login_email)
+
+    async def fetch_recent_tweets(self, handle: str, limit: int) -> list[Tweet]:
+        page = await self.context.new_page()
+        url = f"https://x.com/{handle}"
+        try:
+            await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+            if self._is_login_flow_url(page.url):
+                logged_in = await self._try_auto_login(page)
+                if logged_in:
+                    await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+            if self._is_login_flow_url(page.url):
+                raise RuntimeError(
+                    "X のログインセッションがありません。"
+                    "X_LOGIN_USERNAME / X_LOGIN_PASSWORD を設定するか、`python3 x_feed.py --prepare-login` を実行してください。"
+                )
+            try:
+                await page.wait_for_selector(
+                    "article[data-testid='tweet']",
+                    timeout=self.timeout_ms,
+                    state="attached",
+                )
+            except PlaywrightTimeoutError:
+                articles = await page.query_selector_all("article[data-testid='tweet']")
+                if not articles:
+                    raise
+            articles = await page.query_selector_all("article[data-testid='tweet']")
+
+            tweets: list[Tweet] = []
+            for article in articles[:limit]:
+                parsed = await self._parse_article(article)
+                if parsed:
+                    tweets.append(parsed)
+            return tweets
+        finally:
+            await page.close()
+
+    @staticmethod
+    def _is_login_flow_url(url: str) -> bool:
+        normalized = (url or "").lower()
+        return "/i/flow/login" in normalized or normalized.rstrip("/").endswith("/login")
+
+    async def _try_auto_login(self, page) -> bool:
+        if not self.login_username or not self.login_password:
+            logging.warning(
+                "X ログイン画面を検知しましたが、X_LOGIN_USERNAME / X_LOGIN_PASSWORD が未設定のため自動ログインできません。"
+            )
+            return False
+
+        logging.warning("X ログイン画面を検知したため、自動ログインを試行します。")
+        try:
+            if not self._is_login_flow_url(page.url):
+                await page.goto(
+                    "https://x.com/i/flow/login",
+                    wait_until="domcontentloaded",
+                    timeout=self.timeout_ms,
+                )
+
+            if not await self._fill_first_visible(
+                page,
+                "input[name='text'], input[autocomplete='username'], input[autocomplete='email'], "
+                "input[data-testid='ocfEnterTextTextInput'], input[inputmode='text']",
+                self.login_username,
+            ):
+                logging.warning("X 自動ログイン: ユーザー名入力欄を検出できませんでした。")
+                return False
+            if not await self._click_first_visible(
+                page,
+                "button[data-testid='LoginForm_Login_Button'], button:has-text('次へ'), button:has-text('Next'), "
+                "div[role='button']:has-text('次へ'), div[role='button']:has-text('Next'), "
+                "button:has-text('Sign in'), div[role='button']:has-text('Sign in')",
+            ):
+                logging.warning("X 自動ログイン: 次へボタンを検出できませんでした。")
+                return False
+            await page.wait_for_timeout(800)
+
+            if not await self._has_visible(
+                page,
+                "input[name='password'], input[type='password'], input[autocomplete='current-password']",
+            ):
+                challenge_value = self.login_email or self.login_username
+                if await self._fill_first_visible(
+                    page,
+                    "input[name='text'], input[autocomplete='username'], input[autocomplete='email'], "
+                    "input[data-testid='ocfEnterTextTextInput'], input[inputmode='text']",
+                    challenge_value,
+                ):
+                    await self._click_first_visible(
+                        page,
+                        "button:has-text('次へ'), button:has-text('Next'), "
+                        "div[role='button']:has-text('次へ'), div[role='button']:has-text('Next')",
+                    )
+                    await page.wait_for_timeout(800)
+
+            if not await self._fill_first_visible(
+                page,
+                "input[name='password'], input[type='password'], input[autocomplete='current-password']",
+                self.login_password,
+            ):
+                logging.warning("X 自動ログイン: パスワード入力欄を検出できませんでした。")
+                return False
+
+            clicked = await self._click_first_visible(
+                page,
+                "button[data-testid='LoginForm_Login_Button'], button:has-text('ログイン'), button:has-text('Log in'), "
+                "div[role='button']:has-text('ログイン'), div[role='button']:has-text('Log in')",
+            )
+            if not clicked:
+                await page.keyboard.press("Enter")
+
+            await page.wait_for_timeout(1200)
+            with suppress(PlaywrightTimeoutError):
+                await page.wait_for_load_state("domcontentloaded", timeout=self.timeout_ms)
+        except (PlaywrightTimeoutError, PlaywrightError) as exc:
+            logging.warning("X 自動ログインに失敗しました: %s", exc)
+            return False
+
+        if self._is_login_flow_url(page.url):
+            logging.warning("X 自動ログインに失敗しました: ログイン画面から遷移できませんでした。")
+            return False
+
+        logging.info("X 自動ログインに成功しました。")
+        return True
+
+    async def _find_visible_target(self, page, selector: str, *, timeout_ms: int):
+        locator = page.locator(selector)
+        count = await locator.count()
+        if count <= 0:
+            return None
+        max_candidates = min(count, 12)
+        timeout = max(200, timeout_ms)
+        deadline = time.monotonic() + (timeout / 1000.0)
+        while time.monotonic() < deadline:
+            for index in range(max_candidates):
+                target = locator.nth(index)
+                try:
+                    if await target.is_visible():
+                        return target
+                except PlaywrightError:
+                    continue
+            await page.wait_for_timeout(120)
+        return None
+
+    async def _has_visible(self, page, selector: str, *, timeout_ms: int = 1200) -> bool:
+        target = await self._find_visible_target(page, selector, timeout_ms=timeout_ms)
+        return target is not None
+
+    async def _fill_first_visible(self, page, selector: str, value: str) -> bool:
+        if not value:
+            return False
+        target = await self._find_visible_target(
+            page,
+            selector,
+            timeout_ms=min(self.timeout_ms, 6000),
+        )
+        if target is None:
+            return False
+        try:
+            await target.click()
+            await target.fill(value)
+            return True
+        except (PlaywrightTimeoutError, PlaywrightError):
+            return False
+
+    async def _click_first_visible(self, page, selector: str) -> bool:
+        target = await self._find_visible_target(
+            page,
+            selector,
+            timeout_ms=min(self.timeout_ms, 6000),
+        )
+        if target is None:
+            return False
+        try:
+            await target.click()
+            return True
+        except (PlaywrightTimeoutError, PlaywrightError):
+            return False
+
+    async def _parse_article(self, article) -> Tweet | None:
+        status = await self._extract_status(article)
+        if not status:
+            return None
+
+        account, tweet_id, url = status
+
+        text_node = await article.query_selector("[data-testid='tweetText']")
+        text = (await text_node.inner_text()).strip() if text_node else ""
+
+        social_node = await article.query_selector("[data-testid='socialContext']")
+        social_text = (await social_node.inner_text()).strip() if social_node else ""
+
+        article_text = (await article.inner_text()).strip()
+        is_reply = is_reply_tweet(article_text, social_text)
+        is_pinned = is_pinned_tweet(article_text, social_text)
+
+        return Tweet(
+            account=account,
+            tweet_id=tweet_id,
+            url=url,
+            text=text,
+            is_reply=is_reply,
+            is_pinned=is_pinned,
+        )
+
+    async def _extract_status(self, article) -> tuple[str, str, str] | None:
+        time_nodes = await article.query_selector_all("a[href*='/status/'] time")
+        for node in time_nodes:
+            href = await node.evaluate("el => el.closest('a')?.getAttribute('href')")
+            parsed = parse_status_href(href)
+            if parsed:
+                return parsed
+
+        anchors = await article.query_selector_all("a[href*='/status/']")
+        for anchor in anchors:
+            href = await anchor.get_attribute("href")
+            parsed = parse_status_href(href)
+            if parsed:
+                return parsed
+        return None

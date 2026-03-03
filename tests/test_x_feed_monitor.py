@@ -29,7 +29,7 @@ class XFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
             side_effect=[RuntimeError("boom"), asyncio.CancelledError()]
         )
 
-        with patch("x_feed.asyncio.sleep", new=AsyncMock()) as sleep_mock:
+        with patch("x_feed_monitor.asyncio.sleep", new=AsyncMock()) as sleep_mock:
             with self.assertRaises(asyncio.CancelledError):
                 await monitor._run_loop()
 
