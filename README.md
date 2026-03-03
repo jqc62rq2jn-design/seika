@@ -279,7 +279,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 
 ## Operational Commands
 
-- `/seika status`: 稼働状態と当日トークン使用量
+- `/seika status`: 稼働状態と当日トークン使用量（実行中の Git branch / HEAD / dirty 状態を含む）
 - `/seika pause <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed|white_house_feed>`: 指定機能を停止
 - `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed|white_house_feed>`: 指定機能を再開
 - `/seika restart`: 再起動を遅延予約し、再起動後に `[最終報告]` を通知

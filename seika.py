@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+import subprocess
 from pathlib import Path
 from dataclasses import dataclass
 from typing import Literal
@@ -34,7 +35,7 @@ from interaction_response_utils import send_followup_with_channel_fallback
 from seika_env import load_config
 from seika_env import env_int
 from seika_env import first_env
-from seika_status import build_behavior_metric_lines, build_status_lines
+from seika_status import RuntimeGitState, build_behavior_metric_lines, build_status_lines
 from seika_state import create_runtime_state
 from sensitive_masking import mask_sensitive_ids
 from usage_tracker import UsageTracker
@@ -51,6 +52,7 @@ logging.basicConfig(
     datefmt="%H:%M:%S",
 )
 logger = logging.getLogger(__name__)
+repo_root = Path(__file__).resolve().parent
 
 config = load_config()
 
@@ -150,6 +152,32 @@ white_house_feed_lock_path = Path(
     )
 )
 instance_role = normalize_instance_role(first_env("SEIKA_INSTANCE_ROLE", default="legacy"))
+
+
+def _read_runtime_git_state() -> RuntimeGitState | None:
+    def _git_text(*args: str) -> str:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=repo_root,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        return result.stdout.strip()
+
+    try:
+        tracked_dirty_output = _git_text("status", "--short", "--untracked-files=no")
+        untracked_output = _git_text("ls-files", "--others", "--exclude-standard")
+        return RuntimeGitState(
+            branch=_git_text("branch", "--show-current") or "detached",
+            head=_git_text("rev-parse", "--short=12", "HEAD"),
+            tracked_dirty=bool(tracked_dirty_output),
+            untracked_count=len([line for line in untracked_output.splitlines() if line.strip()]),
+        )
+    except (OSError, subprocess.SubprocessError):
+        logger.exception("[status] failed to read runtime git state")
+        return None
 leader_eligible = resolve_leader_eligibility(
     instance_role=instance_role,
     env_override=first_env("SEIKA_LEADER_ELIGIBLE", default=""),
@@ -704,6 +732,7 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
     if not await _ensure_operator(interaction):
         return
 
+    runtime_git_state = _read_runtime_git_state()
     status_lines = build_status_lines(
         join_state=_feature_state_text("join"),
         starter_state=_feature_state_text("starter"),
@@ -736,6 +765,7 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
         codex_sandbox=config.codex_exec_sandbox,
         codex_timeout_seconds=config.codex_exec_timeout_seconds,
         codex_locked_keys=await codex_exec_locks.locked_key_count(),
+        runtime_git_state=runtime_git_state,
         starter_check_interval_seconds=config.starter_check_interval_seconds,
         x_feed_lock_path=x_feed_lock_path,
         pixiv_feed_lock_path=pixiv_feed_lock_path,
