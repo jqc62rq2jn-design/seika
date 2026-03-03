@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from x_feed import XFeedMonitor
+from x_feed import Tweet, XFeedMonitor
 
 
 class XFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
@@ -54,3 +54,35 @@ class XFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(monitor.consecutive_loop_failures, 0)
         self.assertIsNotNone(monitor.last_success_at)
         state_store.save.assert_called_once_with()
+
+    async def test_notify_tweet_skips_when_channel_policy_disables_notifications(self) -> None:
+        channel = SimpleNamespace(send=AsyncMock())
+        monitor = XFeedMonitor(
+            client=SimpleNamespace(
+                get_channel=lambda _: channel,
+                fetch_channel=AsyncMock(return_value=channel),
+            ),
+            config=SimpleNamespace(
+                parallelism=1,
+                target_accounts=["openai"],
+                interval_seconds=60,
+                notify_channel_id=123,
+                use_fxtwitter=False,
+            ),
+            scraper=SimpleNamespace(),
+            state_store=SimpleNamespace(save=Mock()),
+            notify_allowed_resolver=lambda _: False,
+        )
+
+        await monitor._notify_tweet(
+            Tweet(
+                account="openai",
+                tweet_id="1",
+                url="https://x.com/openai/status/1",
+                text="hello",
+                is_reply=False,
+                is_pinned=False,
+            )
+        )
+
+        channel.send.assert_not_awaited()

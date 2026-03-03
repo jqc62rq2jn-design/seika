@@ -25,7 +25,13 @@ from codex_exec import CodexExecConfig, reset_saved_thread_id, run_codex_exec
 from seika_leader_controller import SeikaLeaderController
 from seika_leader_lock import SeikaLeaderLock
 from seika_leader_policy import normalize_instance_role, resolve_leader_eligibility
-from seika_runtime_policy import should_start_codex_worker
+from seika_runtime_policy import (
+    describe_quiet_hours,
+    is_feature_in_quiet_hours,
+    resolve_codex_output_mode,
+    should_start_codex_worker,
+)
+from seika_runtime_store import SeikaRuntimeStore
 from features.common import summarize_bot_behavior_metrics
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
@@ -70,6 +76,14 @@ client = discord.Client(intents=intents)
 tree = app_commands.CommandTree(client)
 
 state = create_runtime_state(config)
+runtime_store = SeikaRuntimeStore(
+    path=config.runtime_state_path,
+    feature_names=tuple(state.feature_paused.keys()),
+    corrupt_pause_mode=config.pause_state_corrupt_mode,
+    audit_max_entries=config.audit_log_max_entries,
+    logger=logger,
+)
+state.feature_paused = runtime_store.restore_feature_paused(state.feature_paused)
 usage_tracker = UsageTracker(config.usage_file, retention_days=config.usage_retention_days)
 
 join_feature = JoinFeature(
@@ -93,8 +107,15 @@ pipeline = MessagePipeline(
     join_feature=join_feature,
     starter_feature=starter_feature,
     link_translation_feature=link_translation_feature,
+    feature_policy_resolver=lambda channel_id, feature: _channel_feature_enabled(
+        channel_id, feature
+    ),
 )
-x_feed_service = XFeedService(discord_client=client, enabled=config.x_feed_enabled)
+x_feed_service = XFeedService(
+    discord_client=client,
+    enabled=config.x_feed_enabled,
+    notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(channel_id, "x_feed"),
+)
 pixiv_feed_service = PixivFeedService(discord_client=client, enabled=config.pixiv_feed_enabled)
 youtube_feed_service = YouTubeFeedService(
     discord_client=client,
@@ -205,6 +226,7 @@ codex_worker_task: asyncio.Task | None = None
 codex_worker_id = f"{instance_role}-{uuid4().hex[:8]}"
 codex_worker_draining = False
 codex_worker_inflight_job_id: str | None = None
+quiet_hours_task: asyncio.Task | None = None
 
 
 @dataclass(frozen=True)
@@ -307,12 +329,53 @@ async def _ensure_leader(interaction: discord.Interaction) -> bool:
 def _feature_state_text(feature: str) -> str:
     if state.feature_paused.get(feature, False):
         return "paused"
+    if _feature_in_quiet_hours(feature):
+        return "quiet_hours"
     if feature == "x_feed":
         if x_feed_service.started and x_feed_service.consecutive_loop_failures() > 0:
             return "degraded"
         if not x_feed_service.started and x_feed_service.last_status_error():
             return "error"
     return "running"
+
+
+def _feature_in_quiet_hours(feature: str) -> bool:
+    return is_feature_in_quiet_hours(
+        feature=feature,
+        quiet_hours_rules=config.quiet_hours_rules,
+        timezone_name=config.quiet_hours_timezone,
+    )
+
+
+def _feature_effectively_paused(feature: str) -> bool:
+    return state.feature_paused.get(feature, False) or _feature_in_quiet_hours(feature)
+
+
+def _channel_feature_enabled(channel_id: int, feature: str) -> bool:
+    policy_value = runtime_store.channel_feature_enabled(channel_id, feature)
+    if policy_value is False:
+        return False
+    if feature in {"join", "starter"} and _feature_effectively_paused(feature):
+        return False
+    return True
+
+
+def _resolve_codex_output_mode(*, channel_id: int | None, override_mode: str | None) -> str:
+    channel_policy_mode = runtime_store.codex_output_mode(channel_id) if channel_id else None
+    return resolve_codex_output_mode(
+        default_mode=config.codex_exec_output_mode,
+        channel_policy_mode=channel_policy_mode,
+        override_mode=override_mode,
+    )
+
+
+def _record_audit(*, user_id: int, command: str, result: str, detail: str = "") -> None:
+    runtime_store.append_audit_entry(
+        user_id=user_id,
+        command=command,
+        result=result,
+        detail=detail,
+    )
 
 
 def _resolve_codex_thread_key(*, channel_id: int | None, user_id: int | None) -> str:
@@ -555,7 +618,7 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
             channel_id=message.channel.id,
             prompt=prompt or "",
             thread_key=thread_key,
-            output_mode=config.codex_exec_output_mode,
+            output_mode=_resolve_codex_output_mode(channel_id=None, override_mode=None),
         )
         return
 
@@ -580,7 +643,7 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
             send_text=message.channel.send,
             split_message=_split_discord_message,
             max_reply_chars=config.codex_exec_max_reply_chars,
-            output_mode=config.codex_exec_output_mode,
+            output_mode=_resolve_codex_output_mode(channel_id=None, override_mode=None),
             lock_try_acquire=codex_exec_locks.try_acquire,
             lock_release=codex_exec_locks.release,
             exec_config=codex_exec_config,
@@ -666,7 +729,10 @@ async def _handle_mention_codex_message(message: discord.Message) -> bool:
             channel_id=message.channel.id,
             prompt=validated_prompt or "",
             thread_key=thread_key,
-            output_mode=config.codex_exec_output_mode,
+            output_mode=_resolve_codex_output_mode(
+                channel_id=getattr(message.channel, "id", None),
+                override_mode=None,
+            ),
         )
         return True
 
@@ -692,7 +758,10 @@ async def _handle_mention_codex_message(message: discord.Message) -> bool:
             send_text=message.channel.send,
             split_message=_split_discord_message,
             max_reply_chars=config.codex_exec_max_reply_chars,
-            output_mode=config.codex_exec_output_mode,
+            output_mode=_resolve_codex_output_mode(
+                channel_id=getattr(message.channel, "id", None),
+                override_mode=None,
+            ),
             lock_try_acquire=codex_exec_locks.try_acquire,
             lock_release=codex_exec_locks.release,
             exec_config=codex_exec_config,
@@ -715,6 +784,7 @@ async def _handle_mention_codex_message(message: discord.Message) -> bool:
 
 async def _pause_feature(feature: str) -> None:
     state.feature_paused[feature] = True
+    runtime_store.set_feature_paused(feature, True)
     if feature == "year_progress":
         await year_progress_service.stop()
     if feature == "x_feed":
@@ -731,6 +801,9 @@ async def _pause_feature(feature: str) -> None:
 
 async def _resume_feature(feature: str) -> None:
     state.feature_paused[feature] = False
+    runtime_store.set_feature_paused(feature, False)
+    if _feature_in_quiet_hours(feature):
+        return
     if feature == "year_progress":
         await year_progress_service.start()
     if feature == "x_feed":
@@ -755,6 +828,11 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
         return
 
     runtime_git_state = _read_runtime_git_state()
+    active_quiet_hours_features = tuple(
+        feature
+        for feature in ("join", "starter", "x_feed")
+        if _feature_in_quiet_hours(feature)
+    )
     status_lines = build_status_lines(
         join_state=_feature_state_text("join"),
         starter_state=_feature_state_text("starter"),
@@ -763,6 +841,11 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
         year_progress_enabled=config.year_progress_enabled,
         year_progress_timezone=config.year_progress_timezone,
         year_progress_check_interval_seconds=config.year_progress_check_interval_seconds,
+        pause_state_restored=runtime_store.pause_state_restored,
+        pause_state_warning=runtime_store.warning,
+        quiet_hours_timezone=config.quiet_hours_timezone,
+        quiet_hours_description=describe_quiet_hours(config.quiet_hours_rules),
+        active_quiet_hours_features=active_quiet_hours_features,
         x_feed_state=_feature_state_text("x_feed"),
         x_feed_started=x_feed_service.started,
         x_feed_enabled=config.x_feed_enabled,
@@ -791,6 +874,7 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
         codex_timeout_seconds=config.codex_exec_timeout_seconds,
         codex_output_mode=config.codex_exec_output_mode,
         codex_locked_keys=await codex_exec_locks.locked_key_count(),
+        policy_channel_count=runtime_store.policy_channel_count(),
         runtime_git_state=runtime_git_state,
         starter_check_interval_seconds=config.starter_check_interval_seconds,
         x_feed_lock_path=x_feed_lock_path,
@@ -847,6 +931,39 @@ async def seika_usage(interaction: discord.Interaction) -> None:
             f"avg30_ratio={avg30_ratio * 100:.0f}% forecast={forecast}"
         ),
     ]
+    _record_audit(
+        user_id=interaction.user.id,
+        command="/seika usage",
+        result="ok",
+        detail=f"avg7={summary_7d.average_tokens_per_day:.1f} avg30={summary_30d.average_tokens_per_day:.1f}",
+    )
+    await interaction.response.send_message("\n".join(lines), ephemeral=False)
+
+
+@seika_group.command(name="audit", description="運用コマンドの監査ログを表示")
+@app_commands.describe(limit="表示件数（1-20）")
+async def seika_audit(interaction: discord.Interaction, limit: int = 10) -> None:
+    if not await _ensure_operator(interaction):
+        return
+
+    safe_limit = max(1, min(20, limit))
+    entries = runtime_store.recent_audit_entries(safe_limit)
+    if not entries:
+        await interaction.response.send_message("audit log はまだありません。", ephemeral=False)
+        return
+    lines = [
+        (
+            f"audit: ts={entry.timestamp} user={entry.user_id} "
+            f"command={entry.command} result={entry.result} detail={entry.detail or '-'}"
+        )
+        for entry in entries
+    ]
+    _record_audit(
+        user_id=interaction.user.id,
+        command="/seika audit",
+        result="ok",
+        detail=f"limit={safe_limit}",
+    )
     await interaction.response.send_message("\n".join(lines), ephemeral=False)
 
 
@@ -860,6 +977,143 @@ FeatureName = Literal[
     "apple_newsroom_feed",
     "white_house_feed",
 ]
+
+PolicyFeatureName = Literal[
+    "join",
+    "starter",
+    "link_translation",
+    "x_feed",
+    "codex_output_mode",
+]
+
+policy_group = app_commands.Group(name="policy", description="チャンネル単位の機能ポリシー")
+
+
+def _resolve_policy_channel_id(interaction: discord.Interaction, channel_id: int | None) -> int | None:
+    if channel_id is not None:
+        return channel_id
+    if interaction.channel_id is not None:
+        return interaction.channel_id
+    return None
+
+
+def _build_policy_lines(channel_id: int) -> list[str]:
+    policy = runtime_store.get_channel_policy(channel_id)
+    lines = [f"policy: channel={channel_id}"]
+    for feature in ("join", "starter", "link_translation", "x_feed"):
+        value = policy.get(feature)
+        text = "inherit" if not isinstance(value, bool) else ("enabled" if value else "disabled")
+        lines.append(f"policy_feature: {feature}={text}")
+    mode = runtime_store.codex_output_mode(channel_id) or "inherit"
+    effective_mode = _resolve_codex_output_mode(channel_id=channel_id, override_mode=None)
+    lines.append(f"policy_codex_output_mode: stored={mode} effective={effective_mode}")
+    return lines
+
+
+@policy_group.command(name="show", description="チャンネルポリシーを表示")
+@app_commands.describe(channel_id="対象チャンネルID（省略時は現在のチャンネル）")
+async def seika_policy_show(interaction: discord.Interaction, channel_id: int | None = None) -> None:
+    if not await _ensure_operator(interaction):
+        return
+    resolved_channel_id = _resolve_policy_channel_id(interaction, channel_id)
+    if resolved_channel_id is None:
+        await interaction.response.send_message("channel_id を特定できませんでした。", ephemeral=False)
+        return
+    _record_audit(
+        user_id=interaction.user.id,
+        command="/seika policy show",
+        result="ok",
+        detail=f"channel={resolved_channel_id}",
+    )
+    await interaction.response.send_message(
+        "\n".join(_build_policy_lines(resolved_channel_id)),
+        ephemeral=False,
+    )
+
+
+@policy_group.command(name="set", description="チャンネルポリシーを設定")
+@app_commands.describe(
+    feature="設定対象",
+    enabled="機能の有効/無効（codex_output_mode 以外で使用）",
+    mode="codex 出力モード（feature=codex_output_mode の時に使用）",
+    channel_id="対象チャンネルID（省略時は現在のチャンネル）",
+)
+async def seika_policy_set(
+    interaction: discord.Interaction,
+    feature: PolicyFeatureName,
+    enabled: bool | None = None,
+    mode: Literal["stream", "final-only"] | None = None,
+    channel_id: int | None = None,
+) -> None:
+    if not await _ensure_operator(interaction):
+        return
+    if not await _ensure_leader(interaction):
+        return
+    resolved_channel_id = _resolve_policy_channel_id(interaction, channel_id)
+    if resolved_channel_id is None:
+        await interaction.response.send_message("channel_id を特定できませんでした。", ephemeral=False)
+        return
+    if feature == "codex_output_mode":
+        if mode is None:
+            await interaction.response.send_message("mode を指定してください。", ephemeral=False)
+            return
+        runtime_store.set_channel_policy(
+            channel_id=resolved_channel_id,
+            feature=feature,
+            codex_output_mode=mode,
+        )
+        detail = f"channel={resolved_channel_id} feature={feature} mode={mode}"
+    else:
+        if enabled is None:
+            await interaction.response.send_message("enabled を指定してください。", ephemeral=False)
+            return
+        runtime_store.set_channel_policy(
+            channel_id=resolved_channel_id,
+            feature=feature,
+            enabled=enabled,
+        )
+        detail = f"channel={resolved_channel_id} feature={feature} enabled={enabled}"
+    _record_audit(
+        user_id=interaction.user.id,
+        command="/seika policy set",
+        result="ok",
+        detail=detail,
+    )
+    await interaction.response.send_message(
+        "\n".join(_build_policy_lines(resolved_channel_id)),
+        ephemeral=False,
+    )
+
+
+@policy_group.command(name="clear", description="チャンネルポリシーを解除")
+@app_commands.describe(
+    feature="解除対象（省略時はチャンネル全体）",
+    channel_id="対象チャンネルID（省略時は現在のチャンネル）",
+)
+async def seika_policy_clear(
+    interaction: discord.Interaction,
+    feature: PolicyFeatureName | None = None,
+    channel_id: int | None = None,
+) -> None:
+    if not await _ensure_operator(interaction):
+        return
+    if not await _ensure_leader(interaction):
+        return
+    resolved_channel_id = _resolve_policy_channel_id(interaction, channel_id)
+    if resolved_channel_id is None:
+        await interaction.response.send_message("channel_id を特定できませんでした。", ephemeral=False)
+        return
+    runtime_store.clear_channel_policy(channel_id=resolved_channel_id, feature=feature)
+    _record_audit(
+        user_id=interaction.user.id,
+        command="/seika policy clear",
+        result="ok",
+        detail=f"channel={resolved_channel_id} feature={feature or 'all'}",
+    )
+    await interaction.response.send_message(
+        "\n".join(_build_policy_lines(resolved_channel_id)),
+        ephemeral=False,
+    )
 
 
 @seika_group.command(name="pause", description="機能を一時停止")
@@ -877,6 +1131,12 @@ async def seika_pause(interaction: discord.Interaction, feature: FeatureName) ->
 
     await _pause_feature(feature)
     logger.info("[command] paused feature=%s user_id=%s", feature, interaction.user.id)
+    _record_audit(
+        user_id=interaction.user.id,
+        command="/seika pause",
+        result="ok",
+        detail=f"feature={feature}",
+    )
     await interaction.followup.send(f"{feature} を停止しました。", ephemeral=False)
 
 
@@ -911,6 +1171,18 @@ async def seika_resume(interaction: discord.Interaction, feature: FeatureName) -
         return
 
     logger.info("[command] resumed feature=%s user_id=%s", feature, interaction.user.id)
+    _record_audit(
+        user_id=interaction.user.id,
+        command="/seika resume",
+        result="ok",
+        detail=f"feature={feature} state={_feature_state_text(feature)}",
+    )
+    if _feature_in_quiet_hours(feature):
+        await interaction.followup.send(
+            f"{feature} の手動pauseは解除しました。quiet hours 中のため、時間帯が明けるまで自動再開を待ちます。",
+            ephemeral=False,
+        )
+        return
     if retry_failed_x_feed:
         await interaction.followup.send(f"{feature} の起動を再試行しました。", ephemeral=False)
         return
@@ -961,7 +1233,10 @@ async def seika_codex(
     if ephemeral or not channel_id:
         destination = "dm"
         channel_id = None
-    output_mode = mode or config.codex_exec_output_mode
+    output_mode = _resolve_codex_output_mode(
+        channel_id=interaction.channel_id,
+        override_mode=mode,
+    )
 
     async def on_started(request_id: str) -> None:
         await codex_restart_notifier.mark_started(
@@ -976,6 +1251,12 @@ async def seika_codex(
         await codex_restart_notifier.mark_finished(request_id)
 
     await interaction.response.defer(ephemeral=ephemeral, thinking=True)
+    _record_audit(
+        user_id=interaction.user.id,
+        command="/seika codex",
+        result="accepted",
+        detail=f"thread_key={thread_key} output_mode={output_mode}",
+    )
     codex_task = asyncio.create_task(
         run_codex_request(
             log_key="command",
@@ -1083,6 +1364,12 @@ async def seika_codex_reset(interaction: discord.Interaction) -> None:
         mask_sensitive_ids(thread_key),
         bool(removed_thread_id),
     )
+    _record_audit(
+        user_id=interaction.user.id,
+        command="/seika codex_reset",
+        result="ok",
+        detail=f"thread_key={thread_key} removed={bool(removed_thread_id)}",
+    )
     if removed_thread_id:
         await interaction.followup.send(
             "このチャンネルのCodex文脈を初期化しました。次回の `/seika codex` と `@seika` は新規threadで開始されます。",
@@ -1141,6 +1428,12 @@ async def seika_codex_kill(interaction: discord.Interaction) -> None:
         "codexジョブの強制終了を要求しました。\n" + "\n".join(details),
         ephemeral=ephemeral,
     )
+    _record_audit(
+        user_id=interaction.user.id,
+        command="/seika codex_kill",
+        result="ok",
+        detail=f"thread_key={thread_key} cancelled={cancelled} purged={purged}",
+    )
 
 
 @seika_group.command(name="doctor", description="設定・依存関係を自己診断")
@@ -1167,6 +1460,12 @@ async def seika_doctor(interaction: discord.Interaction) -> None:
 
     message = "\n".join(lines)
     chunks = _split_discord_message(message, 1800)
+    _record_audit(
+        user_id=interaction.user.id,
+        command="/seika doctor",
+        result="ok",
+        detail=f"ok={ok_count} warn={warn_count} error={error_count}",
+    )
     for chunk in chunks:
         await interaction.followup.send(chunk, ephemeral=False)
 
@@ -1227,6 +1526,12 @@ async def seika_restart(interaction: discord.Interaction) -> None:
         seika_restart_delay_seconds,
         detail,
         interaction.user.id,
+    )
+    _record_audit(
+        user_id=interaction.user.id,
+        command="/seika restart",
+        result="ok",
+        detail=f"delay={seika_restart_delay_seconds}s unit={detail}",
     )
     await interaction.followup.send(
         seika_restart_notifier.build_scheduled_message(
@@ -1365,6 +1670,7 @@ async def kintai_test(interaction: discord.Interaction) -> None:
     )
 
 
+seika_group.add_command(policy_group)
 tree.add_command(seika_group)
 pipeline.dm_codex_handler = _handle_dm_codex_message
 pipeline.mention_codex_handler = _handle_mention_codex_message
@@ -1381,6 +1687,30 @@ async def starter_loop() -> None:
         await asyncio.sleep(max(10, config.starter_check_interval_seconds))
 
 
+async def _reconcile_quiet_hours_services() -> None:
+    if state.feature_paused.get("x_feed", False):
+        return
+    if _feature_in_quiet_hours("x_feed"):
+        if x_feed_service.started:
+            await x_feed_service.stop()
+        return
+    if config.x_feed_enabled and not x_feed_service.started:
+        try:
+            await x_feed_service.start()
+        except Exception:
+            logger.exception("[quiet_hours] failed to resume x_feed after quiet hours")
+
+
+async def quiet_hours_loop() -> None:
+    await client.wait_until_ready()
+    while not client.is_closed():
+        try:
+            await _reconcile_quiet_hours_services()
+        except Exception:
+            logger.exception("[quiet_hours] loop error")
+        await asyncio.sleep(30)
+
+
 async def _start_leader_runtime() -> None:
     global codex_worker_task
     if should_start_codex_worker(
@@ -1395,6 +1725,9 @@ async def _start_leader_runtime() -> None:
     await starter_feature.seed_last_human_activity()
     if state.starter_loop_task is None or state.starter_loop_task.done():
         state.starter_loop_task = asyncio.create_task(starter_loop(), name="seika-starter-loop")
+    global quiet_hours_task
+    if quiet_hours_task is None or quiet_hours_task.done():
+        quiet_hours_task = asyncio.create_task(quiet_hours_loop(), name="seika-quiet-hours-loop")
 
     if state.feature_paused.get("year_progress", False):
         logger.info("[year_progress] startup skipped because paused")
@@ -1406,8 +1739,8 @@ async def _start_leader_runtime() -> None:
             await client.close()
             return
 
-    if state.feature_paused.get("x_feed", False):
-        logger.info("[x_feed] startup skipped because paused")
+    if _feature_effectively_paused("x_feed"):
+        logger.info("[x_feed] startup skipped because paused_or_quiet_hours")
     elif not x_feed_service.started:
         try:
             await x_feed_service.start()
@@ -1609,7 +1942,7 @@ async def on_message(message: discord.Message) -> None:
 
 
 async def shutdown() -> None:
-    global leader_probe_task, codex_worker_task, codex_worker_draining
+    global leader_probe_task, codex_worker_task, codex_worker_draining, quiet_hours_task
     task = state.starter_loop_task
     state.starter_loop_task = None
     if task is not None:
@@ -1624,6 +1957,14 @@ async def shutdown() -> None:
     await youtube_feed_service.stop()
     await apple_newsroom_feed_service.stop()
     await white_house_feed_service.stop()
+    active_quiet_hours_task = quiet_hours_task
+    quiet_hours_task = None
+    if active_quiet_hours_task is not None:
+        active_quiet_hours_task.cancel()
+        try:
+            await active_quiet_hours_task
+        except asyncio.CancelledError:
+            pass
     probe_task = leader_probe_task
     leader_probe_task = None
     if probe_task is not None:
