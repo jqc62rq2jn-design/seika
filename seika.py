@@ -31,6 +31,7 @@ from features.common import summarize_bot_behavior_metrics
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
 from features.starter_feature import StarterFeature
+from features.x_link_translation_feature import XLinkTranslationFeature
 from message_pipeline import MessagePipeline
 from interaction_response_utils import send_followup_with_channel_fallback
 from seika_env import load_config
@@ -97,12 +98,14 @@ starter_feature = StarterFeature(
     openai_client=client_openai,
     discord_client=client,
 )
+x_link_translation_feature = XLinkTranslationFeature(state=state)
 link_translation_feature = LinkTranslationFeature(state=state)
 pipeline = MessagePipeline(
     config=config,
     state=state,
     join_feature=join_feature,
     starter_feature=starter_feature,
+    x_link_translation_feature=x_link_translation_feature,
     link_translation_feature=link_translation_feature,
     feature_policy_resolver=lambda channel_id, feature: _channel_feature_enabled(
         channel_id, feature

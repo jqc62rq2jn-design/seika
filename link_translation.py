@@ -8,8 +8,6 @@ from dataclasses import dataclass
 from typing import Literal
 from urllib import error, parse, request
 
-from x_feed_parsing import x_to_fxtwitter
-
 SONG_LINK_API_ENDPOINT = "https://api.song.link/v1-alpha.1/links"
 URL_RE = re.compile(r"https?://[^\s<>()]+", re.IGNORECASE)
 TRAILING_PUNCTUATION = ".,!?;:)]}>'\"。、，．！？；：）］｝」』》〉"
@@ -84,19 +82,6 @@ class SongLinkInvalidResponseError(RuntimeError):
     pass
 
 
-async def send_shared_urls_message(channel: object, share_urls: list[str]) -> bool:
-    normalized_urls = [url.strip() for url in share_urls if (url or "").strip()]
-    if not normalized_urls:
-        return False
-
-    send_method = getattr(channel, "send", None)
-    if not callable(send_method):
-        return False
-
-    await send_method("\n".join(normalized_urls))
-    return True
-
-
 async def send_translation_message(
     channel: object,
     result: LinkTranslationResult,
@@ -105,7 +90,13 @@ async def send_translation_message(
     share_url = result.spotify_url or result.apple_music_url or result.youtube_music_url
     if result.status != "converted" or not share_url:
         return False
-    return await send_shared_urls_message(channel, [share_url])
+
+    send_method = getattr(channel, "send", None)
+    if not callable(send_method):
+        return False
+
+    await send_method(share_url)
+    return True
 
 
 def _strip_trailing_punctuation(url: str) -> str:
@@ -127,15 +118,6 @@ def _is_spotify_host(host: str) -> bool:
     if normalized_host.startswith("www."):
         normalized_host = normalized_host[4:]
     return normalized_host == "open.spotify.com"
-
-
-def _is_x_host(host: str) -> bool:
-    normalized_host = host.lower()
-    if normalized_host.startswith("www."):
-        normalized_host = normalized_host[4:]
-    if normalized_host.startswith("mobile."):
-        normalized_host = normalized_host[7:]
-    return normalized_host in {"x.com", "twitter.com"}
 
 
 def extract_apple_music_urls(text: str) -> list[str]:
@@ -180,32 +162,6 @@ def extract_spotify_urls(text: str) -> list[str]:
         seen.add(candidate)
         urls.append(candidate)
     return urls
-
-
-def extract_x_urls(text: str) -> list[str]:
-    if not text:
-        return []
-
-    urls: list[str] = []
-    seen: set[str] = set()
-    for match in URL_RE.finditer(text):
-        candidate = _strip_trailing_punctuation(match.group(0))
-        if not candidate:
-            continue
-
-        parsed = parse.urlparse(candidate)
-        if not _is_x_host(parsed.netloc):
-            continue
-
-        if candidate in seen:
-            continue
-        seen.add(candidate)
-        urls.append(candidate)
-    return urls
-
-
-def convert_x_urls_to_fxtwitter(text: str) -> list[str]:
-    return [x_to_fxtwitter(url) for url in extract_x_urls(text)]
 
 
 def is_supported_apple_song_url(url: str) -> bool:
@@ -810,11 +766,8 @@ __all__ = [
     "LinkTranslationResult",
     "extract_apple_music_urls",
     "extract_spotify_urls",
-    "extract_x_urls",
-    "convert_x_urls_to_fxtwitter",
     "is_supported_apple_song_url",
     "is_supported_spotify_track_url",
-    "send_shared_urls_message",
     "send_translation_message",
     "translate_apple_url",
     "translate_spotify_url",
