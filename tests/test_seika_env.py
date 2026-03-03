@@ -149,3 +149,28 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertTrue(config.youtube_feed_enabled)
         self.assertTrue(config.apple_newsroom_feed_enabled)
         self.assertTrue(config.white_house_feed_enabled)
+
+    def test_load_config_downgrades_danger_full_access_without_explicit_allow(self) -> None:
+        env = {
+            "TOKEN": "token",
+            "OPENAI_API_KEY": "key",
+            "SEIKA_CODEX_EXEC_SANDBOX": "danger-full-access",
+        }
+        with patch.dict("os.environ", env, clear=True):
+            with patch("seika_env.load_dotenv", return_value=True):
+                config = load_config()
+
+        self.assertEqual(config.codex_exec_sandbox, "workspace-write")
+
+    def test_load_config_keeps_danger_full_access_when_explicitly_allowed(self) -> None:
+        env = {
+            "TOKEN": "token",
+            "OPENAI_API_KEY": "key",
+            "SEIKA_CODEX_EXEC_SANDBOX": "danger-full-access",
+            "SEIKA_CODEX_EXEC_ALLOW_DANGER_FULL_ACCESS": "true",
+        }
+        with patch.dict("os.environ", env, clear=True):
+            with patch("seika_env.load_dotenv", return_value=True):
+                config = load_config()
+
+        self.assertEqual(config.codex_exec_sandbox, "danger-full-access")

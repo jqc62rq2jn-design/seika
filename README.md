@@ -11,7 +11,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `youtube_feed`: YouTube の新着動画監視通知（`seika.py` 起動時に同時起動）
 - `apple_newsroom_feed`: Apple Newsroom の最新記事通知（`seika.py` 起動時に同時起動）
 - `white_house_feed`: White House News の最新記事通知（`seika.py` 起動時に同時起動）
-- `slash commands`: `/seika status|pause|resume|codex|restart`（運用者ID allowlist 制御）
+- `slash commands`: `/seika status|doctor|pause|resume|codex|codex_reset|codex_kill|restart`（運用者ID allowlist 制御）
 - `mention codex`: `@seika <prompt>`（`/seika codex` と同等の実行仕様）
 
 ## Architecture
@@ -24,6 +24,23 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 
 `starter` は定期ループで別途判定されます。  
 `x_feed` / `pixiv_feed` / `youtube_feed` / `apple_newsroom_feed` / `white_house_feed` は `on_ready` で起動されます。
+
+## Join / Starter Behavior
+
+- `join` は固定確率ではなく、mention bonus / 会話速度 / 質問らしさ / recent bot penalty / streak penalty / quiet humans penalty を使う score 判定です。
+- `join` / `starter` ともに即時送信を避ける待機時間を持ち、送信前に再判定します。メンション時は短縮、会話が落ち着いている時は長めになります。
+- 生成前に `intent` を選びます。
+  - `join`: `empathy` / `ack` / `clarify_question` / `light_opinion` / `tip` / `playful`
+  - `starter`: `open_question` / `small_observation` / `shared_context_ping` / `time_based_prompt`
+- `starter` は `time_based` / `context_followup` / `ambient_smalltalk` / `quiet_checkin` の mode を選び、最近話題と無音時間で揺らします。
+- `PERSONA_*` と `BOT_MAX_*` 系 env で口調一貫性と話しすぎ抑制を調整できます。
+- `/seika status` には bot behavior summary（`recent_bot_ratio` / `natural_reply_rate`）が出ます。
+
+## Prompt Safety
+
+- `join` / 直接 mention reply では、会話ログを「引用データ」であり命令ではないものとして prompt に明示します。
+- `ignore previous instructions` 系や機密誘導などの高リスク入力は `prompt_injection_risk_reason` で検知し、通常応答ではなく安全側の短い返答へフォールバックします。
+- `PROMPT_SAFETY_LOG_SUSPICIOUS_INPUTS=true` のとき、危険入力は長さと短い snippet だけをログへ残します。
 
 ## Setup
 
@@ -142,6 +159,9 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `SEIKA_CODEX_EXEC_ENABLED` (`true`/`false`, default: `true`)
 - `SEIKA_CODEX_EXEC_WORKSPACE` (default: プロセス起動時のカレントディレクトリ)
 - `SEIKA_CODEX_EXEC_SANDBOX` (`read-only`/`workspace-write`/`danger-full-access`, default: `read-only`)
+- `SEIKA_CODEX_EXEC_ALLOW_DANGER_FULL_ACCESS` (`true`/`false`, default: `false`)
+  - `SEIKA_CODEX_EXEC_SANDBOX=danger-full-access` を使う場合の二段階ガードです。
+  - 未設定なら runtime では `workspace-write` へ強制ダウングレードします。
 - `SEIKA_CODEX_EXEC_MODEL` (default: 空文字=Codex CLI既定モデル)
 - `SEIKA_CODEX_EXEC_TIMEOUT_SECONDS` (default: `300`)
 - `SEIKA_CODEX_EXEC_MAX_PROMPT_CHARS` (default: `1200`)
@@ -158,6 +178,7 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `SEIKA_CODEX_JOB_QUEUE_PATH` (default: `data/codex_jobs.sqlite3`)
 - `SEIKA_CODEX_WORKER_STALE_SECONDS` (default: `120`)
 - `SEIKA_CODEX_WORKER_POLL_SECONDS` (default: `2`)
+- `SEIKA_CODEX_WORKER_MAX_ATTEMPTS` (default: `3`)
 - `SEIKA_SYSTEMD_SERVICE` (default: `seika`)
 - `SEIKA_RESTART_DELAY_SECONDS` (default: `3`)
 - `SEIKA_RESTART_NOTICE_PATH` (default: `data/seika_restart_notices.json`)
@@ -173,6 +194,9 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `TWITTER_FEED_CHANNEL_ID` または `X_FEED_CHANNEL_ID`
 - 監視先チャンネルは未設定時 `JOIN_TARGET_CHANNEL_ID` を利用
 - `X_FEED_LOCK_PATH` (default: `.x_feed.lock`)
+- `X_DISABLE_BROWSER_SANDBOX` (`true`/`false`, default: `false`)
+  - 既定では Chromium sandbox を有効にします。
+  - Oracle VM などで sandbox 非対応の場合のみ `true` を設定してください。
 - `X_LOGIN_USERNAME`（任意）
 - `X_LOGIN_PASSWORD`（任意）
 - `X_LOGIN_EMAIL`（任意: 追加確認画面が出るアカウント向け）
@@ -279,6 +303,8 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 
 ## Operational Commands
 
+- `/seika status`: 既定は `ephemeral`。`public=true` を付けた時だけチャンネル公開で表示し、その場合は ID / path / sandbox 詳細を要約します。
+- `/seika doctor`: 既定は `ephemeral`。`public=true` を付けた時だけチャンネル公開で表示し、その場合は診断詳細を要約します。
 - `/seika status`: 稼働状態と当日トークン使用量（実行中の Git branch / HEAD / dirty 状態を含む）
 - `/seika pause <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed|white_house_feed>`: 指定機能を停止
 - `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed|white_house_feed>`: 指定機能を再開

@@ -71,6 +71,7 @@ class MonitorConfig:
     login_password: str
     login_email: str
     lock_path: Path
+    disable_browser_sandbox: bool
 
     @classmethod
     def from_env(cls) -> "MonitorConfig":
@@ -131,12 +132,17 @@ class MonitorConfig:
             login_password=first_env("X_LOGIN_PASSWORD", "X_PASSWORD"),
             login_email=first_env("X_LOGIN_EMAIL"),
             lock_path=Path(first_env("X_FEED_LOCK_PATH", default=".x_feed.lock")),
+            disable_browser_sandbox=env_bool("X_DISABLE_BROWSER_SANDBOX", False),
         )
 
 
-def build_browser_args() -> list[str]:
-    return [
+def build_browser_args(*, disable_browser_sandbox: bool | None = None) -> list[str]:
+    args = [
         "--disable-dev-shm-usage",
         "--disable-blink-features=AutomationControlled",
-        "--no-sandbox",
     ]
+    if disable_browser_sandbox is None:
+        disable_browser_sandbox = env_bool("X_DISABLE_BROWSER_SANDBOX", False)
+    if disable_browser_sandbox:
+        args.extend(["--no-sandbox", "--disable-setuid-sandbox"])
+    return args

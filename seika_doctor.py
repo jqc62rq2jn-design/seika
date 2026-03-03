@@ -100,6 +100,12 @@ def generate_doctor_checks(
     )
 
     if config.codex_exec_enabled:
+        sandbox_level = "OK"
+        sandbox_detail = f"sandbox={config.codex_exec_sandbox}"
+        if config.codex_exec_sandbox == "danger-full-access":
+            sandbox_level = "WARN"
+            sandbox_detail += " (danger-full-access is explicitly enabled)"
+        checks.append(DoctorCheck(sandbox_level, "codex.sandbox", sandbox_detail))
         codex_bin = which("codex")
         if not codex_bin:
             checks.append(DoctorCheck("ERROR", "codex.binary", "`codex` command not found"))

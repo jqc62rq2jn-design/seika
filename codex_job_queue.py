@@ -19,6 +19,13 @@ class CodexJob:
     attempts: int
 
 
+@dataclass(frozen=True)
+class CodexJobEnqueueResult:
+    accepted: bool
+    job_id: str
+    status: str
+
+
 class CodexJobQueue:
     def __init__(self, db_path: str) -> None:
         self._path = Path(db_path).expanduser()
@@ -81,30 +88,80 @@ class CodexJobQueue:
         thread_key: str,
         output_mode: str = "stream",
     ) -> str:
+        result = self.enqueue_or_get_active(
+            source=source,
+            user_id=user_id,
+            channel_id=channel_id,
+            prompt=prompt,
+            thread_key=thread_key,
+            output_mode=output_mode,
+        )
+        return result.job_id
+
+    def enqueue_or_get_active(
+        self,
+        *,
+        source: str,
+        user_id: int,
+        channel_id: int,
+        prompt: str,
+        thread_key: str,
+        output_mode: str = "stream",
+    ) -> CodexJobEnqueueResult:
         now = time.time()
         job_id = uuid.uuid4().hex[:12]
         with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO codex_jobs (
-                    job_id, source, user_id, channel_id, prompt, thread_key,
-                    output_mode, status, attempts, created_at, updated_at,
-                    final_report_sent_at, worker_id, last_error
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, NULL, NULL, NULL)
-                """,
-                (
-                    job_id,
-                    source,
-                    user_id,
-                    channel_id,
-                    prompt,
-                    thread_key,
-                    output_mode,
-                    now,
-                    now,
-                ),
-            )
-        return job_id
+            conn.isolation_level = None
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                existing = conn.execute(
+                    """
+                    SELECT job_id, status
+                    FROM codex_jobs
+                    WHERE thread_key = ?
+                      AND status IN ('queued', 'running')
+                    ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END, created_at ASC
+                    LIMIT 1
+                    """,
+                    (thread_key,),
+                ).fetchone()
+                if existing is not None:
+                    conn.execute("COMMIT")
+                    return CodexJobEnqueueResult(
+                        accepted=False,
+                        job_id=str(existing["job_id"]),
+                        status=str(existing["status"]),
+                    )
+
+                conn.execute(
+                    """
+                    INSERT INTO codex_jobs (
+                        job_id, source, user_id, channel_id, prompt, thread_key,
+                        output_mode, status, attempts, created_at, updated_at,
+                        final_report_sent_at, worker_id, last_error
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, NULL, NULL, NULL)
+                    """,
+                    (
+                        job_id,
+                        source,
+                        user_id,
+                        channel_id,
+                        prompt,
+                        thread_key,
+                        output_mode,
+                        now,
+                        now,
+                    ),
+                )
+                conn.execute("COMMIT")
+                return CodexJobEnqueueResult(
+                    accepted=True,
+                    job_id=job_id,
+                    status="queued",
+                )
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
 
     def claim_next(self, *, worker_id: str, stale_after_seconds: int) -> CodexJob | None:
         now = time.time()
@@ -267,15 +324,32 @@ class CodexJobQueue:
 
         This is intended for operator-initiated cleanup when a thread is stuck.
         """
+        return len(self.purge_queued_job_ids_by_thread_key(thread_key=thread_key))
+
+    def purge_queued_job_ids_by_thread_key(self, *, thread_key: str) -> list[str]:
         normalized = (thread_key or "").strip()
         if not normalized:
-            return 0
+            return []
         with self._connect() as conn:
-            cur = conn.execute(
-                "DELETE FROM codex_jobs WHERE status = 'queued' AND thread_key = ?",
-                (normalized,),
-            )
-            return int(cur.rowcount or 0)
+            conn.isolation_level = None
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                rows = conn.execute(
+                    "SELECT job_id FROM codex_jobs WHERE status = 'queued' AND thread_key = ?",
+                    (normalized,),
+                ).fetchall()
+                if not rows:
+                    conn.execute("COMMIT")
+                    return []
+                conn.execute(
+                    "DELETE FROM codex_jobs WHERE status = 'queued' AND thread_key = ?",
+                    (normalized,),
+                )
+                conn.execute("COMMIT")
+                return [str(row["job_id"]) for row in rows]
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
 
     def count_queued_by_thread_key(self, *, thread_key: str) -> int:
         normalized = (thread_key or "").strip()
