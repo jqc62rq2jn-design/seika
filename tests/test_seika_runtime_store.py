@@ -50,6 +50,7 @@ class SeikaRuntimeStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             store = self._store(tmp_dir)
             store.set_channel_policy(channel_id=123, feature="join", enabled=False)
+            store.set_channel_policy(channel_id=123, feature="x_link_translation", enabled=True)
             store.set_channel_policy(
                 channel_id=123,
                 feature="codex_output_mode",
@@ -59,6 +60,7 @@ class SeikaRuntimeStoreTests(unittest.TestCase):
             reloaded = self._store(tmp_dir)
 
         self.assertEqual(reloaded.channel_feature_enabled(123, "join"), False)
+        self.assertEqual(reloaded.channel_feature_enabled(123, "x_link_translation"), True)
         self.assertEqual(reloaded.codex_output_mode(123), "final-only")
 
     def test_append_audit_entry_keeps_recent_entries_only(self) -> None:
