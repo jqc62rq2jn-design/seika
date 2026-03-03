@@ -116,6 +116,36 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             detail="ok=1 warn=0 error=0 public=True",
         )
 
+    async def test_restart_schedules_and_records_token(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+        object.__setattr__(
+            deps,
+            "seika_restart_notifier",
+            SimpleNamespace(
+                mark_scheduled=AsyncMock(),
+                mark_finished=AsyncMock(),
+                build_scheduled_message=Mock(return_value="scheduled"),
+            ),
+        )
+
+        with patch(
+            "seika_commands.schedule_service_restart",
+            new=AsyncMock(return_value=(True, "seika-self-restart-abcd1234")),
+        ):
+            await handler.restart(interaction)
+
+        interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
+        interaction.followup.send.assert_awaited_once_with("scheduled", ephemeral=False)
+        deps.seika_restart_notifier.mark_scheduled.assert_awaited_once()
+        deps.seika_restart_notifier.mark_finished.assert_not_awaited()
+        deps.record_audit.assert_called_once_with(
+            user_id=1,
+            command="/seika restart",
+            result="ok",
+            detail="delay=3s token=seika-self-restart-abcd1234",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
