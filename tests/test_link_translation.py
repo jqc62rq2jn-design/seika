@@ -42,10 +42,10 @@ class ExtractSpotifyUrlsTests(unittest.TestCase):
 
 
 class TranslateMessageTextTests(unittest.IsolatedAsyncioTestCase):
-    async def test_no_apple_link(self) -> None:
+    async def test_no_supported_link(self) -> None:
         result = await link_translation.translate_message_text("hello world")
 
-        self.assertEqual(result.status, "no_apple_link")
+        self.assertEqual(result.status, "no_supported_link")
         self.assertEqual(result.apple_url_count, 0)
         self.assertIsNone(result.apple_url)
         self.assertIsNone(result.spotify_url)
@@ -59,15 +59,15 @@ class TranslateMessageTextTests(unittest.IsolatedAsyncioTestCase):
             result = await link_translation.translate_message_text(text)
 
         mock_translate_apple_url.assert_not_called()
-        self.assertEqual(result.status, "multiple_apple_links")
+        self.assertEqual(result.status, "multiple_supported_links")
         self.assertEqual(result.apple_url_count, 2)
         self.assertIsNone(result.spotify_url)
 
     async def test_spotify_link_calls_translate_spotify_url(self) -> None:
         translated = link_translation.LinkTranslationResult(
             status="converted",
-            apple_url_count=1,
-            apple_url=SPOTIFY_TRACK_URL,
+            supported_url_count=1,
+            source_url=SPOTIFY_TRACK_URL,
             spotify_url=None,
             apple_music_url=APPLE_SONG_URL,
             error_detail=None,
@@ -93,7 +93,7 @@ class TranslateMessageTextTests(unittest.IsolatedAsyncioTestCase):
 
         mock_apple.assert_not_called()
         mock_spotify.assert_not_called()
-        self.assertEqual(result.status, "multiple_apple_links")
+        self.assertEqual(result.status, "multiple_supported_links")
         self.assertEqual(result.apple_url_count, 2)
 
     async def test_unsupported_single_link(self) -> None:
@@ -478,8 +478,8 @@ class SendTranslationMessageTests(unittest.IsolatedAsyncioTestCase):
         channel = AsyncMock()
         result = link_translation.LinkTranslationResult(
             status="converted",
-            apple_url_count=1,
-            apple_url=APPLE_SONG_URL,
+            supported_url_count=1,
+            source_url=APPLE_SONG_URL,
             spotify_url="https://open.spotify.com/track/abc123",
             error_detail=None,
         )
@@ -493,9 +493,9 @@ class SendTranslationMessageTests(unittest.IsolatedAsyncioTestCase):
     async def test_send_translation_message_does_not_send_for_non_converted(self) -> None:
         channel = AsyncMock()
         result = link_translation.LinkTranslationResult(
-            status="multiple_apple_links",
-            apple_url_count=2,
-            apple_url=None,
+            status="multiple_supported_links",
+            supported_url_count=2,
+            source_url=None,
             spotify_url=None,
             error_detail=None,
         )
@@ -510,8 +510,8 @@ class SendTranslationMessageTests(unittest.IsolatedAsyncioTestCase):
         channel = AsyncMock()
         result = link_translation.LinkTranslationResult(
             status="converted",
-            apple_url_count=1,
-            apple_url=APPLE_SONG_URL,
+            supported_url_count=1,
+            source_url=APPLE_SONG_URL,
             spotify_url=None,
             error_detail=None,
             youtube_music_url="https://music.youtube.com/watch?v=abc123",
@@ -527,8 +527,8 @@ class SendTranslationMessageTests(unittest.IsolatedAsyncioTestCase):
         channel = AsyncMock()
         result = link_translation.LinkTranslationResult(
             status="converted",
-            apple_url_count=1,
-            apple_url=SPOTIFY_TRACK_URL,
+            supported_url_count=1,
+            source_url=SPOTIFY_TRACK_URL,
             spotify_url=None,
             apple_music_url=APPLE_SONG_URL,
             error_detail=None,

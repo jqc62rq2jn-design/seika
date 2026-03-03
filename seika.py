@@ -355,6 +355,7 @@ async def _enqueue_codex_job(
     channel_id: int,
     prompt: str,
     thread_key: str,
+    output_mode: str,
 ) -> str:
     return await asyncio.to_thread(
         codex_job_queue.enqueue,
@@ -363,6 +364,7 @@ async def _enqueue_codex_job(
         channel_id=channel_id,
         prompt=prompt,
         thread_key=thread_key,
+        output_mode=output_mode,
     )
 
 
@@ -388,6 +390,8 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
 
     async def on_progress(agent_message: str) -> None:
         nonlocal pending_plain_progress
+        if job.output_mode != "stream":
+            return
         masked = mask_sensitive_ids(agent_message)
         if masked.startswith("[command] "):
             await flush_plain_progress_if_needed()
@@ -551,6 +555,7 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
             channel_id=message.channel.id,
             prompt=prompt or "",
             thread_key=thread_key,
+            output_mode=config.codex_exec_output_mode,
         )
         return
 
@@ -575,6 +580,7 @@ async def _handle_dm_codex_message(message: discord.Message) -> None:
             send_text=message.channel.send,
             split_message=_split_discord_message,
             max_reply_chars=config.codex_exec_max_reply_chars,
+            output_mode=config.codex_exec_output_mode,
             lock_try_acquire=codex_exec_locks.try_acquire,
             lock_release=codex_exec_locks.release,
             exec_config=codex_exec_config,
@@ -660,6 +666,7 @@ async def _handle_mention_codex_message(message: discord.Message) -> bool:
             channel_id=message.channel.id,
             prompt=validated_prompt or "",
             thread_key=thread_key,
+            output_mode=config.codex_exec_output_mode,
         )
         return True
 
@@ -685,6 +692,7 @@ async def _handle_mention_codex_message(message: discord.Message) -> bool:
             send_text=message.channel.send,
             split_message=_split_discord_message,
             max_reply_chars=config.codex_exec_max_reply_chars,
+            output_mode=config.codex_exec_output_mode,
             lock_try_acquire=codex_exec_locks.try_acquire,
             lock_release=codex_exec_locks.release,
             exec_config=codex_exec_config,
@@ -781,6 +789,7 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
         codex_public=config.codex_exec_public,
         codex_sandbox=config.codex_exec_sandbox,
         codex_timeout_seconds=config.codex_exec_timeout_seconds,
+        codex_output_mode=config.codex_exec_output_mode,
         codex_locked_keys=await codex_exec_locks.locked_key_count(),
         runtime_git_state=runtime_git_state,
         starter_check_interval_seconds=config.starter_check_interval_seconds,
@@ -797,6 +806,48 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
     )
     status_lines.extend(build_behavior_metric_lines(behavior_metrics, verbose=verbose))
     await interaction.response.send_message("\n".join(status_lines), ephemeral=False)
+
+
+@seika_group.command(name="usage", description="token使用量の推移を表示")
+async def seika_usage(interaction: discord.Interaction) -> None:
+    if not await _ensure_operator(interaction):
+        return
+
+    summary_7d = usage_tracker.summarize_window(7)
+    summary_30d = usage_tracker.summarize_window(30)
+    budget = max(1, config.join_daily_token_budget)
+    avg7_ratio = summary_7d.average_tokens_per_day / budget
+    avg30_ratio = summary_30d.average_tokens_per_day / budget
+
+    if avg7_ratio >= 1.0:
+        forecast = "直近7日平均では日次予算を超過しています。"
+    elif avg7_ratio >= 0.8:
+        forecast = "直近7日平均では日次予算の80%以上で推移しています。"
+    elif avg30_ratio >= 0.8:
+        forecast = "30日平均では高めです。直近の増加傾向に注意してください。"
+    else:
+        forecast = "現状ペースでは日次予算に余裕があります。"
+
+    lines = [
+        (
+            "usage_7d: "
+            f"total_tokens={summary_7d.total_tokens} total_calls={summary_7d.total_calls} "
+            f"avg_tokens_per_day={summary_7d.average_tokens_per_day:.1f} "
+            f"active_days={summary_7d.active_days}/{summary_7d.days}"
+        ),
+        (
+            "usage_30d: "
+            f"total_tokens={summary_30d.total_tokens} total_calls={summary_30d.total_calls} "
+            f"avg_tokens_per_day={summary_30d.average_tokens_per_day:.1f} "
+            f"active_days={summary_30d.active_days}/{summary_30d.days}"
+        ),
+        (
+            "usage_budget: "
+            f"daily_budget={budget} avg7_ratio={avg7_ratio * 100:.0f}% "
+            f"avg30_ratio={avg30_ratio * 100:.0f}% forecast={forecast}"
+        ),
+    ]
+    await interaction.response.send_message("\n".join(lines), ephemeral=False)
 
 
 FeatureName = Literal[
@@ -867,8 +918,12 @@ async def seika_resume(interaction: discord.Interaction, feature: FeatureName) -
 
 
 @seika_group.command(name="codex", description="Codexを実行（チャンネル文脈を継続）")
-@app_commands.describe(prompt="Codexへ渡す指示")
-async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
+@app_commands.describe(prompt="Codexへ渡す指示", mode="出力モード（省略時は既定値）")
+async def seika_codex(
+    interaction: discord.Interaction,
+    prompt: str,
+    mode: Literal["stream", "final-only"] | None = None,
+) -> None:
     if not await _ensure_operator(interaction):
         return
     if not await _ensure_leader(interaction):
@@ -906,6 +961,7 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
     if ephemeral or not channel_id:
         destination = "dm"
         channel_id = None
+    output_mode = mode or config.codex_exec_output_mode
 
     async def on_started(request_id: str) -> None:
         await codex_restart_notifier.mark_started(
@@ -930,6 +986,7 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
             send_text=lambda text: interaction.followup.send(text, ephemeral=ephemeral),
             split_message=_split_discord_message,
             max_reply_chars=config.codex_exec_max_reply_chars,
+            output_mode=output_mode,
             lock_try_acquire=codex_exec_locks.try_acquire,
             lock_release=codex_exec_locks.release,
             exec_config=codex_exec_config,

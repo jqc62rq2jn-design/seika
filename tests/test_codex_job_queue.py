@@ -24,6 +24,7 @@ class CodexJobQueueTests(unittest.TestCase):
             assert claimed is not None
             self.assertEqual(claimed.job_id, job_id)
             self.assertEqual(claimed.attempts, 1)
+            self.assertEqual(claimed.output_mode, "stream")
 
             queue.complete(job_id=claimed.job_id, worker_id="w1")
             self.assertIsNone(queue.claim_next(worker_id="w1", stale_after_seconds=60))
@@ -59,6 +60,23 @@ class CodexJobQueueTests(unittest.TestCase):
             self.assertIsNotNone(second)
             assert first is not None and second is not None
             self.assertNotEqual(first.thread_key, second.thread_key)
+
+    def test_enqueue_preserves_output_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            queue = CodexJobQueue(str(Path(tmpdir) / "jobs.sqlite3"))
+            queue.enqueue(
+                source="mention",
+                user_id=1,
+                channel_id=100,
+                prompt="hello",
+                thread_key="channel:100",
+                output_mode="final-only",
+            )
+
+            claimed = queue.claim_next(worker_id="w1", stale_after_seconds=60)
+            self.assertIsNotNone(claimed)
+            assert claimed is not None
+            self.assertEqual(claimed.output_mode, "final-only")
 
     def test_claim_next_reclaims_stale_running_job(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

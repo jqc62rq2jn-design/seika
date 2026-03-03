@@ -19,6 +19,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.operator_user_ids, {743527170604924939})
         self.assertTrue(config.codex_exec_enabled)
         self.assertEqual(config.codex_exec_sandbox, "read-only")
+        self.assertEqual(config.codex_exec_output_mode, "stream")
         self.assertTrue(config.codex_exec_public)
         self.assertEqual(config.codex_exec_thread_state_path, "data/codex_exec_threads.json")
         self.assertAlmostEqual(config.join_score_threshold, 0.55)
@@ -58,6 +59,7 @@ class SeikaEnvTests(unittest.TestCase):
             "SEIKA_CODEX_EXEC_TIMEOUT_SECONDS": "75",
             "SEIKA_CODEX_EXEC_MAX_PROMPT_CHARS": "333",
             "SEIKA_CODEX_EXEC_MAX_REPLY_CHARS": "777",
+            "SEIKA_CODEX_EXEC_OUTPUT_MODE": "final-only",
             "SEIKA_CODEX_EXEC_PUBLIC": "false",
             "SEIKA_CODEX_EXEC_THREAD_STATE_PATH": "/tmp/seika_codex_threads.json",
             "JOIN_SCORE_THRESHOLD": "0.7",
@@ -104,6 +106,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.codex_exec_timeout_seconds, 75)
         self.assertEqual(config.codex_exec_max_prompt_chars, 333)
         self.assertEqual(config.codex_exec_max_reply_chars, 777)
+        self.assertEqual(config.codex_exec_output_mode, "final-only")
         self.assertFalse(config.codex_exec_public)
         self.assertEqual(config.codex_exec_thread_state_path, "/tmp/seika_codex_threads.json")
         self.assertAlmostEqual(config.join_score_threshold, 0.7)
