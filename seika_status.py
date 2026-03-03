@@ -147,6 +147,11 @@ def build_status_lines(
     year_progress_enabled: bool,
     year_progress_timezone: str,
     year_progress_check_interval_seconds: int,
+    pause_state_restored: bool,
+    pause_state_warning: str | None,
+    quiet_hours_timezone: str,
+    quiet_hours_description: str,
+    active_quiet_hours_features: tuple[str, ...] | list[str],
     x_feed_state: str,
     x_feed_started: bool,
     x_feed_enabled: bool,
@@ -175,6 +180,7 @@ def build_status_lines(
     codex_timeout_seconds: int,
     codex_output_mode: str,
     codex_locked_keys: int,
+    policy_channel_count: int,
     runtime_git_state: RuntimeGitState | None,
     starter_check_interval_seconds: int,
     x_feed_lock_path: Path,
@@ -207,10 +213,19 @@ def build_status_lines(
         if not white_house_feed_enabled
         else detect_white_house_feed_lock_state(white_house_feed_lock_path)
     )
+    active_quiet_hours_text = ",".join(active_quiet_hours_features) if active_quiet_hours_features else "none"
 
     lines = [
         f"join: {join_state}",
         f"starter: {starter_state}",
+        (
+            "pause_state: "
+            f"restored={pause_state_restored} warning={_format_error_text(pause_state_warning)}"
+        ),
+        (
+            "quiet_hours: "
+            f"tz={quiet_hours_timezone} active={active_quiet_hours_text} rules={quiet_hours_description}"
+        ),
         (
             "year_progress: "
             f"{year_progress_state} (started={year_progress_started}, enabled={year_progress_enabled}, "
@@ -243,6 +258,7 @@ def build_status_lines(
             f"timeout={codex_timeout_seconds}s output_mode={codex_output_mode} "
             f"active_keys={codex_locked_keys}"
         ),
+        f"channel_policies: {policy_channel_count}",
         f"starter_check_interval: {starter_check_interval_seconds}s",
         f"x_feed_lock: {x_feed_lock_state}",
         f"pixiv_feed_lock: {pixiv_feed_lock_state}",

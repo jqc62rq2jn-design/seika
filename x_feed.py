@@ -9,6 +9,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from collections.abc import Callable
 
 try:
     import discord
@@ -495,6 +496,7 @@ class XFeedMonitor:
         config: MonitorConfig,
         scraper: XScraper,
         state_store: JsonStateStore,
+        notify_allowed_resolver: Callable[[int], bool] | None = None,
     ) -> None:
         self.client = client
         self.config = config
@@ -504,6 +506,7 @@ class XFeedMonitor:
         self.loop_task: asyncio.Task | None = None
         self.started = False
         self.startup_synced_accounts: set[str] = set()
+        self.notify_allowed_resolver = notify_allowed_resolver
         self.loop_failure_count = 0
         self.consecutive_loop_failures = 0
         self.last_loop_error = ""
@@ -626,6 +629,15 @@ class XFeedMonitor:
         return []
 
     async def _notify_tweet(self, tweet: Tweet) -> None:
+        if self.notify_allowed_resolver is not None and not self.notify_allowed_resolver(
+            self.config.notify_channel_id
+        ):
+            logging.info(
+                "[x_feed] notification skipped by channel policy channel=%s account=%s",
+                self.config.notify_channel_id,
+                tweet.account,
+            )
+            return
         channel = self.client.get_channel(self.config.notify_channel_id)
         if channel is None:
             channel = await self.client.fetch_channel(self.config.notify_channel_id)

@@ -22,6 +22,11 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.codex_exec_output_mode, "stream")
         self.assertTrue(config.codex_exec_public)
         self.assertEqual(config.codex_exec_thread_state_path, "data/codex_exec_threads.json")
+        self.assertEqual(config.runtime_state_path, "data/seika_runtime_state.json")
+        self.assertEqual(config.pause_state_corrupt_mode, "all-paused")
+        self.assertEqual(config.audit_log_max_entries, 200)
+        self.assertEqual(config.quiet_hours_timezone, "Asia/Tokyo")
+        self.assertEqual(config.quiet_hours_rules["join"], ())
         self.assertAlmostEqual(config.join_score_threshold, 0.55)
         self.assertEqual(config.join_delay_min_seconds, 8.0)
         self.assertEqual(config.join_delay_mention_max_seconds, 12.0)
@@ -62,6 +67,11 @@ class SeikaEnvTests(unittest.TestCase):
             "SEIKA_CODEX_EXEC_OUTPUT_MODE": "final-only",
             "SEIKA_CODEX_EXEC_PUBLIC": "false",
             "SEIKA_CODEX_EXEC_THREAD_STATE_PATH": "/tmp/seika_codex_threads.json",
+            "SEIKA_RUNTIME_STATE_PATH": "/tmp/seika_runtime_state.json",
+            "SEIKA_PAUSE_STATE_CORRUPT_MODE": "all-running",
+            "SEIKA_AUDIT_LOG_MAX_ENTRIES": "50",
+            "SEIKA_QUIET_HOURS_TIMEZONE": "UTC",
+            "SEIKA_QUIET_HOURS_JOIN": "00:00-08:00",
             "JOIN_SCORE_THRESHOLD": "0.7",
             "JOIN_DELAY_MIN_SECONDS": "3",
             "JOIN_DELAY_MAX_SECONDS": "9",
@@ -109,6 +119,11 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.codex_exec_output_mode, "final-only")
         self.assertFalse(config.codex_exec_public)
         self.assertEqual(config.codex_exec_thread_state_path, "/tmp/seika_codex_threads.json")
+        self.assertEqual(config.runtime_state_path, "/tmp/seika_runtime_state.json")
+        self.assertEqual(config.pause_state_corrupt_mode, "all-running")
+        self.assertEqual(config.audit_log_max_entries, 50)
+        self.assertEqual(config.quiet_hours_timezone, "UTC")
+        self.assertEqual(config.quiet_hours_rules["join"], ((0, 480),))
         self.assertAlmostEqual(config.join_score_threshold, 0.7)
         self.assertEqual(config.join_delay_min_seconds, 3.0)
         self.assertEqual(config.join_delay_max_seconds, 9.0)

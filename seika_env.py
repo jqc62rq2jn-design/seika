@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from dotenv import load_dotenv
+from seika_runtime_policy import parse_quiet_hours_spec
 
 
 def _clean_env(raw: Optional[str]) -> str:
@@ -101,6 +102,14 @@ def clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
+def _load_quiet_hours_rules() -> dict[str, tuple[tuple[int, int], ...]]:
+    return {
+        "join": parse_quiet_hours_spec(first_env("SEIKA_QUIET_HOURS_JOIN")),
+        "starter": parse_quiet_hours_spec(first_env("SEIKA_QUIET_HOURS_STARTER")),
+        "x_feed": parse_quiet_hours_spec(first_env("SEIKA_QUIET_HOURS_X_FEED")),
+    }
+
+
 @dataclass(frozen=True)
 class SeikaConfig:
     bot_token: str
@@ -165,6 +174,11 @@ class SeikaConfig:
     codex_exec_output_mode: str
     codex_exec_public: bool
     codex_exec_thread_state_path: str
+    runtime_state_path: str
+    pause_state_corrupt_mode: str
+    audit_log_max_entries: int
+    quiet_hours_timezone: str
+    quiet_hours_rules: dict[str, tuple[tuple[int, int], ...]]
     year_progress_enabled: bool
     year_progress_channel_ids: set[int]
     year_progress_check_interval_seconds: int
@@ -215,6 +229,18 @@ def load_config() -> SeikaConfig:
         "SEIKA_CODEX_EXEC_THREAD_STATE_PATH",
         default="data/codex_exec_threads.json",
     )
+    runtime_state_path = first_env(
+        "SEIKA_RUNTIME_STATE_PATH",
+        default="data/seika_runtime_state.json",
+    )
+    pause_state_corrupt_mode = env_choice(
+        "SEIKA_PAUSE_STATE_CORRUPT_MODE",
+        "all-paused",
+        {"all-paused", "all-running"},
+    )
+    audit_log_max_entries = env_int("SEIKA_AUDIT_LOG_MAX_ENTRIES", 200, minimum=1)
+    quiet_hours_timezone = first_env("SEIKA_QUIET_HOURS_TIMEZONE", default="Asia/Tokyo")
+    quiet_hours_rules = _load_quiet_hours_rules()
     year_progress_enabled = env_bool("SEIKA_YEAR_PROGRESS_ENABLED", True)
 
     target_guild_id = env_int("JOIN_TARGET_GUILD_ID", 0)
@@ -373,6 +399,11 @@ def load_config() -> SeikaConfig:
         codex_exec_output_mode=codex_exec_output_mode,
         codex_exec_public=codex_exec_public,
         codex_exec_thread_state_path=codex_exec_thread_state_path,
+        runtime_state_path=runtime_state_path,
+        pause_state_corrupt_mode=pause_state_corrupt_mode,
+        audit_log_max_entries=audit_log_max_entries,
+        quiet_hours_timezone=quiet_hours_timezone,
+        quiet_hours_rules=quiet_hours_rules,
         year_progress_enabled=year_progress_enabled,
         year_progress_channel_ids=year_progress_channel_ids,
         year_progress_check_interval_seconds=year_progress_check_interval_seconds,
