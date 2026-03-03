@@ -76,3 +76,55 @@ class LinkTranslationFeatureTests(unittest.IsolatedAsyncioTestCase):
             handled = await self.feature.handle_message(self.message, channel_id=456)
 
         self.assertTrue(handled)
+
+    async def test_handle_message_sends_fxtwitter_when_x_link_is_posted(self) -> None:
+        message = SimpleNamespace(
+            content="https://x.com/openai/status/1234567890",
+            channel=SimpleNamespace(send=AsyncMock()),
+        )
+        with patch(
+            "features.link_translation_feature.translate_message_text",
+            new=AsyncMock(
+                return_value=LinkTranslationResult(
+                    status="no_supported_link",
+                    supported_url_count=0,
+                    source_url=None,
+                    spotify_url=None,
+                    error_detail=None,
+                )
+            ),
+        ):
+            handled = await self.feature.handle_message(message, channel_id=456)
+
+        self.assertTrue(handled)
+        message.channel.send.assert_awaited_once_with(
+            "https://fxtwitter.com/openai/status/1234567890"
+        )
+
+    async def test_handle_message_sends_all_fxtwitter_urls_for_multiple_x_links(self) -> None:
+        message = SimpleNamespace(
+            content=(
+                "https://x.com/openai/status/1234567890 "
+                "https://twitter.com/OpenAI/status/987654321"
+            ),
+            channel=SimpleNamespace(send=AsyncMock()),
+        )
+        with patch(
+            "features.link_translation_feature.translate_message_text",
+            new=AsyncMock(
+                return_value=LinkTranslationResult(
+                    status="no_supported_link",
+                    supported_url_count=0,
+                    source_url=None,
+                    spotify_url=None,
+                    error_detail=None,
+                )
+            ),
+        ):
+            handled = await self.feature.handle_message(message, channel_id=456)
+
+        self.assertTrue(handled)
+        message.channel.send.assert_awaited_once_with(
+            "https://fxtwitter.com/openai/status/1234567890\n"
+            "https://fxtwitter.com/OpenAI/status/987654321"
+        )
