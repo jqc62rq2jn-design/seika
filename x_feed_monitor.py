@@ -1,0 +1,243 @@
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import datetime as dt
+import logging
+import time
+from collections.abc import Callable
+
+import discord
+
+from x_feed_config import DISCORD_MESSAGE_MAX_LENGTH, MonitorConfig
+from x_feed_parsing import x_to_fxtwitter
+from x_feed_scraper import PlaywrightError, PlaywrightTimeoutError, XScraper
+from x_feed_state import JsonStateStore, Tweet
+
+
+class XFeedMonitor:
+    def __init__(
+        self,
+        client: discord.Client,
+        config: MonitorConfig,
+        scraper: XScraper,
+        state_store: JsonStateStore,
+        notify_allowed_resolver: Callable[[int], bool] | None = None,
+    ) -> None:
+        self.client = client
+        self.config = config
+        self.scraper = scraper
+        self.state_store = state_store
+        self.semaphore = asyncio.Semaphore(config.parallelism)
+        self.loop_task: asyncio.Task | None = None
+        self.started = False
+        self.startup_synced_accounts: set[str] = set()
+        self.notify_allowed_resolver = notify_allowed_resolver
+        self.loop_failure_count = 0
+        self.consecutive_loop_failures = 0
+        self.last_loop_error = ""
+        self.last_loop_error_at: dt.datetime | None = None
+        self.last_success_at: dt.datetime | None = None
+
+    async def start_once(self) -> None:
+        if self.started:
+            return
+        self.started = True
+        self.loop_task = asyncio.create_task(self._run_loop(), name="x-feed-monitor")
+
+    async def stop(self) -> None:
+        if self.loop_task:
+            self.loop_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.loop_task
+
+    async def _run_loop(self) -> None:
+        while True:
+            try:
+                await self.check_all_accounts()
+                self.state_store.save()
+                self.consecutive_loop_failures = 0
+                self.last_success_at = dt.datetime.now(dt.timezone.utc)
+                await self._sleep_until_next_tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                await self._handle_loop_failure(exc)
+
+    async def _handle_loop_failure(self, exc: Exception) -> None:
+        self.loop_failure_count += 1
+        self.consecutive_loop_failures += 1
+        self.last_loop_error = f"{type(exc).__name__}: {exc}"
+        self.last_loop_error_at = dt.datetime.now(dt.timezone.utc)
+        backoff = min(
+            max(10, self.config.interval_seconds),
+            300,
+            10 * self.consecutive_loop_failures,
+        )
+        logging.exception(
+            "[x_feed] monitor loop failed failures=%s consecutive=%s retry_in=%ss",
+            self.loop_failure_count,
+            self.consecutive_loop_failures,
+            backoff,
+        )
+        await asyncio.sleep(backoff)
+
+    async def check_all_accounts(self) -> None:
+        tasks = self._build_account_tasks()
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        self._log_account_check_errors(results)
+
+    def _build_account_tasks(self) -> list[asyncio.Task]:
+        return [
+            asyncio.create_task(self._check_account_guarded(account))
+            for account in self.config.target_accounts
+        ]
+
+    def _log_account_check_errors(self, results: list[object]) -> None:
+        for account, result in zip(self.config.target_accounts, results):
+            if isinstance(result, Exception):
+                logging.exception("account=%s のチェック中に例外が発生しました: %s", account, result)
+
+    async def _check_account_guarded(self, handle: str) -> None:
+        async with self.semaphore:
+            await self._check_account(handle)
+
+    async def _check_account(self, handle: str) -> None:
+        startup_sync_pending = handle not in self.startup_synced_accounts
+        was_bootstrapped = self.state_store.is_bootstrapped(handle)
+        tweets = await self._fetch_with_retry(handle)
+        candidates = self._filter_candidates(handle, tweets)
+
+        if candidates:
+            self.state_store.set_latest_seen(handle, candidates[0].tweet_id)
+
+        if self._run_bootstrap_sync(handle, candidates):
+            return
+
+        if self._run_startup_sync(handle, candidates, was_bootstrapped, startup_sync_pending):
+            return
+
+        await self._notify_new_tweets(handle, candidates)
+
+    def _filter_candidates(self, handle: str, tweets: list[Tweet]) -> list[Tweet]:
+        return [
+            tweet
+            for tweet in tweets
+            if tweet.account == handle
+            and (self.config.include_replies or not tweet.is_reply)
+            and (self.config.include_pinned or not tweet.is_pinned)
+        ]
+
+    def _run_bootstrap_sync(self, handle: str, candidates: list[Tweet]) -> bool:
+        if self.state_store.is_bootstrapped(handle):
+            return False
+        if self.config.bootstrap_silent:
+            self._mark_notified(handle, candidates)
+            self.state_store.set_bootstrapped(handle, True)
+            self.startup_synced_accounts.add(handle)
+            logging.info("account=%s を初期同期しました。件数=%d", handle, len(candidates))
+            return True
+        self.state_store.set_bootstrapped(handle, True)
+        return False
+
+    def _run_startup_sync(
+        self,
+        handle: str,
+        candidates: list[Tweet],
+        was_bootstrapped: bool,
+        startup_sync_pending: bool,
+    ) -> bool:
+        if not (was_bootstrapped and self.config.sync_on_start_only and startup_sync_pending):
+            return False
+        self._mark_notified(handle, candidates)
+        self.startup_synced_accounts.add(handle)
+        logging.info("account=%s を起動時同期しました。件数=%d", handle, len(candidates))
+        return True
+
+    async def _notify_new_tweets(self, handle: str, candidates: list[Tweet]) -> None:
+        new_tweets = [
+            tweet
+            for tweet in reversed(candidates)
+            if not self.state_store.has_notified(handle, tweet.tweet_id)
+        ]
+        self.startup_synced_accounts.add(handle)
+        if not new_tweets:
+            logging.info("account=%s 新着なし", handle)
+            return
+
+        for tweet in new_tweets:
+            await self._notify_tweet(tweet)
+            self.state_store.add_notified(handle, tweet.tweet_id)
+
+        logging.info("account=%s 新着 %d 件を通知", handle, len(new_tweets))
+
+    def _mark_notified(self, handle: str, tweets: list[Tweet]) -> None:
+        for tweet in tweets:
+            self.state_store.add_notified(handle, tweet.tweet_id)
+
+    async def _fetch_with_retry(self, handle: str) -> list[Tweet]:
+        for attempt in range(1, self.config.retry_count + 1):
+            try:
+                return await self.scraper.fetch_recent_tweets(
+                    handle,
+                    self.config.max_posts_per_account,
+                )
+            except (PlaywrightTimeoutError, PlaywrightError, RuntimeError) as exc:
+                if attempt >= self.config.retry_count:
+                    raise RuntimeError(f"fetch 失敗: account={handle}, retry={attempt}") from exc
+                backoff = min(2 * attempt, 8)
+                logging.warning(
+                    "account=%s 取得失敗 (%d/%d): %s。%d 秒後に再試行します。",
+                    handle,
+                    attempt,
+                    self.config.retry_count,
+                    exc,
+                    backoff,
+                )
+                await asyncio.sleep(backoff)
+        return []
+
+    async def _notify_tweet(self, tweet: Tweet) -> None:
+        if self.notify_allowed_resolver is not None and not self.notify_allowed_resolver(
+            self.config.notify_channel_id
+        ):
+            logging.info(
+                "[x_feed] notification skipped by channel policy channel=%s account=%s",
+                self.config.notify_channel_id,
+                tweet.account,
+            )
+            return
+        channel = self.client.get_channel(self.config.notify_channel_id)
+        if channel is None:
+            channel = await self.client.fetch_channel(self.config.notify_channel_id)
+
+        share_url = x_to_fxtwitter(tweet.url) if self.config.use_fxtwitter else tweet.url
+        message = self._build_notify_message(tweet, share_url)
+        await channel.send(message)
+
+    def _build_notify_message(self, tweet: Tweet, share_url: str) -> str:
+        prefix = f"@{tweet.account} の新しいポスト\n"
+        body = tweet.text.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if not body:
+            return f"{prefix}{share_url}"
+
+        suffix = f"\n{share_url}"
+        allowed_body = DISCORD_MESSAGE_MAX_LENGTH - len(prefix) - len(suffix)
+        if allowed_body <= 0:
+            return f"{prefix}{share_url}"
+
+        if len(body) > allowed_body:
+            if allowed_body == 1:
+                body = "…"
+            else:
+                body = body[: allowed_body - 1].rstrip() + "…"
+
+        return f"{prefix}{body}{suffix}"
+
+    async def _sleep_until_next_tick(self) -> None:
+        interval = self.config.interval_seconds
+        now = time.time()
+        sleep_for = interval - (now % interval)
+        if sleep_for < 0.5:
+            sleep_for += interval
+        await asyncio.sleep(sleep_for)
