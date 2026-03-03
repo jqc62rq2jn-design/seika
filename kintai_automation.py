@@ -192,6 +192,26 @@ def parse_shift_label_range_minutes(label: object) -> tuple[int, int] | None:
     return start_hour * 60 + start_min, end_hour * 60 + end_min
 
 
+def parse_target_month(raw: object) -> str | None:
+    text = str(raw or "").strip()
+    if not _TARGET_MONTH_PATTERN.fullmatch(text):
+        return None
+    return text
+
+
+def add_months_to_target_month(target_month: str, delta_months: int) -> str:
+    normalized = parse_target_month(target_month)
+    if normalized is None:
+        raise ValueError(f"invalid target_month: {target_month}")
+    year, month = map(int, normalized.split("-"))
+    absolute = year * 12 + (month - 1) + int(delta_months)
+    if absolute < 0:
+        raise ValueError("target_month result must be non-negative")
+    next_year = absolute // 12
+    next_month = absolute % 12 + 1
+    return f"{next_year:04d}-{next_month:02d}"
+
+
 def derive_effective_apply_offset_days(template: Mapping[str, object]) -> int:
     explicit = parse_optional_int(template.get("apply_offset_days"))
     if explicit is not None:
@@ -254,59 +274,151 @@ def load_shift_schedule(path: str) -> tuple[dict[str, Any] | None, str]:
     return loaded, ""
 
 
-def is_shift_schedule_current_for_run_date(
+def _extract_root_month_schedule(schedule: Mapping[str, object]) -> dict[str, Any] | None:
+    root_month = {key: value for key, value in dict(schedule).items() if key != "months"}
+    if not root_month:
+        return None
+    if not any(key in root_month for key in ("target_month", "shift_templates", "entries", "version", "updated_at")):
+        return None
+    return root_month
+
+
+def iter_shift_schedule_months(schedule: Mapping[str, object]) -> tuple[dict[str, Any], ...]:
+    months_raw = schedule.get("months")
+    months: list[dict[str, Any]] = []
+    if isinstance(months_raw, list):
+        for raw_month in months_raw:
+            if isinstance(raw_month, Mapping):
+                months.append(dict(raw_month))
+    if months:
+        return tuple(months)
+    root_month = _extract_root_month_schedule(schedule)
+    if root_month is None:
+        return ()
+    return (root_month,)
+
+
+def normalize_shift_schedule(schedule: Mapping[str, object]) -> dict[str, Any]:
+    months = list(iter_shift_schedule_months(schedule))
+    if not months:
+        return dict(schedule)
+
+    valid_months = [month for month in months if parse_target_month(month.get("target_month")) is not None]
+    if valid_months:
+        ordered_months = sorted(valid_months, key=lambda month: str(month.get("target_month")))
+        primary_month = dict(ordered_months[-1])
+    else:
+        ordered_months = list(months)
+        primary_month = dict(ordered_months[-1])
+    primary_month["months"] = [dict(month) for month in ordered_months]
+    return primary_month
+
+
+def upsert_shift_schedule_month(
     schedule: Mapping[str, object],
+    month_schedule: Mapping[str, object],
     *,
-    run_date: dt.date,
-) -> tuple[bool, str]:
-    target_month_raw = str(schedule.get("target_month", "")).strip()
-    if not _TARGET_MONTH_PATTERN.fullmatch(target_month_raw):
-        return False, "target_month が未設定または不正です（YYYY-MM）。"
+    max_months: int = 3,
+) -> dict[str, Any]:
+    if max_months <= 0:
+        raise ValueError("max_months must be positive")
 
-    if schedule.get("version") in (None, ""):
-        return False, "version が未設定のため最新シフト判定ができません。"
+    month_target = parse_target_month(month_schedule.get("target_month"))
+    if month_target is None:
+        raise ValueError("month_schedule.target_month が未設定または不正です（YYYY-MM）。")
 
-    updated_at_raw = str(schedule.get("updated_at", "")).strip()
+    existing_by_month: dict[str, dict[str, Any]] = {}
+    for month in iter_shift_schedule_months(schedule):
+        existing_target = parse_target_month(month.get("target_month"))
+        if existing_target is None:
+            raise ValueError("既存 months に不正な target_month があります。")
+        existing_by_month[existing_target] = dict(month)
+
+    existing_by_month[month_target] = dict(month_schedule)
+    ordered_months = sorted(existing_by_month.values(), key=lambda month: str(month.get("target_month")))
+    kept_months = ordered_months[-max_months:]
+    return normalize_shift_schedule({"months": kept_months})
+
+
+def _validate_shift_schedule_month(month: Mapping[str, object], *, target_month: str) -> str:
+    if month.get("version") in (None, ""):
+        return f"target_month={target_month} の version が未設定です。"
+
+    updated_at_raw = str(month.get("updated_at", "")).strip()
     if updated_at_raw:
         normalized = updated_at_raw.replace("Z", "+00:00")
         try:
             dt.datetime.fromisoformat(normalized)
         except ValueError:
-            return False, "updated_at の形式が不正です（ISO 8601）。"
+            return f"target_month={target_month} の updated_at の形式が不正です（ISO 8601）。"
 
-    shift_templates = schedule.get("shift_templates")
+    shift_templates = month.get("shift_templates")
     if not isinstance(shift_templates, dict) or not shift_templates:
-        return False, "shift_templates が未設定です。"
+        return f"target_month={target_month} の shift_templates が未設定です。"
 
-    max_offset = 0
-    for template in shift_templates.values():
-        if isinstance(template, Mapping):
-            max_offset = max(max_offset, derive_effective_apply_offset_days(template))
-
-    allowed_months = {run_date.strftime("%Y-%m")}
-    for offset in range(1, max_offset + 1):
-        allowed_months.add((run_date - dt.timedelta(days=offset)).strftime("%Y-%m"))
-    if target_month_raw not in allowed_months:
-        return (
-            False,
-            "最新シフト未反映です。"
-            f" target_month={target_month_raw} run_date={run_date.isoformat()} allowed={sorted(allowed_months)}",
-        )
-
-    entries = schedule.get("entries")
+    entries = month.get("entries")
     if not isinstance(entries, list) or not entries:
-        return False, "entries が未設定です。"
+        return f"target_month={target_month} の entries が未設定です。"
 
     has_target_month_entry = False
     for entry in entries:
         if not isinstance(entry, Mapping):
             continue
         work_date = parse_schedule_date(entry.get("work_date") or entry.get("date"))
-        if work_date and work_date.strftime("%Y-%m") == target_month_raw:
+        if work_date and work_date.strftime("%Y-%m") == target_month:
             has_target_month_entry = True
             break
     if not has_target_month_entry:
-        return False, f"entries に target_month={target_month_raw} の勤務日がありません。"
+        return f"entries に target_month={target_month} の勤務日がありません。"
+    return ""
+
+
+def is_shift_schedule_current_for_run_date(
+    schedule: Mapping[str, object],
+    *,
+    run_date: dt.date,
+) -> tuple[bool, str]:
+    months = iter_shift_schedule_months(schedule)
+    if not months:
+        return False, "months または単月シフトが未設定です。"
+    if len(months) > 3:
+        return False, "months が 3 か月を超えています。"
+
+    months_by_target: dict[str, Mapping[str, object]] = {}
+    max_offset = 0
+    for month in months:
+        target_month = parse_target_month(month.get("target_month"))
+        if target_month is None:
+            return False, "months[].target_month が未設定または不正です（YYYY-MM）。"
+        if target_month in months_by_target:
+            return False, f"target_month={target_month} が重複しています。"
+        months_by_target[target_month] = month
+
+        shift_templates = month.get("shift_templates")
+        if isinstance(shift_templates, Mapping):
+            for template in shift_templates.values():
+                if isinstance(template, Mapping):
+                    max_offset = max(max_offset, derive_effective_apply_offset_days(template))
+
+    required_months = {
+        run_date.strftime("%Y-%m"),
+        add_months_to_target_month(run_date.strftime("%Y-%m"), 1),
+    }
+    for offset in range(1, max_offset + 1):
+        required_months.add((run_date - dt.timedelta(days=offset)).strftime("%Y-%m"))
+
+    missing_months = sorted(required_months - months_by_target.keys())
+    if missing_months:
+        return (
+            False,
+            "最新シフト未反映です。"
+            f" run_date={run_date.isoformat()} required={sorted(required_months)} available={sorted(months_by_target)} missing={missing_months}",
+        )
+
+    for target_month in sorted(required_months):
+        reason = _validate_shift_schedule_month(months_by_target[target_month], target_month=target_month)
+        if reason:
+            return False, reason
 
     return True, ""
 
@@ -320,12 +432,11 @@ def select_shift_schedule_for_run_date(
     default_break_minutes: str,
     default_night_break_minutes: str,
 ) -> KintaiScheduleSelection:
-    shift_templates = schedule.get("shift_templates")
-    entries = schedule.get("entries")
-    if not isinstance(shift_templates, Mapping) or not isinstance(entries, list):
+    months = iter_shift_schedule_months(schedule)
+    if not months:
         return KintaiScheduleSelection(
             skipped=True,
-            skip_reason="シフトJSONの必須要素が不足しています（shift_templates/entries）。",
+            skip_reason="シフトJSONの必須要素が不足しています（months または単月シフト）。",
             target_date=None,
             start_time=default_start_time,
             end_time=default_end_time,
@@ -334,24 +445,32 @@ def select_shift_schedule_for_run_date(
             target_work_dates=(),
         )
 
-    matches: list[tuple[dt.date, str, Mapping[str, object], Mapping[str, object]]] = []
-    for entry in entries:
-        if not isinstance(entry, Mapping):
+    matches: list[tuple[dt.date, str, Mapping[str, object], Mapping[str, object], Mapping[str, object]]] = []
+    for month in months:
+        shift_templates = month.get("shift_templates")
+        entries = month.get("entries")
+        month_defaults = month.get("defaults")
+        if not isinstance(shift_templates, Mapping) or not isinstance(entries, list):
             continue
-        work_date = parse_schedule_date(entry.get("work_date") or entry.get("date"))
-        if work_date is None:
-            continue
-        shift_code = str(entry.get("shift", "")).strip()
-        if not shift_code:
-            continue
-        template = shift_templates.get(shift_code)
-        if not isinstance(template, Mapping):
-            continue
-        apply_offset = derive_effective_apply_offset_days(template)
-        if work_date + dt.timedelta(days=apply_offset) == run_date:
-            matches.append((work_date, shift_code, entry, template))
+        if not isinstance(month_defaults, Mapping):
+            month_defaults = {}
+        for entry in entries:
+            if not isinstance(entry, Mapping):
+                continue
+            work_date = parse_schedule_date(entry.get("work_date") or entry.get("date"))
+            if work_date is None:
+                continue
+            shift_code = str(entry.get("shift", "")).strip()
+            if not shift_code:
+                continue
+            template = shift_templates.get(shift_code)
+            if not isinstance(template, Mapping):
+                continue
+            apply_offset = derive_effective_apply_offset_days(template)
+            if work_date + dt.timedelta(days=apply_offset) == run_date:
+                matches.append((work_date, shift_code, entry, template, month_defaults))
 
-    target_work_dates = tuple(sorted(work_date.isoformat() for work_date, _, _, _ in matches))
+    target_work_dates = tuple(sorted(work_date.isoformat() for work_date, _, _, _, _ in matches))
     if not matches:
         return KintaiScheduleSelection(
             skipped=True,
@@ -381,9 +500,12 @@ def select_shift_schedule_for_run_date(
             target_work_dates=target_work_dates,
         )
 
-    work_date, _, entry, template = matches[0]
+    work_date, _, entry, template, month_defaults = matches[0]
     overtime_plus_minutes = parse_optional_int(
-        entry.get("overtime_plus_minutes", template.get("overtime_plus_minutes"))
+        entry.get(
+            "overtime_plus_minutes",
+            template.get("overtime_plus_minutes", month_defaults.get("overtime_plus_minutes")),
+        )
     )
     overtime_plus_minutes = 0 if overtime_plus_minutes is None else overtime_plus_minutes
 
