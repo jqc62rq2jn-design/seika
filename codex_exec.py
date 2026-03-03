@@ -154,6 +154,30 @@ def _write_thread_id(path: Path, thread_key: str, thread_id: str) -> None:
     _save_thread_state(path, state)
 
 
+def _delete_thread_id(path: Path, thread_key: str) -> str:
+    normalized_key = (thread_key or "").strip()
+    if not normalized_key:
+        return ""
+    state = _load_thread_state(path)
+    removed = state.pop(normalized_key, "")
+    if not removed:
+        return ""
+    if state:
+        _save_thread_state(path, state)
+    else:
+        with contextlib.suppress(FileNotFoundError):
+            path.unlink()
+    return removed
+
+
+def read_saved_thread_id(*, thread_state_path: str, thread_key: str) -> str:
+    return _read_thread_id(Path(thread_state_path).expanduser(), thread_key)
+
+
+def reset_saved_thread_id(*, thread_state_path: str, thread_key: str) -> str:
+    return _delete_thread_id(Path(thread_state_path).expanduser(), thread_key)
+
+
 def _command_preview(value: object) -> str:
     if isinstance(value, str):
         return value.strip()

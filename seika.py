@@ -21,7 +21,7 @@ from seika_restart_scheduler import schedule_service_restart
 from codex_typing import maybe_typing
 from kintai_automation import KintaiAutomationConfig, run_kintai_automation
 from seika_doctor import generate_doctor_checks
-from codex_exec import CodexExecConfig, run_codex_exec
+from codex_exec import CodexExecConfig, reset_saved_thread_id, run_codex_exec
 from seika_leader_controller import SeikaLeaderController
 from seika_leader_lock import SeikaLeaderLock
 from seika_leader_policy import normalize_instance_role, resolve_leader_eligibility
@@ -306,6 +306,14 @@ async def _ensure_leader(interaction: discord.Interaction) -> bool:
 
 def _feature_state_text(feature: str) -> str:
     return "paused" if state.feature_paused.get(feature, False) else "running"
+
+
+def _resolve_codex_thread_key(*, channel_id: int | None, user_id: int | None) -> str:
+    if channel_id:
+        return f"channel:{channel_id}"
+    if user_id:
+        return f"user:{user_id}"
+    return ""
 
 
 def _split_discord_message(text: str, max_chars: int) -> list[str]:
@@ -633,11 +641,10 @@ async def _handle_mention_codex_message(message: discord.Message) -> bool:
         await message.channel.send(error)
         return True
 
-    thread_key = ""
-    if message.channel and message.channel.id:
-        thread_key = f"channel:{message.channel.id}"
-    elif message.author and message.author.id:
-        thread_key = f"user:{message.author.id}"
+    thread_key = _resolve_codex_thread_key(
+        channel_id=getattr(message.channel, "id", None),
+        user_id=getattr(message.author, "id", None),
+    )
 
     if codex_worker_enabled:
         await _enqueue_codex_job(
@@ -870,11 +877,10 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
         )
         return
 
-    thread_key = ""
-    if interaction.channel_id:
-        thread_key = f"channel:{interaction.channel_id}"
-    elif interaction.user and interaction.user.id:
-        thread_key = f"user:{interaction.user.id}"
+    thread_key = _resolve_codex_thread_key(
+        channel_id=interaction.channel_id,
+        user_id=getattr(interaction.user, "id", None),
+    )
 
     destination = "channel"
     channel_id = interaction.channel_id
@@ -923,6 +929,97 @@ async def seika_codex(interaction: discord.Interaction, prompt: str) -> None:
             await _codex_inflight_clear(thread_key=thread_key, task=codex_task)
 
 
+@seika_group.command(name="codex_reset", description="このチャンネルのCodex文脈を初期化")
+async def seika_codex_reset(interaction: discord.Interaction) -> None:
+    if not await _ensure_operator(interaction):
+        return
+    if not await _ensure_leader(interaction):
+        return
+
+    ephemeral = False
+    thread_key = _resolve_codex_thread_key(
+        channel_id=interaction.channel_id,
+        user_id=getattr(interaction.user, "id", None),
+    )
+    channel_id = interaction.channel_id
+
+    if not thread_key:
+        await interaction.response.send_message(
+            "thread_key を特定できませんでした。",
+            ephemeral=ephemeral,
+        )
+        return
+
+    logger.info(
+        "[command] codex_reset requested user_id=%s channel_id=%s thread_key=%s",
+        interaction.user.id,
+        channel_id,
+        mask_sensitive_ids(thread_key),
+    )
+    await interaction.response.send_message(
+        "このチャンネルのCodex文脈を初期化します。実行状況を確認しています。",
+        ephemeral=ephemeral,
+    )
+
+    inflight = await _codex_inflight_get(thread_key=thread_key)
+    if inflight is not None and not inflight.task.done():
+        logger.info(
+            "[command] codex_reset blocked_inflight user_id=%s channel_id=%s thread_key=%s source=%s job_id=%s",
+            interaction.user.id,
+            channel_id,
+            mask_sensitive_ids(thread_key),
+            inflight.source,
+            inflight.job_id,
+        )
+        await interaction.followup.send(
+            "このチャンネルでは現在codexジョブを実行中です。完了を待つか `/seika codex_kill` を使ってください。",
+            ephemeral=ephemeral,
+        )
+        return
+
+    queued_count = await asyncio.to_thread(
+        codex_job_queue.count_queued_by_thread_key,
+        thread_key=thread_key,
+    )
+    if queued_count > 0:
+        logger.info(
+            "[command] codex_reset blocked_queued user_id=%s channel_id=%s thread_key=%s queued=%s",
+            interaction.user.id,
+            channel_id,
+            mask_sensitive_ids(thread_key),
+            queued_count,
+        )
+        await interaction.followup.send(
+            "このチャンネルには未実行のcodexジョブが残っています。先に処理するか `/seika codex_kill` で整理してください。",
+            ephemeral=ephemeral,
+        )
+        return
+
+    removed_thread_id = await asyncio.to_thread(
+        reset_saved_thread_id,
+        thread_state_path=codex_exec_config.thread_state_path,
+        thread_key=thread_key,
+    )
+    logger.info(
+        "[command] codex_reset completed user_id=%s channel_id=%s thread_key=%s had_thread=%s",
+        interaction.user.id,
+        channel_id,
+        mask_sensitive_ids(thread_key),
+        bool(removed_thread_id),
+    )
+    if removed_thread_id:
+        await interaction.followup.send(
+            "このチャンネルのCodex文脈を初期化しました。次回の `/seika codex` と `@seika` は新規threadで開始されます。",
+            ephemeral=ephemeral,
+        )
+        return
+
+    await interaction.followup.send(
+        "このチャンネルに保存済みのCodex文脈はありませんでした。次回の `/seika codex` と `@seika` は現在の保存状態に従って実行されます。",
+        ephemeral=ephemeral,
+    )
+
+
 @seika_group.command(name="codex_kill", description="このチャンネルのcodexジョブを強制終了")
 async def seika_codex_kill(interaction: discord.Interaction) -> None:
     if not await _ensure_operator(interaction):
@@ -931,11 +1028,10 @@ async def seika_codex_kill(interaction: discord.Interaction) -> None:
         return
 
     ephemeral = False
-    thread_key = ""
-    if interaction.channel_id:
-        thread_key = f"channel:{interaction.channel_id}"
-    elif interaction.user and interaction.user.id:
-        thread_key = f"user:{interaction.user.id}"
+    thread_key = _resolve_codex_thread_key(
+        channel_id=interaction.channel_id,
+        user_id=getattr(interaction.user, "id", None),
+    )
 
     await interaction.response.defer(ephemeral=ephemeral, thinking=True)
     if not thread_key:

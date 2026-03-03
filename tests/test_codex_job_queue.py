@@ -221,3 +221,37 @@ class CodexJobQueueTests(unittest.TestCase):
             queue.complete(job_id=claimed.job_id, worker_id="w1")
             self.assertIsNone(queue.claim_next(worker_id="w2", stale_after_seconds=60))
             self.assertNotEqual(keep_id, purge_id)
+
+    def test_count_queued_by_thread_key_counts_only_matching_queued_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            queue = CodexJobQueue(str(Path(tmpdir) / "jobs.sqlite3"))
+            first_id = queue.enqueue(
+                source="mention",
+                user_id=1,
+                channel_id=100,
+                prompt="first",
+                thread_key="channel:100",
+            )
+            queue.enqueue(
+                source="mention",
+                user_id=2,
+                channel_id=101,
+                prompt="second",
+                thread_key="channel:100",
+            )
+            queue.enqueue(
+                source="mention",
+                user_id=3,
+                channel_id=102,
+                prompt="other",
+                thread_key="channel:200",
+            )
+
+            claimed = queue.claim_next(worker_id="w1", stale_after_seconds=60)
+            self.assertIsNotNone(claimed)
+            assert claimed is not None
+            self.assertEqual(claimed.job_id, first_id)
+
+            self.assertEqual(queue.count_queued_by_thread_key(thread_key="channel:100"), 1)
+            self.assertEqual(queue.count_queued_by_thread_key(thread_key="channel:200"), 1)
+            self.assertEqual(queue.count_queued_by_thread_key(thread_key="channel:999"), 0)

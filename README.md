@@ -282,6 +282,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `/seika status`: 稼働状態と当日トークン使用量（実行中の Git branch / HEAD / dirty 状態を含む）
 - `/seika pause <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed|white_house_feed>`: 指定機能を停止
 - `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed|white_house_feed>`: 指定機能を再開
+- `/seika codex_reset`: このチャンネルの Codex thread 文脈を初期化
 - `/seika restart`: 再起動を遅延予約し、再起動後に `[最終報告]` を通知
 - `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（`agent_message` を都度リアルタイム送信、返信内の機密情報は自動マスク）
 - `@seika <prompt>`: 上記 `/seika codex` と同等の実行仕様で起動（後方互換として `@seika codex <prompt>` も可）

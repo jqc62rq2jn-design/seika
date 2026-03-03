@@ -11,6 +11,8 @@ from codex_exec import (
     _build_exec_command,
     _build_resume_command,
     _normalize_reply,
+    read_saved_thread_id,
+    reset_saved_thread_id,
     run_codex_exec,
 )
 
@@ -55,6 +57,62 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("--json", command)
         self.assertIn("thread-123", command)
         self.assertEqual(command[-1], "hello")
+
+    def test_reset_saved_thread_id_deletes_only_target_channel(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+            thread_state_path.write_text(
+                json.dumps(
+                    {
+                        "channel:123": "thread-123",
+                        "channel:999": "thread-999",
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            removed = reset_saved_thread_id(
+                thread_state_path=str(thread_state_path),
+                thread_key="channel:123",
+            )
+
+            self.assertEqual(removed, "thread-123")
+            self.assertEqual(
+                read_saved_thread_id(
+                    thread_state_path=str(thread_state_path),
+                    thread_key="channel:123",
+                ),
+                "",
+            )
+            self.assertEqual(
+                read_saved_thread_id(
+                    thread_state_path=str(thread_state_path),
+                    thread_key="channel:999",
+                ),
+                "thread-999",
+            )
+
+    def test_reset_saved_thread_id_returns_empty_when_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+            thread_state_path.write_text(
+                json.dumps({"channel:999": "thread-999"}),
+                encoding="utf-8",
+            )
+
+            removed = reset_saved_thread_id(
+                thread_state_path=str(thread_state_path),
+                thread_key="channel:123",
+            )
+
+            self.assertEqual(removed, "")
+            self.assertEqual(
+                read_saved_thread_id(
+                    thread_state_path=str(thread_state_path),
+                    thread_key="channel:999",
+                ),
+                "thread-999",
+            )
 
     async def test_run_codex_exec_success_reads_all_agent_messages(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -273,6 +331,60 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.progress_agent_message_count, 1)
             state = json.loads(thread_state_path.read_text(encoding="utf-8"))
             self.assertEqual(state["channel:123"], "thread-new")
+
+    async def test_run_codex_exec_after_reset_starts_new_thread(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+            thread_state_path.write_text(
+                json.dumps({"channel:123": "thread-old"}),
+                encoding="utf-8",
+            )
+            config = CodexExecConfig(
+                workspace="/tmp/workspace",
+                sandbox="read-only",
+                model="",
+                timeout_seconds=30,
+                max_reply_chars=1800,
+                thread_state_path=str(thread_state_path),
+            )
+            removed = reset_saved_thread_id(
+                thread_state_path=str(thread_state_path),
+                thread_key="channel:123",
+            )
+            self.assertEqual(removed, "thread-old")
+
+            with (
+                patch("codex_exec._build_resume_command") as resume_mock,
+                patch(
+                    "codex_exec._build_exec_command",
+                    return_value=[
+                        "python3",
+                        "-c",
+                        (
+                            "import json; "
+                            "print(json.dumps({'type':'thread.started','thread_id':'thread-new'})); "
+                            "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'fresh'}}))"
+                        ),
+                    ],
+                ) as exec_mock,
+            ):
+                result = await run_codex_exec(
+                    prompt="anything",
+                    config=config,
+                    thread_key="channel:123",
+                )
+
+            resume_mock.assert_not_called()
+            exec_mock.assert_called_once()
+            self.assertTrue(result.ok)
+            self.assertEqual(result.final_message, "fresh")
+            self.assertEqual(
+                read_saved_thread_id(
+                    thread_state_path=str(thread_state_path),
+                    thread_key="channel:123",
+                ),
+                "thread-new",
+            )
 
     async def test_run_codex_exec_timeout_returns_short_failure(self) -> None:
         config = CodexExecConfig(
