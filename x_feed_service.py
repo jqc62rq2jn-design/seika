@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib
 import datetime as dt
 import logging
@@ -7,6 +8,9 @@ from collections.abc import Callable
 from typing import Any
 
 from x_feed_lock import XFeedMonitorLock
+
+
+STOP_TIMEOUT_SECONDS = 20
 
 
 class XFeedService:
@@ -94,7 +98,12 @@ class XFeedService:
         self.monitor = None
         if monitor is not None:
             try:
-                await monitor.stop()
+                await asyncio.wait_for(monitor.stop(), timeout=STOP_TIMEOUT_SECONDS)
+            except TimeoutError:
+                self.logger.warning(
+                    "[x_feed] monitor stop timed out after %ss; continuing shutdown",
+                    STOP_TIMEOUT_SECONDS,
+                )
             except Exception:
                 self.logger.exception("[x_feed] monitor stop failed")
 
@@ -109,7 +118,12 @@ class XFeedService:
         self.browser_context = None
         if context is not None:
             try:
-                await context.close()
+                await asyncio.wait_for(context.close(), timeout=STOP_TIMEOUT_SECONDS)
+            except TimeoutError:
+                self.logger.warning(
+                    "[x_feed] browser close timed out after %ss; continuing shutdown",
+                    STOP_TIMEOUT_SECONDS,
+                )
             except Exception:
                 self.logger.exception("[x_feed] browser close failed")
 
@@ -117,7 +131,15 @@ class XFeedService:
         self.playwright_manager = None
         if manager is not None:
             try:
-                await manager.__aexit__(None, None, None)
+                await asyncio.wait_for(
+                    manager.__aexit__(None, None, None),
+                    timeout=STOP_TIMEOUT_SECONDS,
+                )
+            except TimeoutError:
+                self.logger.warning(
+                    "[x_feed] playwright shutdown timed out after %ss; continuing shutdown",
+                    STOP_TIMEOUT_SECONDS,
+                )
             except Exception:
                 self.logger.exception("[x_feed] playwright shutdown failed")
 
