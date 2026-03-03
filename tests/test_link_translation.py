@@ -13,6 +13,8 @@ APPLE_ALBUM_URL = "https://music.apple.com/us/album/sample-track/123456789"
 SPOTIFY_TRACK_URL = "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"
 SPOTIFY_INTL_TRACK_URL = "https://open.spotify.com/intl-jp/track/4uLU6hMCjMI75M1A2tKUQC"
 SPOTIFY_ALBUM_URL = "https://open.spotify.com/album/2WT1pbYjLJciAR26yMebkH"
+X_STATUS_URL = "https://x.com/openai/status/1234567890"
+TWITTER_STATUS_URL = "https://twitter.com/OpenAI/status/987654321"
 
 
 class ExtractAppleMusicUrlsTests(unittest.TestCase):
@@ -39,6 +41,32 @@ class ExtractSpotifyUrlsTests(unittest.TestCase):
         urls = link_translation.extract_spotify_urls(text)
 
         self.assertEqual(urls, [SPOTIFY_TRACK_URL, SPOTIFY_INTL_TRACK_URL])
+
+
+class ExtractXUrlsTests(unittest.TestCase):
+    def test_extract_urls_with_trailing_punctuation_and_dedup(self) -> None:
+        text = (
+            f"check {X_STATUS_URL}。 and again {X_STATUS_URL} "
+            "plus https://example.com/a?b=1 and "
+            f"{TWITTER_STATUS_URL}!"
+        )
+
+        urls = link_translation.extract_x_urls(text)
+
+        self.assertEqual(urls, [X_STATUS_URL, TWITTER_STATUS_URL])
+
+    def test_convert_x_urls_to_fxtwitter(self) -> None:
+        converted = link_translation.convert_x_urls_to_fxtwitter(
+            f"{X_STATUS_URL} and {TWITTER_STATUS_URL}"
+        )
+
+        self.assertEqual(
+            converted,
+            [
+                "https://fxtwitter.com/openai/status/1234567890",
+                "https://fxtwitter.com/OpenAI/status/987654321",
+            ],
+        )
 
 
 class TranslateMessageTextTests(unittest.IsolatedAsyncioTestCase):
@@ -474,6 +502,23 @@ class TranslateSpotifyUrlTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SendTranslationMessageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_send_shared_urls_message_posts_joined_urls(self) -> None:
+        channel = AsyncMock()
+
+        sent = await link_translation.send_shared_urls_message(
+            channel,
+            [
+                "https://fxtwitter.com/openai/status/1",
+                "https://fxtwitter.com/openai/status/2",
+            ],
+        )
+
+        self.assertTrue(sent)
+        channel.send.assert_awaited_once_with(
+            "https://fxtwitter.com/openai/status/1\nhttps://fxtwitter.com/openai/status/2"
+        )
+        channel.reply.assert_not_called()
+
     async def test_send_translation_message_posts_to_channel_send(self) -> None:
         channel = AsyncMock()
         result = link_translation.LinkTranslationResult(
