@@ -325,7 +325,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `codex_job_queue.py`: codexジョブの永続キュー（SQLite）
 - `codex_request.py`: slash/mention/DM 共通の codex 実行フロー（入力検証 + ロック + progress/結果送信）
 - `codex_exec.py`: `codex exec/resume` 実行ラッパー（`thread_id` 永続化 + 途中経過を含む `agent_message` 全件抽出）
-- `seika_restart_scheduler.py`: systemd-run での遅延再起動予約
+- `seika_restart_scheduler.py`: 遅延後にプロセス自身を終了し、systemd の `Restart=always` で再起動
 - `seika_restart_notifier.py`: 再起動完了通知（`AGENTS.md` 文体反映）
 - `message_pipeline.py`: メッセージ処理順の制御
 - `features/join_feature.py`: join機能

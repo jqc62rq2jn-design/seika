@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import re
+import signal
 from uuid import uuid4
 
 
 _VALID_SERVICE_NAME = re.compile(r"^[A-Za-z0-9_.@-]+$")
+_PENDING_RESTART_TASKS: set[asyncio.Task[None]] = set()
 
 
 def normalize_service_name(raw_service_name: str) -> str:
@@ -22,32 +24,22 @@ async def schedule_service_restart(
     service_name: str,
     delay_seconds: int,
 ) -> tuple[bool, str]:
-    normalized_service = normalize_service_name(service_name)
+    normalize_service_name(service_name)
     safe_delay = max(1, int(delay_seconds))
-    unit_name = f"seika-self-restart-{uuid4().hex[:8]}"
-    command = [
-        "sudo",
-        "systemd-run",
-        "--unit",
-        unit_name,
-        "--on-active",
-        f"{safe_delay}s",
-        "--property",
-        "Type=oneshot",
-        "/bin/systemctl",
-        "restart",
-        normalized_service,
-    ]
-    process = await asyncio.create_subprocess_exec(
-        *command,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await process.communicate()
-    if process.returncode == 0:
-        return True, unit_name
+    token = f"seika-self-restart-{uuid4().hex[:8]}"
 
-    detail = (stderr or stdout).decode("utf-8", errors="replace").strip()
-    if not detail:
-        detail = f"systemd-run failed with code={process.returncode}"
-    return False, detail
+    async def _restart_later() -> None:
+        await asyncio.sleep(safe_delay)
+        # systemd の Restart=always で復帰させる前提で、自身へ SIGTERM を送る。
+        signal.raise_signal(signal.SIGTERM)
+
+    restart_coro = _restart_later()
+    try:
+        task = asyncio.create_task(restart_coro, name=token)
+    except Exception as exc:
+        restart_coro.close()
+        return False, str(exc) or f"restart scheduling failed: {type(exc).__name__}"
+
+    _PENDING_RESTART_TASKS.add(task)
+    task.add_done_callback(_PENDING_RESTART_TASKS.discard)
+    return True, token

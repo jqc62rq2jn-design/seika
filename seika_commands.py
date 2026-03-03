@@ -665,7 +665,7 @@ class SeikaCommandHandlers:
             return
 
         self.deps.logger.info(
-            "[restart] scheduled request_id=%s service=%s delay=%ss unit=%s user_id=%s",
+            "[restart] scheduled request_id=%s service=%s delay=%ss token=%s user_id=%s",
             request_id,
             self.deps.seika_service_name,
             self.deps.seika_restart_delay_seconds,
@@ -676,7 +676,7 @@ class SeikaCommandHandlers:
             user_id=interaction.user.id,
             command="/seika restart",
             result="ok",
-            detail=f"delay={self.deps.seika_restart_delay_seconds}s unit={detail}",
+            detail=f"delay={self.deps.seika_restart_delay_seconds}s token={detail}",
         )
         await interaction.followup.send(
             self.deps.seika_restart_notifier.build_scheduled_message(
