@@ -196,17 +196,20 @@ class CodexJobQueueTests(unittest.TestCase):
                     (first_job_id,),
                 )
 
-            second_job_id = queue.enqueue(
+            self.assertIsNone(queue.claim_next(worker_id="w2", stale_after_seconds=30))
+
+            second_result = queue.enqueue_or_get_active(
                 source="mention",
                 user_id=2,
                 channel_id=100,
                 prompt="next",
                 thread_key="channel:100",
             )
+            self.assertTrue(second_result.accepted)
             second_claim = queue.claim_next(worker_id="w2", stale_after_seconds=30)
             self.assertIsNotNone(second_claim)
             assert second_claim is not None
-            self.assertEqual(second_claim.job_id, second_job_id)
+            self.assertEqual(second_claim.job_id, second_result.job_id)
             self.assertEqual(second_claim.attempts, 1)
 
     def test_purge_queued_by_thread_key_deletes_only_matching_queued_jobs(self) -> None:
@@ -250,13 +253,15 @@ class CodexJobQueueTests(unittest.TestCase):
                 prompt="first",
                 thread_key="channel:100",
             )
-            queue.enqueue(
+            duplicate_result = queue.enqueue_or_get_active(
                 source="mention",
                 user_id=2,
                 channel_id=101,
                 prompt="second",
                 thread_key="channel:100",
             )
+            self.assertFalse(duplicate_result.accepted)
+            self.assertEqual(duplicate_result.job_id, first_id)
             queue.enqueue(
                 source="mention",
                 user_id=3,
@@ -270,6 +275,54 @@ class CodexJobQueueTests(unittest.TestCase):
             assert claimed is not None
             self.assertEqual(claimed.job_id, first_id)
 
-            self.assertEqual(queue.count_queued_by_thread_key(thread_key="channel:100"), 1)
+            self.assertEqual(queue.count_queued_by_thread_key(thread_key="channel:100"), 0)
             self.assertEqual(queue.count_queued_by_thread_key(thread_key="channel:200"), 1)
             self.assertEqual(queue.count_queued_by_thread_key(thread_key="channel:999"), 0)
+
+    def test_enqueue_or_get_active_returns_running_job_for_same_thread(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            queue = CodexJobQueue(str(Path(tmpdir) / "jobs.sqlite3"))
+            first = queue.enqueue_or_get_active(
+                source="mention",
+                user_id=1,
+                channel_id=100,
+                prompt="first",
+                thread_key="channel:100",
+            )
+            self.assertTrue(first.accepted)
+            claimed = queue.claim_next(worker_id="w1", stale_after_seconds=60)
+            self.assertIsNotNone(claimed)
+            assert claimed is not None
+
+            duplicate = queue.enqueue_or_get_active(
+                source="mention",
+                user_id=2,
+                channel_id=100,
+                prompt="duplicate",
+                thread_key="channel:100",
+            )
+            self.assertFalse(duplicate.accepted)
+            self.assertEqual(duplicate.job_id, claimed.job_id)
+            self.assertEqual(duplicate.status, "running")
+
+    def test_purge_queued_job_ids_by_thread_key_returns_removed_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            queue = CodexJobQueue(str(Path(tmpdir) / "jobs.sqlite3"))
+            queued_id = queue.enqueue(
+                source="mention",
+                user_id=1,
+                channel_id=100,
+                prompt="queued",
+                thread_key="channel:100",
+            )
+            queue.enqueue(
+                source="mention",
+                user_id=2,
+                channel_id=101,
+                prompt="other",
+                thread_key="channel:200",
+            )
+
+            purged_ids = queue.purge_queued_job_ids_by_thread_key(thread_key="channel:100")
+            self.assertEqual(purged_ids, [queued_id])
+            self.assertEqual(queue.count_queued_by_thread_key(thread_key="channel:100"), 0)

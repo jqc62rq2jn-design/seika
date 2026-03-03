@@ -1,0 +1,159 @@
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+from codex_job_queue import CodexJobEnqueueResult
+from seika_codex_handlers import SeikaCodexHandlerDeps, SeikaCodexHandlers
+
+
+class _TypingContext:
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+
+class _FakeChannel:
+    def __init__(self, channel_id: int) -> None:
+        self.id = channel_id
+        self.send = AsyncMock()
+
+    def typing(self) -> _TypingContext:
+        return _TypingContext()
+
+
+class _FakeMessage:
+    def __init__(self, *, author_id: int, channel_id: int, content: str) -> None:
+        self.author = SimpleNamespace(id=author_id)
+        self.channel = _FakeChannel(channel_id)
+        self.content = content
+
+
+class _FakeInteractionResponse:
+    def __init__(self) -> None:
+        self.send_message = AsyncMock()
+        self.defer = AsyncMock()
+
+
+class _FakeInteraction:
+    def __init__(self, *, user_id: int, channel_id: int | None) -> None:
+        self.user = SimpleNamespace(id=user_id)
+        self.channel_id = channel_id
+        self.response = _FakeInteractionResponse()
+        self.followup = SimpleNamespace(send=AsyncMock())
+
+
+class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
+    def _build_handler(self, *, enqueue_result: CodexJobEnqueueResult) -> tuple[SeikaCodexHandlers, SeikaCodexHandlerDeps]:
+        deps = SeikaCodexHandlerDeps(
+            client=SimpleNamespace(user=SimpleNamespace(id=9999)),
+            config=SimpleNamespace(
+                codex_exec_enabled=True,
+                codex_exec_max_prompt_chars=1200,
+                codex_exec_max_reply_chars=1800,
+            ),
+            logger=SimpleNamespace(info=Mock(), warning=Mock(), exception=Mock()),
+            join_feature=SimpleNamespace(handle_direct_mention_reply=AsyncMock(return_value=True)),
+            codex_exec_config=SimpleNamespace(thread_state_path="data/test.json"),
+            codex_exec_locks=SimpleNamespace(try_acquire=AsyncMock(), release=AsyncMock()),
+            codex_restart_notifier=SimpleNamespace(
+                mark_started=AsyncMock(),
+                mark_finished=AsyncMock(),
+            ),
+            codex_job_queue=SimpleNamespace(
+                count_queued_by_thread_key=Mock(return_value=0),
+                purge_queued_job_ids_by_thread_key=Mock(return_value=[]),
+            ),
+            codex_worker_enabled=True,
+            is_operator=lambda _user_id: True,
+            resolve_codex_output_mode=lambda *, channel_id, override_mode: override_mode or "stream",
+            resolve_codex_thread_key=lambda *, channel_id, user_id: (
+                f"channel:{channel_id}" if channel_id else f"user:{user_id}"
+            ),
+            split_discord_message=lambda text, _max_chars: [text],
+            record_audit=Mock(),
+            enqueue_codex_job=AsyncMock(return_value=enqueue_result),
+            codex_inflight_set=AsyncMock(),
+            codex_inflight_clear=AsyncMock(),
+            codex_inflight_get=AsyncMock(return_value=None),
+        )
+        handler = SeikaCodexHandlers(deps)
+        return handler, deps
+
+    async def test_handle_dm_message_worker_accepts_and_marks_restart_lifecycle(self) -> None:
+        handler, deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=True,
+                job_id="job123",
+                status="queued",
+            )
+        )
+        message = _FakeMessage(author_id=10, channel_id=20, content="調べて")
+
+        await handler.handle_dm_message(message)  # type: ignore[arg-type]
+
+        deps.enqueue_codex_job.assert_awaited_once()
+        deps.codex_restart_notifier.mark_started.assert_awaited_once_with(
+            request_id="job123",
+            source="dm_codex",
+            user_id=10,
+            destination="dm",
+            channel_id=None,
+        )
+        message.channel.send.assert_awaited_once_with(
+            "[受付] codexジョブを受け付けました。完了までお待ちください。"
+        )
+
+    async def test_handle_dm_message_worker_returns_busy_when_same_thread_is_running(self) -> None:
+        handler, deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=False,
+                job_id="job123",
+                status="running",
+            )
+        )
+        message = _FakeMessage(author_id=10, channel_id=20, content="調べて")
+
+        await handler.handle_dm_message(message)  # type: ignore[arg-type]
+
+        deps.codex_restart_notifier.mark_started.assert_not_awaited()
+        message.channel.send.assert_awaited_once_with(
+            "[受付] このDMでは 現在codexジョブを実行中です。完了後に再実行してください。"
+        )
+
+    async def test_handle_slash_command_uses_worker_queue_when_enabled(self) -> None:
+        handler, deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=True,
+                job_id="job456",
+                status="queued",
+            )
+        )
+        interaction = _FakeInteraction(user_id=30, channel_id=40)
+        handler._run_direct_request = AsyncMock()  # type: ignore[method-assign]
+
+        await handler.handle_slash_command(  # type: ignore[arg-type]
+            interaction,
+            prompt="確認して",
+            mode="final-only",
+        )
+
+        interaction.response.defer.assert_not_awaited()
+        interaction.response.send_message.assert_awaited_once_with(
+            "[受付] codexジョブを受け付けました。完了までお待ちください。",
+            ephemeral=False,
+        )
+        handler._run_direct_request.assert_not_awaited()  # type: ignore[attr-defined]
+        deps.record_audit.assert_called_once_with(
+            user_id=30,
+            command="/seika codex",
+            result="accepted",
+            detail="thread_key=channel:40 output_mode=final-only queue_status=queued job_id=job456",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

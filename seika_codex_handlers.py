@@ -61,8 +61,9 @@ class SeikaCodexHandlers:
 
         thread_key = f"user:{message.author.id}"
         if self.deps.codex_worker_enabled:
-            await self.deps.enqueue_codex_job(
+            await self._enqueue_worker_request(
                 source="dm_codex",
+                restart_source="dm_codex",
                 user_id=message.author.id,
                 channel_id=message.channel.id,
                 prompt=prompt or "",
@@ -71,6 +72,9 @@ class SeikaCodexHandlers:
                     channel_id=None,
                     override_mode=None,
                 ),
+                destination="dm",
+                restart_channel_id=None,
+                send_text=message.channel.send,
             )
             return
 
@@ -133,8 +137,9 @@ class SeikaCodexHandlers:
         )
 
         if self.deps.codex_worker_enabled:
-            await self.deps.enqueue_codex_job(
+            await self._enqueue_worker_request(
                 source="mention",
+                restart_source="mention",
                 user_id=message.author.id,
                 channel_id=message.channel.id,
                 prompt=validated_prompt or "",
@@ -143,6 +148,9 @@ class SeikaCodexHandlers:
                     channel_id=channel_id,
                     override_mode=None,
                 ),
+                destination="channel",
+                restart_channel_id=channel_id,
+                send_text=message.channel.send,
             )
             return True
 
@@ -203,6 +211,31 @@ class SeikaCodexHandlers:
             channel_id=interaction.channel_id,
             override_mode=mode,
         )
+
+        if self.deps.codex_worker_enabled and interaction.channel_id is not None:
+            accepted, status, job_id = await self._enqueue_worker_request(
+                source="command",
+                restart_source="command",
+                user_id=interaction.user.id,
+                channel_id=interaction.channel_id,
+                prompt=validated_prompt or "",
+                thread_key=thread_key,
+                output_mode=output_mode,
+                destination=destination,
+                restart_channel_id=channel_id,
+                send_text=lambda text: interaction.response.send_message(text, ephemeral=ephemeral),
+            )
+            audit_result = "accepted" if accepted else "busy"
+            detail = f"thread_key={thread_key} output_mode={output_mode} queue_status={status}"
+            if job_id:
+                detail += f" job_id={job_id}"
+            self.deps.record_audit(
+                user_id=interaction.user.id,
+                command="/seika codex",
+                result=audit_result,
+                detail=detail,
+            )
+            return
 
         await interaction.response.defer(ephemeral=ephemeral, thinking=True)
         self.deps.record_audit(
@@ -344,10 +377,15 @@ class SeikaCodexHandlers:
             with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError, Exception):
                 await asyncio.wait_for(inflight.task, timeout=5.0)
 
-        purged = await asyncio.to_thread(
-            self.deps.codex_job_queue.purge_queued_by_thread_key,
+        purged_job_ids = await asyncio.to_thread(
+            self.deps.codex_job_queue.purge_queued_job_ids_by_thread_key,
             thread_key=thread_key,
         )
+        purged = len(purged_job_ids)
+        if inflight_job_id:
+            await self.deps.codex_restart_notifier.mark_finished(inflight_job_id)
+        for job_id in purged_job_ids:
+            await self.deps.codex_restart_notifier.mark_finished(job_id)
 
         details = []
         if cancelled:
@@ -367,6 +405,56 @@ class SeikaCodexHandlers:
             result="ok",
             detail=f"thread_key={thread_key} cancelled={cancelled} purged={purged}",
         )
+
+    async def _enqueue_worker_request(
+        self,
+        *,
+        source: str,
+        restart_source: str,
+        user_id: int,
+        channel_id: int,
+        prompt: str,
+        thread_key: str,
+        output_mode: str,
+        destination: str,
+        restart_channel_id: int | None,
+        send_text,
+    ) -> tuple[bool, str, str]:
+        result = await self.deps.enqueue_codex_job(
+            source=source,
+            user_id=user_id,
+            channel_id=channel_id,
+            prompt=prompt,
+            thread_key=thread_key,
+            output_mode=output_mode,
+        )
+        if not result.accepted:
+            await send_text(f"[受付] {self._worker_busy_message(destination=destination, status=result.status)}")
+            return False, result.status, result.job_id
+
+        try:
+            await self.deps.codex_restart_notifier.mark_started(
+                request_id=result.job_id,
+                source=restart_source,
+                user_id=user_id,
+                destination=destination,
+                channel_id=restart_channel_id,
+            )
+        except Exception:
+            self.deps.logger.exception(
+                "[%s] worker lifecycle start failed user_id=%s job_id=%s",
+                source,
+                user_id,
+                result.job_id,
+            )
+        await send_text("[受付] codexジョブを受け付けました。完了までお待ちください。")
+        return True, result.status, result.job_id
+
+    def _worker_busy_message(self, *, destination: str, status: str) -> str:
+        scope = "このDMでは" if destination == "dm" else "このチャンネルでは"
+        if status == "queued":
+            return f"{scope} 既にcodexジョブを受け付けています。完了後に再実行してください。"
+        return f"{scope} 現在codexジョブを実行中です。完了後に再実行してください。"
 
     async def _extract_mention_prompt(self, message: discord.Message) -> str | None:
         client_user = self.deps.client.user

@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+import signal
 import subprocess
 from pathlib import Path
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from discord import app_commands
 from openai import AsyncOpenAI
 
 from codex_lock_manager import ThreadScopedLockManager
-from codex_job_queue import CodexJob, CodexJobQueue
+from codex_job_queue import CodexJob, CodexJobEnqueueResult, CodexJobQueue
 from codex_restart_notifier import CodexRestartNotifier
 from seika_restart_notifier import SeikaRestartNotifier
 from codex_typing import maybe_typing
@@ -218,11 +219,15 @@ codex_worker_poll_seconds = max(1, env_int("SEIKA_CODEX_WORKER_POLL_SECONDS", 2,
 codex_worker_drain_timeout_seconds = max(
     10, env_int("SEIKA_CODEX_WORKER_DRAIN_TIMEOUT_SECONDS", 900, minimum=10)
 )
+codex_worker_max_attempts = max(
+    1, env_int("SEIKA_CODEX_WORKER_MAX_ATTEMPTS", 3, minimum=1)
+)
 codex_worker_task: asyncio.Task | None = None
 codex_worker_id = f"{instance_role}-{uuid4().hex[:8]}"
 codex_worker_draining = False
 codex_worker_inflight_job_id: str | None = None
 quiet_hours_task: asyncio.Task | None = None
+shutdown_signal_task: asyncio.Task | None = None
 
 
 @dataclass(frozen=True)
@@ -407,6 +412,20 @@ async def _send_tagged_chunks_to_channel(channel: discord.abc.Messageable, tag: 
         await channel.send(f"{tag} {chunk}")
 
 
+async def _resolve_codex_job_channel(channel_id: int) -> discord.abc.Messageable:
+    channel = client.get_channel(channel_id)
+    if channel is None:
+        channel = await client.fetch_channel(channel_id)
+    return channel
+
+
+async def _mark_codex_worker_finished(job_id: str) -> None:
+    try:
+        await codex_restart_notifier.mark_finished(job_id)
+    except Exception:
+        logger.exception("[codex_worker] lifecycle finish failed job_id=%s", job_id)
+
+
 async def _enqueue_codex_job(
     *,
     source: str,
@@ -415,9 +434,9 @@ async def _enqueue_codex_job(
     prompt: str,
     thread_key: str,
     output_mode: str,
-) -> str:
+) -> CodexJobEnqueueResult:
     return await asyncio.to_thread(
-        codex_job_queue.enqueue,
+        codex_job_queue.enqueue_or_get_active,
         source=source,
         user_id=user_id,
         channel_id=channel_id,
@@ -425,6 +444,30 @@ async def _enqueue_codex_job(
         thread_key=thread_key,
         output_mode=output_mode,
     )
+
+
+async def _fail_captured_codex_job(job: CodexJob, *, error_text: str) -> None:
+    logger.error(
+        "[codex_worker] giving up job_id=%s attempts=%s thread_key=%s error=%s",
+        job.job_id,
+        job.attempts,
+        mask_sensitive_ids(job.thread_key),
+        mask_sensitive_ids(error_text),
+    )
+    try:
+        final_marked = await asyncio.to_thread(
+            codex_job_queue.try_mark_final_report_sent,
+            job_id=job.job_id,
+        )
+        if final_marked:
+            channel = await _resolve_codex_job_channel(job.channel_id)
+            await channel.send(
+                "[最終報告] codexジョブの実行に複数回失敗したため、自動再試行を停止しました。"
+            )
+    except Exception:
+        logger.exception("[codex_worker] failed to send terminal failure job_id=%s", job.job_id)
+    finally:
+        await _mark_codex_worker_finished(job.job_id)
 
 
 codex_handlers = SeikaCodexHandlers(
@@ -452,9 +495,7 @@ codex_handlers = SeikaCodexHandlers(
 
 
 async def _process_captured_codex_job(job: CodexJob) -> None:
-    channel = client.get_channel(job.channel_id)
-    if channel is None:
-        channel = await client.fetch_channel(job.channel_id)
+    channel = await _resolve_codex_job_channel(job.channel_id)
 
     pending_plain_progress: str | None = None
 
@@ -514,9 +555,11 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
                     job_id=job.job_id,
                 )
                 if not final_marked:
+                    await _mark_codex_worker_finished(job.job_id)
                     return
                 await flush_plain_progress_if_needed()
                 await channel.send("[最終報告] codexジョブを強制終了しました。")
+                await _mark_codex_worker_finished(job.job_id)
                 return
     finally:
         await _codex_inflight_clear(thread_key=job.thread_key, task=codex_task)
@@ -530,16 +573,20 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
             job.job_id,
             job.attempts,
         )
+        await _mark_codex_worker_finished(job.job_id)
         return
     if result.ok:
         await flush_plain_progress_if_needed(final_text=mask_sensitive_ids(result.final_message))
         await _send_tagged_chunks_to_channel(channel, "[最終報告]", result.final_message)
+        await _mark_codex_worker_finished(job.job_id)
         return
     await flush_plain_progress_if_needed()
     if result.timed_out:
         await channel.send(f"[最終報告] codexジョブがタイムアウトしました。run_id={result.run_id}")
+        await _mark_codex_worker_finished(job.job_id)
         return
     await channel.send(f"[最終報告] codexジョブが失敗しました。run_id={result.run_id}")
+    await _mark_codex_worker_finished(job.job_id)
 
 
 async def _codex_worker_loop() -> None:
@@ -589,12 +636,21 @@ async def _codex_worker_loop() -> None:
             )
         except Exception as exc:
             logger.exception("[codex_worker] failed job_id=%s", job.job_id)
-            await asyncio.to_thread(
-                codex_job_queue.requeue,
-                job_id=job.job_id,
-                worker_id=codex_worker_id,
-                error_text=str(exc),
-            )
+            error_text = str(exc) or type(exc).__name__
+            if job.attempts >= codex_worker_max_attempts:
+                await _fail_captured_codex_job(job, error_text=error_text)
+                await asyncio.to_thread(
+                    codex_job_queue.complete,
+                    job_id=job.job_id,
+                    worker_id=codex_worker_id,
+                )
+            else:
+                await asyncio.to_thread(
+                    codex_job_queue.requeue,
+                    job_id=job.job_id,
+                    worker_id=codex_worker_id,
+                    error_text=error_text,
+                )
             await asyncio.sleep(codex_worker_poll_seconds)
         finally:
             if codex_worker_inflight_job_id == job.job_id:
@@ -1077,8 +1133,37 @@ async def on_message(message: discord.Message) -> None:
     await pipeline.handle_message(message)
 
 
+async def _request_graceful_shutdown(signal_name: str) -> None:
+    logger.warning("[shutdown] received %s; closing client for graceful drain", signal_name)
+    if client.is_closed():
+        return
+    await client.close()
+
+
+def _install_shutdown_signal_handlers() -> list[signal.Signals]:
+    loop = asyncio.get_running_loop()
+    installed: list[signal.Signals] = []
+
+    def _schedule(signal_obj: signal.Signals) -> None:
+        global shutdown_signal_task
+        if shutdown_signal_task is not None and not shutdown_signal_task.done():
+            return
+        shutdown_signal_task = asyncio.create_task(
+            _request_graceful_shutdown(signal_obj.name),
+            name=f"seika-shutdown-{signal_obj.name.lower()}",
+        )
+
+    for signal_obj in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(signal_obj, _schedule, signal_obj)
+        except (NotImplementedError, RuntimeError):
+            continue
+        installed.append(signal_obj)
+    return installed
+
+
 async def shutdown() -> None:
-    global leader_probe_task, codex_worker_task, codex_worker_draining, quiet_hours_task
+    global leader_probe_task, codex_worker_task, codex_worker_draining, quiet_hours_task, shutdown_signal_task
     task = state.starter_loop_task
     state.starter_loop_task = None
     if task is not None:
@@ -1129,10 +1214,16 @@ async def shutdown() -> None:
             codex_worker_draining = False
     if leader_controller.is_leader:
         leader_controller.release()
+    signal_task = shutdown_signal_task
+    shutdown_signal_task = None
+    if signal_task is not None:
+        with contextlib.suppress(asyncio.CancelledError):
+            await signal_task
 
 
 async def main() -> None:
     global is_leader_instance
+    installed_signal_handlers = _install_shutdown_signal_handlers()
     initial_leader = leader_eligible and leader_lock.acquire()
     leader_controller.set_initial_state(initial_leader)
     is_leader_instance = leader_controller.is_leader
@@ -1153,6 +1244,10 @@ async def main() -> None:
     try:
         await client.start(config.bot_token)
     finally:
+        loop = asyncio.get_running_loop()
+        for signal_obj in installed_signal_handlers:
+            with contextlib.suppress(NotImplementedError, RuntimeError):
+                loop.remove_signal_handler(signal_obj)
         await shutdown()
         if not client.is_closed():
             await client.close()
