@@ -68,6 +68,15 @@ def _format_ratio(value: float | None) -> str:
     return f"{value * 100:.0f}%"
 
 
+def _format_error_text(text: str | None, *, max_chars: int = 96) -> str:
+    normalized = " ".join((text or "").split())
+    if not normalized:
+        return "-"
+    if len(normalized) <= max_chars:
+        return normalized
+    return normalized[: max_chars - 1] + "…"
+
+
 def format_runtime_git_state(runtime_git_state: RuntimeGitState | None) -> str:
     if runtime_git_state is None:
         return "runtime_git: unavailable"
@@ -141,6 +150,9 @@ def build_status_lines(
     x_feed_state: str,
     x_feed_started: bool,
     x_feed_enabled: bool,
+    x_feed_failure_count: int,
+    x_feed_consecutive_failures: int,
+    x_feed_last_error: str | None,
     pixiv_feed_state: str,
     pixiv_feed_started: bool,
     pixiv_feed_enabled: bool,
@@ -203,7 +215,12 @@ def build_status_lines(
             f"{year_progress_state} (started={year_progress_started}, enabled={year_progress_enabled}, "
             f"tz={year_progress_timezone}, check={year_progress_check_interval_seconds}s)"
         ),
-        f"x_feed: {x_feed_state} (started={x_feed_started}, enabled={x_feed_enabled})",
+        (
+            "x_feed: "
+            f"{x_feed_state} (started={x_feed_started}, enabled={x_feed_enabled}, "
+            f"failures={x_feed_failure_count}, consecutive_failures={x_feed_consecutive_failures}, "
+            f"last_error={_format_error_text(x_feed_last_error)})"
+        ),
         f"pixiv_feed: {pixiv_feed_state} (started={pixiv_feed_started}, enabled={pixiv_feed_enabled})",
         f"youtube_feed: {youtube_feed_state} (started={youtube_feed_started}, enabled={youtube_feed_enabled})",
         (

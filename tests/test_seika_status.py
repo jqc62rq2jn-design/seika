@@ -72,6 +72,9 @@ class SeikaStatusTests(unittest.TestCase):
                 x_feed_state="running",
                 x_feed_started=True,
                 x_feed_enabled=True,
+                x_feed_failure_count=2,
+                x_feed_consecutive_failures=1,
+                x_feed_last_error="RuntimeError: boom",
                 pixiv_feed_state="running",
                 pixiv_feed_started=False,
                 pixiv_feed_enabled=True,
@@ -117,6 +120,10 @@ class SeikaStatusTests(unittest.TestCase):
             "runtime_git: branch=master head=a456f5ce3a71 tracked_dirty=False untracked_count=2",
             text,
         )
+        self.assertIn(
+            "x_feed: running (started=True, enabled=True, failures=2, consecutive_failures=1, last_error=RuntimeError: boom)",
+            text,
+        )
         self.assertIn("codex: enabled=True public=False sandbox=workspace-write timeout=120s", text)
         self.assertIn("starter_check_interval: 60s", text)
         self.assertIn("x_feed_lock_path:", text)
@@ -144,6 +151,9 @@ class SeikaStatusTests(unittest.TestCase):
                 x_feed_state="running",
                 x_feed_started=True,
                 x_feed_enabled=True,
+                x_feed_failure_count=0,
+                x_feed_consecutive_failures=0,
+                x_feed_last_error="",
                 pixiv_feed_state="running",
                 pixiv_feed_started=False,
                 pixiv_feed_enabled=False,

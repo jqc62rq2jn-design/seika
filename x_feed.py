@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import datetime as dt
 import json
 import logging
 import os
@@ -503,6 +504,11 @@ class XFeedMonitor:
         self.loop_task: asyncio.Task | None = None
         self.started = False
         self.startup_synced_accounts: set[str] = set()
+        self.loop_failure_count = 0
+        self.consecutive_loop_failures = 0
+        self.last_loop_error = ""
+        self.last_loop_error_at: dt.datetime | None = None
+        self.last_success_at: dt.datetime | None = None
 
     async def start_once(self) -> None:
         if self.started:
@@ -518,9 +524,31 @@ class XFeedMonitor:
 
     async def _run_loop(self) -> None:
         while True:
-            await self.check_all_accounts()
-            self.state_store.save()
-            await self._sleep_until_next_tick()
+            try:
+                await self.check_all_accounts()
+                self.state_store.save()
+                self.consecutive_loop_failures = 0
+                self.last_success_at = dt.datetime.now(dt.timezone.utc)
+                await self._sleep_until_next_tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.loop_failure_count += 1
+                self.consecutive_loop_failures += 1
+                self.last_loop_error = f"{type(exc).__name__}: {exc}"
+                self.last_loop_error_at = dt.datetime.now(dt.timezone.utc)
+                backoff = min(
+                    max(10, self.config.interval_seconds),
+                    300,
+                    10 * self.consecutive_loop_failures,
+                )
+                logging.exception(
+                    "[x_feed] monitor loop failed failures=%s consecutive=%s retry_in=%ss",
+                    self.loop_failure_count,
+                    self.consecutive_loop_failures,
+                    backoff,
+                )
+                await asyncio.sleep(backoff)
 
     async def check_all_accounts(self) -> None:
         tasks = [asyncio.create_task(self._check_account_guarded(account)) for account in self.config.target_accounts]

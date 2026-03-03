@@ -305,7 +305,14 @@ async def _ensure_leader(interaction: discord.Interaction) -> bool:
 
 
 def _feature_state_text(feature: str) -> str:
-    return "paused" if state.feature_paused.get(feature, False) else "running"
+    if state.feature_paused.get(feature, False):
+        return "paused"
+    if feature == "x_feed":
+        if x_feed_service.started and x_feed_service.consecutive_loop_failures() > 0:
+            return "degraded"
+        if not x_feed_service.started and x_feed_service.last_status_error():
+            return "error"
+    return "running"
 
 
 def _resolve_codex_thread_key(*, channel_id: int | None, user_id: int | None) -> str:
@@ -751,6 +758,9 @@ async def seika_status(interaction: discord.Interaction, verbose: bool = False) 
         x_feed_state=_feature_state_text("x_feed"),
         x_feed_started=x_feed_service.started,
         x_feed_enabled=config.x_feed_enabled,
+        x_feed_failure_count=x_feed_service.loop_failure_count(),
+        x_feed_consecutive_failures=x_feed_service.consecutive_loop_failures(),
+        x_feed_last_error=x_feed_service.last_status_error(),
         pixiv_feed_state=_feature_state_text("pixiv_feed"),
         pixiv_feed_started=pixiv_feed_service.started,
         pixiv_feed_enabled=config.pixiv_feed_enabled,
@@ -828,7 +838,13 @@ async def seika_resume(interaction: discord.Interaction, feature: FeatureName) -
         return
 
     await interaction.response.defer(ephemeral=False, thinking=True)
-    if not state.feature_paused.get(feature, False):
+    retry_failed_x_feed = (
+        feature == "x_feed"
+        and not state.feature_paused.get(feature, False)
+        and not x_feed_service.started
+        and bool(x_feed_service.last_status_error())
+    )
+    if not state.feature_paused.get(feature, False) and not retry_failed_x_feed:
         await interaction.followup.send(f"{feature} は既に稼働中です。", ephemeral=False)
         return
 
@@ -844,6 +860,9 @@ async def seika_resume(interaction: discord.Interaction, feature: FeatureName) -
         return
 
     logger.info("[command] resumed feature=%s user_id=%s", feature, interaction.user.id)
+    if retry_failed_x_feed:
+        await interaction.followup.send(f"{feature} の起動を再試行しました。", ephemeral=False)
+        return
     await interaction.followup.send(f"{feature} を再開しました。", ephemeral=False)
 
 
@@ -1336,9 +1355,7 @@ async def _start_leader_runtime() -> None:
         try:
             await x_feed_service.start()
         except Exception:
-            logger.exception("[boot] x_feed startup failed; shutting down")
-            await client.close()
-            return
+            logger.exception("[boot] x_feed startup failed; continuing without x_feed")
 
     if state.feature_paused.get("pixiv_feed", False):
         logger.info("[pixiv_feed] startup skipped because paused")

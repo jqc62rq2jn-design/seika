@@ -62,7 +62,7 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
             {"author_id": 1, "author_name": "alice", "text": "hello"}
         )
 
-        with patch("features.starter_feature.random.random", side_effect=[0.0, 0.0]):
+        with patch("features.starter_feature.random.random", return_value=0.0):
             with patch.object(
                 self.feature,
                 "generate_starter",
@@ -74,6 +74,10 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.channel.send.assert_awaited_once_with("starter text")
         self.assertEqual(self.usage.tokens_used_today(), 11)
         self.assertEqual(self.state.messages_since_join[channel_id], 0)
+        self.assertGreater(
+            self.state.starter_openai_last_activity_at[channel_id],
+            dt.datetime.min.replace(tzinfo=dt.timezone.utc),
+        )
 
     async def test_maybe_start_suppressed_when_human_recently_active(self) -> None:
         channel_id = 456
@@ -105,7 +109,7 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         async def fake_sleep(_: float) -> None:
             self.state.last_human_message_at[channel_id] = dt.datetime.now(dt.timezone.utc)
 
-        with patch("features.starter_feature.random.random", side_effect=[0.0, 0.0]):
+        with patch("features.starter_feature.random.random", return_value=0.0):
             with patch("features.starter_feature.asyncio.sleep", new=AsyncMock(side_effect=fake_sleep)):
                 with patch.object(
                     self.feature,
@@ -166,3 +170,54 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(sent)
         self.channel.send.assert_not_awaited()
+
+    async def test_maybe_start_ignores_other_channel_generation_lock(self) -> None:
+        channel_id = 456
+        other_channel_id = 999
+        now = dt.datetime.now(dt.timezone.utc)
+        self.state.last_human_message_at[channel_id] = now - dt.timedelta(seconds=200)
+        self.state.recent_messages[channel_id].append(
+            {"author_id": 1, "author_name": "alice", "text": "hello"}
+        )
+
+        other_lock = self.state.generation_locks[other_channel_id]
+        await other_lock.acquire()
+        try:
+            with patch("features.starter_feature.random.random", return_value=0.0):
+                with patch.object(
+                    self.feature,
+                    "generate_starter",
+                    new=AsyncMock(return_value=("starter text", 11)),
+                ):
+                    sent = await self.feature.maybe_start(channel_id)
+        finally:
+            other_lock.release()
+
+        self.assertTrue(sent)
+        self.channel.send.assert_awaited_once_with("starter text")
+
+    async def test_maybe_start_cooldown_isolated_from_join(self) -> None:
+        channel_id = 456
+        now = dt.datetime.now(dt.timezone.utc)
+        self.config = replace(
+            self.config,
+            join_cooldown_seconds=3600,
+            starter_human_active_suppress_seconds=0,
+        )
+        self.feature.config = self.config
+        self.state.last_human_message_at[channel_id] = now - dt.timedelta(seconds=200)
+        self.state.recent_messages[channel_id].append(
+            {"author_id": 1, "author_name": "alice", "text": "hello"}
+        )
+        self.state.join_openai_last_activity_at[channel_id] = now
+
+        with patch("features.starter_feature.random.random", return_value=0.0):
+            with patch.object(
+                self.feature,
+                "generate_starter",
+                new=AsyncMock(return_value=("starter text", 11)),
+            ):
+                sent = await self.feature.maybe_start(channel_id)
+
+        self.assertTrue(sent)
+        self.channel.send.assert_awaited_once_with("starter text")

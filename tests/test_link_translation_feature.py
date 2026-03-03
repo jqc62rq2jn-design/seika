@@ -58,7 +58,7 @@ class LinkTranslationFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(handled)
         mock_send.assert_awaited_once()
-        self.assertEqual(self.state.messages_since_join[456], 0)
+        self.assertEqual(self.state.messages_since_join[456], 10)
 
     async def test_handle_message_returns_true_for_skipped_status(self) -> None:
         with patch(

@@ -23,7 +23,7 @@ from features.common import sanitize_generated_chat_text
 from openai_retry import create_chat_completion_with_retry
 from persona_profile import persona_profile_from_config, persona_prompt_guidance
 from seika_env import SeikaConfig, clamp
-from seika_state import RuntimeState
+from seika_state import RuntimeState, generation_lock_for_channel
 from usage_tracker import UsageTracker, utc_now
 
 
@@ -156,7 +156,13 @@ class JoinFeature:
         surplus = max(0.0, score - threshold)
         return clamp(base + min(0.25, surplus * 0.45), 0.01, 0.95)
 
-    def evaluate_join_decision(self, message: discord.Message, channel_id: int) -> JoinDecision:
+    def evaluate_join_decision(
+        self,
+        message: discord.Message,
+        channel_id: int,
+        *,
+        jitter_roll: float | None = None,
+    ) -> JoinDecision:
         empty = JoinDecision(
             should_try=False,
             reason="guard",
@@ -171,6 +177,7 @@ class JoinFeature:
             state=self.state,
             usage_tracker=self.usage_tracker,
             channel_id=channel_id,
+            feature_name="join",
         )
         if block_reason is not None:
             return JoinDecision(**{**empty.__dict__, "reason": block_reason})
@@ -221,7 +228,8 @@ class JoinFeature:
                 breakdown=breakdown,
             )
 
-        if random.random() >= jitter_probability:
+        roll = jitter_roll if jitter_roll is not None else random.random()
+        if roll >= jitter_probability:
             return JoinDecision(
                 should_try=False,
                 reason="jitter",
@@ -357,11 +365,23 @@ class JoinFeature:
             breakdown_str or "-",
         )
 
-    def _mark_bot_message_sent(self, channel_id: int, *, sent_at: dt.datetime | None = None) -> None:
+    def _mark_bot_message_sent(
+        self,
+        channel_id: int,
+        *,
+        sent_at: dt.datetime | None = None,
+        feature_name: str | None = None,
+        reset_join_streak: bool = False,
+    ) -> None:
         now_sent = sent_at or utc_now()
         self.state.last_bot_activity_at[channel_id] = now_sent
         self.state.starter_last_activity_at[channel_id] = now_sent
-        self.state.messages_since_join[channel_id] = 0
+        if feature_name == "starter":
+            self.state.starter_openai_last_activity_at[channel_id] = now_sent
+        elif feature_name == "join":
+            self.state.join_openai_last_activity_at[channel_id] = now_sent
+        if reset_join_streak:
+            self.state.messages_since_join[channel_id] = 0
         record_bot_message_activity(
             state=self.state,
             channel_id=channel_id,
@@ -400,7 +420,6 @@ class JoinFeature:
                     "created_at": created_at,
                 }
             )
-        self.state.messages_since_join[channel_id] += 1
         return normalized_prompt
 
     def _prompt_injection_risk_reason(self, text: str) -> str | None:
@@ -627,7 +646,8 @@ class JoinFeature:
             )
             return True
 
-        if self.state.generation_lock.locked():
+        generation_lock = generation_lock_for_channel(self.state, channel_id)
+        if generation_lock.locked():
             fallback = self._direct_reply_fallback_text(reason="generation_lock", has_prompt=True)
             await channel.send(sanitize_generated_chat_text(fallback, max_chars=300))
             self._mark_bot_message_sent(channel_id)
@@ -638,7 +658,7 @@ class JoinFeature:
             )
             return True
 
-        async with self.state.generation_lock:
+        async with generation_lock:
             context = self.state.recent_messages[channel_id]
             intent = self.choose_join_intent(message, context, mention=True)
             try:
@@ -665,7 +685,7 @@ class JoinFeature:
                 await channel.send(safe_reply_text)
                 if used_tokens > 0:
                     self.usage_tracker.add_tokens(used_tokens)
-                self._mark_bot_message_sent(channel_id)
+                self._mark_bot_message_sent(channel_id, feature_name="join")
                 self.logger.info(
                     "[mention_reply] sent channel=%s user_id=%s intent=%s generated=%s used_tokens=%s today=%s/%s",
                     channel_id,
@@ -721,7 +741,8 @@ class JoinFeature:
         return text, used_tokens
 
     async def handle_message(self, message: discord.Message, channel_id: int) -> bool:
-        decision = self.evaluate_join_decision(message, channel_id)
+        jitter_roll = random.random()
+        decision = self.evaluate_join_decision(message, channel_id, jitter_roll=jitter_roll)
         if not decision.should_try:
             self._log_join_decision(
                 channel_id=channel_id,
@@ -730,7 +751,8 @@ class JoinFeature:
                 phase="initial",
             )
             return False
-        if self.state.generation_lock.locked():
+        generation_lock = generation_lock_for_channel(self.state, channel_id)
+        if generation_lock.locked():
             self._log_join_decision(
                 channel_id=channel_id,
                 decision=decision,
@@ -758,7 +780,7 @@ class JoinFeature:
             )
             await asyncio.sleep(delay_seconds)
 
-        if self.state.generation_lock.locked():
+        if generation_lock.locked():
             self._log_join_decision(
                 channel_id=channel_id,
                 decision=decision,
@@ -769,8 +791,8 @@ class JoinFeature:
             )
             return False
 
-        async with self.state.generation_lock:
-            decision = self.evaluate_join_decision(message, channel_id)
+        async with generation_lock:
+            decision = self.evaluate_join_decision(message, channel_id, jitter_roll=jitter_roll)
             if not decision.should_try:
                 self._log_join_decision(
                     channel_id=channel_id,
@@ -804,7 +826,11 @@ class JoinFeature:
 
                 await message.channel.send(sanitize_generated_chat_text(join_text, max_chars=300))
                 self.usage_tracker.add_tokens(used_tokens)
-                self._mark_bot_message_sent(channel_id)
+                self._mark_bot_message_sent(
+                    channel_id,
+                    feature_name="join",
+                    reset_join_streak=True,
+                )
                 self._log_join_decision(
                     channel_id=channel_id,
                     decision=decision,

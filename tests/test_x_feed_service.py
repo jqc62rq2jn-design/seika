@@ -99,3 +99,4 @@ class XFeedServiceTests(unittest.IsolatedAsyncioTestCase):
                     await service.start()
 
         self.assertFalse(service.started)
+        self.assertIn("already running", service.last_error)
