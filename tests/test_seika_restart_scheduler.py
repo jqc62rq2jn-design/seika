@@ -1,19 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+import signal
 import unittest
 from unittest.mock import patch
 
 from seika_restart_scheduler import normalize_service_name, schedule_service_restart
-
-
-class _FakeProcess:
-    def __init__(self, *, returncode: int, stdout: bytes = b"", stderr: bytes = b"") -> None:
-        self.returncode = returncode
-        self._stdout = stdout
-        self._stderr = stderr
-
-    async def communicate(self) -> tuple[bytes, bytes]:
-        return self._stdout, self._stderr
 
 
 class SeikaRestartSchedulerTests(unittest.IsolatedAsyncioTestCase):
@@ -25,28 +17,29 @@ class SeikaRestartSchedulerTests(unittest.IsolatedAsyncioTestCase):
             normalize_service_name("seika; reboot")
 
     async def test_schedule_service_restart_success(self) -> None:
-        async def _fake_create_subprocess_exec(*_args, **_kwargs):
-            return _FakeProcess(returncode=0, stdout=b"ok")
+        real_sleep = asyncio.sleep
 
-        with patch(
-            "seika_restart_scheduler.asyncio.create_subprocess_exec",
-            side_effect=_fake_create_subprocess_exec,
+        async def _immediate_sleep(_seconds: int) -> None:
+            return
+
+        with (
+            patch("seika_restart_scheduler.asyncio.sleep", new=_immediate_sleep),
+            patch("seika_restart_scheduler.signal.raise_signal") as raise_signal,
         ):
             ok, detail = await schedule_service_restart(
                 service_name="seika",
                 delay_seconds=3,
             )
+            await real_sleep(0)
 
         self.assertTrue(ok)
         self.assertTrue(detail.startswith("seika-self-restart-"))
+        raise_signal.assert_called_once_with(signal.SIGTERM)
 
     async def test_schedule_service_restart_failure_returns_detail(self) -> None:
-        async def _fake_create_subprocess_exec(*_args, **_kwargs):
-            return _FakeProcess(returncode=1, stderr=b"permission denied")
-
         with patch(
-            "seika_restart_scheduler.asyncio.create_subprocess_exec",
-            side_effect=_fake_create_subprocess_exec,
+            "seika_restart_scheduler.asyncio.create_task",
+            side_effect=RuntimeError("cannot schedule restart"),
         ):
             ok, detail = await schedule_service_restart(
                 service_name="seika",
@@ -54,7 +47,7 @@ class SeikaRestartSchedulerTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertFalse(ok)
-        self.assertIn("permission denied", detail)
+        self.assertIn("cannot schedule restart", detail)
 
 
 if __name__ == "__main__":
