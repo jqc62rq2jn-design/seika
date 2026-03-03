@@ -2,7 +2,7 @@
 
 Discordの会話を監視し、複数機能を `pipeline` 経由で処理するBotです。
 
-- `link_translation`: Apple Music <-> Spotify リンク変換（通常投稿）
+- `link_translation`: Apple Music <-> Spotify リンク変換、`x.com` / `twitter.com` -> `fxtwitter.com` 共有（通常投稿）
 - `join`: 会話に低頻度で参加
 - `starter`: 無言時間に応じて話題を開始
 - `year_progress`: 1年の経過率を 5% 刻みで通知
@@ -329,7 +329,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `features/join_feature.py`: join機能
 - `features/starter_feature.py`: starter機能
 - `features/link_translation_feature.py`: link_translation機能
-- `link_translation.py`: Apple Music <-> Spotify 変換ロジック
+- `link_translation.py`: Apple Music <-> Spotify 変換、`x/twitter` -> `fxtwitter` 変換ロジック
 - `x_feed_service.py`: x_feed 同時起動サービス
 - `pixiv_feed.py`: Pixiv監視ロジック（HTTP取得）
 - `pixiv_feed_service.py`: pixiv_feed 同時起動サービス
