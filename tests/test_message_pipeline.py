@@ -16,6 +16,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.state = create_runtime_state(self.config)
         self.join_feature = SimpleNamespace(handle_message=AsyncMock())
         self.starter_feature = SimpleNamespace(maybe_start=AsyncMock())
+        self.x_link_feature = SimpleNamespace(handle_message=AsyncMock())
         self.link_feature = SimpleNamespace(handle_message=AsyncMock())
         self.dm_codex_handler = AsyncMock()
         self.mention_codex_handler = AsyncMock(return_value=False)
@@ -24,6 +25,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
             state=self.state,
             join_feature=self.join_feature,  # type: ignore[arg-type]
             starter_feature=self.starter_feature,  # type: ignore[arg-type]
+            x_link_translation_feature=self.x_link_feature,  # type: ignore[arg-type]
             link_translation_feature=self.link_feature,  # type: ignore[arg-type]
             dm_codex_handler=self.dm_codex_handler,
             mention_codex_handler=self.mention_codex_handler,
@@ -51,6 +53,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_pipeline_routes_dm_to_codex_handler(self) -> None:
         message = self._build_dm_message(content="デプロイ先の設定を確認して")
+        self.x_link_feature.handle_message = AsyncMock(return_value=False)
         self.link_feature.handle_message = AsyncMock(return_value=False)
 
         await self.pipeline.handle_message(message)
@@ -63,6 +66,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         message = self._build_message(content="<@999> 状態を確認")
         self.mention_codex_handler = AsyncMock(return_value=True)
         self.pipeline.mention_codex_handler = self.mention_codex_handler
+        self.x_link_feature.handle_message = AsyncMock(return_value=False)
         self.link_feature.handle_message = AsyncMock(return_value=False)
 
         await self.pipeline.handle_message(message)
@@ -75,6 +79,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         message = self._build_message(content="今日はいい天気ですね")
         self.mention_codex_handler = AsyncMock(return_value=False)
         self.pipeline.mention_codex_handler = self.mention_codex_handler
+        self.x_link_feature.handle_message = AsyncMock(return_value=False)
         self.link_feature.handle_message = AsyncMock(return_value=False)
 
         await self.pipeline.handle_message(message)
@@ -82,16 +87,29 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.mention_codex_handler.assert_awaited_once_with(message)
         self.join_feature.handle_message.assert_awaited_once_with(message, 456)
 
-    async def test_pipeline_stops_when_link_feature_handles_message(self) -> None:
+    async def test_pipeline_stops_when_x_link_feature_handles_message(self) -> None:
         message = self._build_message()
-        self.link_feature.handle_message = AsyncMock(return_value=True)
+        self.x_link_feature.handle_message = AsyncMock(return_value=True)
+        self.link_feature.handle_message = AsyncMock(return_value=False)
 
         await self.pipeline.handle_message(message)
 
         self.join_feature.handle_message.assert_not_called()
 
+    async def test_pipeline_runs_link_feature_even_when_x_link_feature_handles_message(self) -> None:
+        message = self._build_message(content="https://x.com/openai/status/1 https://music.apple.com/us/song/test/123")
+        self.x_link_feature.handle_message = AsyncMock(return_value=True)
+        self.link_feature.handle_message = AsyncMock(return_value=True)
+
+        await self.pipeline.handle_message(message)
+
+        self.x_link_feature.handle_message.assert_awaited_once_with(message, 456)
+        self.link_feature.handle_message.assert_awaited_once_with(message, 456)
+        self.join_feature.handle_message.assert_not_called()
+
     async def test_pipeline_ignores_low_signal_message(self) -> None:
         message = self._build_message(content="/cmd")
+        self.x_link_feature.handle_message = AsyncMock(return_value=False)
         self.link_feature.handle_message = AsyncMock(return_value=False)
 
         await self.pipeline.handle_message(message)
@@ -101,6 +119,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_pipeline_routes_normal_message_to_join_feature(self) -> None:
         message = self._build_message(content="今日はいい天気ですね")
+        self.x_link_feature.handle_message = AsyncMock(return_value=False)
         self.link_feature.handle_message = AsyncMock(return_value=False)
 
         await self.pipeline.handle_message(message)
@@ -111,6 +130,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_pipeline_skips_join_when_join_feature_paused(self) -> None:
         message = self._build_message(content="普通のメッセージです")
+        self.x_link_feature.handle_message = AsyncMock(return_value=False)
         self.link_feature.handle_message = AsyncMock(return_value=False)
         self.state.feature_paused["join"] = True
 
@@ -128,6 +148,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_pipeline_skips_join_when_channel_policy_disables_it(self) -> None:
         message = self._build_message(content="普通のメッセージです")
+        self.x_link_feature.handle_message = AsyncMock(return_value=False)
         self.link_feature.handle_message = AsyncMock(return_value=False)
         self.pipeline.feature_policy_resolver = lambda channel_id, feature: feature != "join"
 
@@ -136,8 +157,23 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.join_feature.handle_message.assert_not_called()
         self.assertEqual(self.state.messages_since_join[456], 1)
 
+    async def test_pipeline_skips_x_link_translation_when_channel_policy_disables_it(self) -> None:
+        message = self._build_message(content="https://x.com/openai/status/1")
+        self.x_link_feature.handle_message = AsyncMock(return_value=True)
+        self.link_feature.handle_message = AsyncMock(return_value=False)
+        self.pipeline.feature_policy_resolver = (
+            lambda channel_id, feature: feature != "x_link_translation"
+        )
+
+        await self.pipeline.handle_message(message)
+
+        self.x_link_feature.handle_message.assert_not_called()
+        self.link_feature.handle_message.assert_awaited_once_with(message, 456)
+        self.join_feature.handle_message.assert_awaited_once_with(message, 456)
+
     async def test_pipeline_skips_link_translation_when_channel_policy_disables_it(self) -> None:
         message = self._build_message(content="https://music.apple.com/us/song/test/123")
+        self.x_link_feature.handle_message = AsyncMock(return_value=False)
         self.link_feature.handle_message = AsyncMock(return_value=True)
         self.pipeline.feature_policy_resolver = (
             lambda channel_id, feature: feature != "link_translation"
@@ -145,5 +181,6 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
 
         await self.pipeline.handle_message(message)
 
+        self.x_link_feature.handle_message.assert_awaited_once_with(message, 456)
         self.link_feature.handle_message.assert_not_called()
         self.join_feature.handle_message.assert_awaited_once_with(message, 456)

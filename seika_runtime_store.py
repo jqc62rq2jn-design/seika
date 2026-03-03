@@ -10,7 +10,7 @@ from typing import Any
 from sensitive_masking import mask_sensitive_ids
 
 
-POLICY_FEATURES = ("join", "starter", "link_translation", "x_feed")
+POLICY_FEATURES = ("join", "starter", "x_link_translation", "link_translation", "x_feed")
 CODEX_OUTPUT_MODES = {"stream", "final-only"}
 
 
