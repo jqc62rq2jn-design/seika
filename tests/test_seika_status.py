@@ -6,6 +6,7 @@ from pathlib import Path
 
 from features.common import BotBehaviorChannelMetrics, BotBehaviorMetricsSummary
 from seika_status import (
+    RuntimeGitState,
     build_behavior_metric_lines,
     detect_apple_newsroom_feed_lock_state,
     build_status_lines,
@@ -13,6 +14,7 @@ from seika_status import (
     detect_white_house_feed_lock_state,
     detect_x_feed_lock_state,
     detect_youtube_feed_lock_state,
+    format_runtime_git_state,
     summarize_ids,
 )
 
@@ -37,6 +39,20 @@ class SeikaStatusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
             self.assertEqual(detect_pixiv_feed_lock_state(lock_path), "absent")
+
+    def test_format_runtime_git_state_reports_details(self) -> None:
+        text = format_runtime_git_state(
+            RuntimeGitState(
+                branch="master",
+                head="a456f5ce3a71",
+                tracked_dirty=False,
+                untracked_count=2,
+            )
+        )
+        self.assertEqual(
+            text,
+            "runtime_git: branch=master head=a456f5ce3a71 tracked_dirty=False untracked_count=2",
+        )
 
     def test_build_status_lines_includes_verbose_details(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -77,6 +93,12 @@ class SeikaStatusTests(unittest.TestCase):
                 codex_sandbox="workspace-write",
                 codex_timeout_seconds=120,
                 codex_locked_keys=2,
+                runtime_git_state=RuntimeGitState(
+                    branch="master",
+                    head="a456f5ce3a71",
+                    tracked_dirty=False,
+                    untracked_count=2,
+                ),
                 starter_check_interval_seconds=60,
                 x_feed_lock_path=lock_path,
                 pixiv_feed_lock_path=pixiv_lock_path,
@@ -89,6 +111,10 @@ class SeikaStatusTests(unittest.TestCase):
         self.assertIn("channels: 2 [10,20]", text)
         self.assertIn(
             "year_progress: running (started=True, enabled=True, tz=Asia/Tokyo, check=3600s)",
+            text,
+        )
+        self.assertIn(
+            "runtime_git: branch=master head=a456f5ce3a71 tracked_dirty=False untracked_count=2",
             text,
         )
         self.assertIn("codex: enabled=True public=False sandbox=workspace-write timeout=120s", text)
@@ -139,6 +165,12 @@ class SeikaStatusTests(unittest.TestCase):
                 codex_sandbox="danger-full-access",
                 codex_timeout_seconds=300,
                 codex_locked_keys=0,
+                runtime_git_state=RuntimeGitState(
+                    branch="master",
+                    head="a456f5ce3a71",
+                    tracked_dirty=True,
+                    untracked_count=0,
+                ),
                 starter_check_interval_seconds=60,
                 x_feed_lock_path=lock_path,
                 pixiv_feed_lock_path=pixiv_lock_path,
