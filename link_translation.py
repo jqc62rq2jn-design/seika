@@ -16,8 +16,8 @@ NETWORK_TIMEOUT_RETRY_COUNT = 1
 NETWORK_TIMEOUT_RETRY_DELAY_SECONDS = 0.35
 
 LinkTranslationStatus = Literal[
-    "no_apple_link",
-    "multiple_apple_links",
+    "no_supported_link",
+    "multiple_supported_links",
     "unsupported_apple_link",
     "unsupported_spotify_link",
     "converted",
@@ -56,12 +56,20 @@ COUNTRY_FALLBACK_ELIGIBLE_STATUSES: set[LinkTranslationStatus] = {
 @dataclass(frozen=True)
 class LinkTranslationResult:
     status: LinkTranslationStatus
-    apple_url_count: int
-    apple_url: str | None
+    supported_url_count: int
+    source_url: str | None
     spotify_url: str | None
     error_detail: str | None
     youtube_music_url: str | None = None
     apple_music_url: str | None = None
+
+    @property
+    def apple_url_count(self) -> int:
+        return self.supported_url_count
+
+    @property
+    def apple_url(self) -> str | None:
+        return self.source_url
 
 
 class SongLinkNetworkError(RuntimeError):
@@ -256,17 +264,23 @@ def _should_try_country_fallback(status: LinkTranslationStatus) -> bool:
 def _build_result(
     *,
     status: LinkTranslationStatus,
-    apple_url_count: int,
+    supported_url_count: int | None = None,
+    source_url: str | None = None,
+    apple_url_count: int | None = None,
     apple_url: str | None = None,
     spotify_url: str | None = None,
     apple_music_url: str | None = None,
     error_detail: str | None = None,
     youtube_music_url: str | None = None,
 ) -> LinkTranslationResult:
+    canonical_count = supported_url_count
+    if canonical_count is None:
+        canonical_count = apple_url_count if apple_url_count is not None else 0
+    canonical_source_url = source_url if source_url is not None else apple_url
     return LinkTranslationResult(
         status=status,
-        apple_url_count=apple_url_count,
-        apple_url=apple_url,
+        supported_url_count=canonical_count,
+        source_url=canonical_source_url,
         spotify_url=spotify_url,
         apple_music_url=apple_music_url,
         error_detail=error_detail,
@@ -357,9 +371,12 @@ async def translate_message_text(
     supported_url_count = len(apple_urls) + len(spotify_urls)
 
     if supported_url_count == 0:
-        return _build_result(status="no_apple_link", apple_url_count=0)
+        return _build_result(status="no_supported_link", supported_url_count=0)
     if supported_url_count > 1:
-        return _build_result(status="multiple_apple_links", apple_url_count=supported_url_count)
+        return _build_result(
+            status="multiple_supported_links",
+            supported_url_count=supported_url_count,
+        )
 
     if apple_urls:
         return await translate_apple_url(apple_urls[0], timeout_seconds=timeout_seconds)

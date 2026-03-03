@@ -173,6 +173,7 @@ def build_status_lines(
     codex_public: bool,
     codex_sandbox: str,
     codex_timeout_seconds: int,
+    codex_output_mode: str,
     codex_locked_keys: int,
     runtime_git_state: RuntimeGitState | None,
     starter_check_interval_seconds: int,
@@ -239,7 +240,8 @@ def build_status_lines(
         (
             "codex: "
             f"enabled={codex_enabled} public={codex_public} sandbox={codex_sandbox} "
-            f"timeout={codex_timeout_seconds}s active_keys={codex_locked_keys}"
+            f"timeout={codex_timeout_seconds}s output_mode={codex_output_mode} "
+            f"active_keys={codex_locked_keys}"
         ),
         f"starter_check_interval: {starter_check_interval_seconds}s",
         f"x_feed_lock: {x_feed_lock_state}",

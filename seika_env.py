@@ -162,6 +162,7 @@ class SeikaConfig:
     codex_exec_timeout_seconds: int
     codex_exec_max_prompt_chars: int
     codex_exec_max_reply_chars: int
+    codex_exec_output_mode: str
     codex_exec_public: bool
     codex_exec_thread_state_path: str
     year_progress_enabled: bool
@@ -203,6 +204,11 @@ def load_config() -> SeikaConfig:
     codex_exec_max_reply_chars = min(
         1900,
         env_int("SEIKA_CODEX_EXEC_MAX_REPLY_CHARS", 1800, minimum=100),
+    )
+    codex_exec_output_mode = env_choice(
+        "SEIKA_CODEX_EXEC_OUTPUT_MODE",
+        "stream",
+        {"stream", "final-only"},
     )
     codex_exec_public = env_bool("SEIKA_CODEX_EXEC_PUBLIC", True)
     codex_exec_thread_state_path = first_env(
@@ -364,6 +370,7 @@ def load_config() -> SeikaConfig:
         codex_exec_timeout_seconds=codex_exec_timeout_seconds,
         codex_exec_max_prompt_chars=codex_exec_max_prompt_chars,
         codex_exec_max_reply_chars=codex_exec_max_reply_chars,
+        codex_exec_output_mode=codex_exec_output_mode,
         codex_exec_public=codex_exec_public,
         codex_exec_thread_state_path=codex_exec_thread_state_path,
         year_progress_enabled=year_progress_enabled,

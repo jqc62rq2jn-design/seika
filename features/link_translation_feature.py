@@ -26,7 +26,7 @@ class LinkTranslationFeature:
             self.logger.exception("[link_translation] translate failed channel=%s", channel_id)
             return False
 
-        if result.status == "no_apple_link":
+        if result.status == "no_supported_link":
             return False
 
         if result.status == "converted":

@@ -114,6 +114,24 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
                 "thread-999",
             )
 
+    def test_thread_state_operations_use_file_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+
+            with patch("codex_exec.fcntl.flock") as flock_mock:
+                removed = reset_saved_thread_id(
+                    thread_state_path=str(thread_state_path),
+                    thread_key="channel:123",
+                )
+                saved = read_saved_thread_id(
+                    thread_state_path=str(thread_state_path),
+                    thread_key="channel:123",
+                )
+
+            self.assertEqual(removed, "")
+            self.assertEqual(saved, "")
+            self.assertGreaterEqual(flock_mock.call_count, 4)
+
     async def test_run_codex_exec_success_reads_all_agent_messages(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             thread_state_path = Path(tmp_dir) / "threads.json"

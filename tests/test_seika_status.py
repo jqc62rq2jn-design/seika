@@ -95,6 +95,7 @@ class SeikaStatusTests(unittest.TestCase):
                 codex_public=False,
                 codex_sandbox="workspace-write",
                 codex_timeout_seconds=120,
+                codex_output_mode="final-only",
                 codex_locked_keys=2,
                 runtime_git_state=RuntimeGitState(
                     branch="master",
@@ -124,7 +125,10 @@ class SeikaStatusTests(unittest.TestCase):
             "x_feed: running (started=True, enabled=True, failures=2, consecutive_failures=1, last_error=RuntimeError: boom)",
             text,
         )
-        self.assertIn("codex: enabled=True public=False sandbox=workspace-write timeout=120s", text)
+        self.assertIn(
+            "codex: enabled=True public=False sandbox=workspace-write timeout=120s output_mode=final-only",
+            text,
+        )
         self.assertIn("starter_check_interval: 60s", text)
         self.assertIn("x_feed_lock_path:", text)
         self.assertIn("pixiv_feed_lock_path:", text)
@@ -174,6 +178,7 @@ class SeikaStatusTests(unittest.TestCase):
                 codex_public=True,
                 codex_sandbox="danger-full-access",
                 codex_timeout_seconds=300,
+                codex_output_mode="stream",
                 codex_locked_keys=0,
                 runtime_git_state=RuntimeGitState(
                     branch="master",
