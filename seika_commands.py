@@ -36,6 +36,22 @@ PolicyFeatureName = Literal[
 ]
 
 
+def _public_doctor_detail(name: str, detail: str) -> str:
+    if name.startswith("env."):
+        return "configured" if " is set" in detail else detail
+    if name.endswith(".lock"):
+        return detail.split(" ", 1)[0]
+    if name.startswith("file."):
+        return "writable" if detail.startswith("writable:") else "not writable"
+    if name == "codex.binary":
+        return "available" if detail.startswith("found at ") else "missing"
+    if name == "codex.login":
+        return "status checked"
+    if name == "codex.sandbox":
+        return detail
+    return detail
+
+
 @dataclass(frozen=True)
 class SeikaCommandDeps:
     logger: Any
@@ -85,12 +101,13 @@ class SeikaCommandHandlers:
         )
 
         @seika_group.command(name="status", description="seikaの稼働状態を表示")
-        @app_commands.describe(verbose="詳細表示を有効にする")
+        @app_commands.describe(verbose="詳細表示を有効にする", public="チャンネル公開で表示する")
         async def seika_status(
             interaction: discord.Interaction,
             verbose: bool = False,
+            public: bool = False,
         ) -> None:
-            await self.status(interaction, verbose=verbose)
+            await self.status(interaction, verbose=verbose, public=public)
 
         @seika_group.command(name="usage", description="token使用量の推移を表示")
         async def seika_usage(interaction: discord.Interaction) -> None:
@@ -171,8 +188,12 @@ class SeikaCommandHandlers:
             await self.codex_kill(interaction)
 
         @seika_group.command(name="doctor", description="設定・依存関係を自己診断")
-        async def seika_doctor(interaction: discord.Interaction) -> None:
-            await self.doctor(interaction)
+        @app_commands.describe(public="チャンネル公開で表示する")
+        async def seika_doctor(
+            interaction: discord.Interaction,
+            public: bool = False,
+        ) -> None:
+            await self.doctor(interaction, public=public)
 
         @seika_group.command(name="restart", description="seikaを安全に再起動")
         async def seika_restart(interaction: discord.Interaction) -> None:
@@ -199,7 +220,13 @@ class SeikaCommandHandlers:
         seika_group.add_command(policy_group)
         self.deps.tree.add_command(seika_group)
 
-    async def status(self, interaction: discord.Interaction, *, verbose: bool = False) -> None:
+    async def status(
+        self,
+        interaction: discord.Interaction,
+        *,
+        verbose: bool = False,
+        public: bool = False,
+    ) -> None:
         if not await self.deps.ensure_operator(interaction):
             return
 
@@ -258,14 +285,21 @@ class SeikaCommandHandlers:
             youtube_feed_lock_path=self.deps.youtube_feed_lock_path,
             apple_newsroom_feed_lock_path=self.deps.apple_newsroom_feed_lock_path,
             white_house_feed_lock_path=self.deps.white_house_feed_lock_path,
-            verbose=verbose,
+            public_view=public,
+            verbose=verbose and not public,
         )
         behavior_metrics = summarize_bot_behavior_metrics(
             state=self.deps.state,
             channel_ids=self.deps.config.target_channel_ids,
         )
-        status_lines.extend(build_behavior_metric_lines(behavior_metrics, verbose=verbose))
-        await interaction.response.send_message("\n".join(status_lines), ephemeral=False)
+        status_lines.extend(build_behavior_metric_lines(behavior_metrics, verbose=verbose and not public))
+        self.deps.record_audit(
+            user_id=interaction.user.id,
+            command="/seika status",
+            result="ok",
+            detail=f"verbose={verbose} public={public}",
+        )
+        await interaction.response.send_message("\n".join(status_lines), ephemeral=not public)
 
     async def usage(self, interaction: discord.Interaction) -> None:
         if not await self.deps.ensure_operator(interaction):
@@ -543,11 +577,11 @@ class SeikaCommandHandlers:
             return
         await self.deps.codex_handlers.handle_kill(interaction)
 
-    async def doctor(self, interaction: discord.Interaction) -> None:
+    async def doctor(self, interaction: discord.Interaction, *, public: bool = False) -> None:
         if not await self.deps.ensure_operator(interaction):
             return
 
-        await interaction.response.defer(ephemeral=False, thinking=True)
+        await interaction.response.defer(ephemeral=not public, thinking=True)
         checks = await asyncio.to_thread(
             generate_doctor_checks,
             self.deps.config,
@@ -558,10 +592,16 @@ class SeikaCommandHandlers:
         warn_count = sum(1 for check in checks if check.level == "WARN")
         ok_count = sum(1 for check in checks if check.level == "OK")
 
-        lines = [
-            f"[{check.level}] {check.name}: {mask_sensitive_ids(check.detail)}"
-            for check in checks
-        ]
+        if public:
+            lines = [
+                f"[{check.level}] {check.name}: {_public_doctor_detail(check.name, mask_sensitive_ids(check.detail))}"
+                for check in checks
+            ]
+        else:
+            lines = [
+                f"[{check.level}] {check.name}: {mask_sensitive_ids(check.detail)}"
+                for check in checks
+            ]
         lines.append(f"summary: OK={ok_count} WARN={warn_count} ERROR={error_count}")
 
         message = "\n".join(lines)
@@ -570,10 +610,10 @@ class SeikaCommandHandlers:
             user_id=interaction.user.id,
             command="/seika doctor",
             result="ok",
-            detail=f"ok={ok_count} warn={warn_count} error={error_count}",
+            detail=f"ok={ok_count} warn={warn_count} error={error_count} public={public}",
         )
         for chunk in chunks:
-            await interaction.followup.send(chunk, ephemeral=False)
+            await interaction.followup.send(chunk, ephemeral=not public)
 
     async def restart(self, interaction: discord.Interaction) -> None:
         if not await self.deps.ensure_operator(interaction):

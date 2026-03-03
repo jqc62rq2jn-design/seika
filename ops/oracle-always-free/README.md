@@ -12,8 +12,8 @@
 - `bootstrap_vm.sh`: VM 側セットアップ（Python依存 + Playwright）
 - `install_systemd.sh`: `seika.service` のインストール（active/standby 構成からの単一運用移行を含む）
 - `seika.service`: systemd ユニットテンプレート
-- `install_systemd_active_standby.sh`: `seika-active.service` / `seika-standby.service` のインストール（互換用・非推奨）
-- `seika-instance.service`: active/standby 用 systemd ユニットテンプレート
+- `legacy/install_systemd_active_standby.sh`: `seika-active.service` / `seika-standby.service` のインストール（互換用・非推奨）
+- `legacy/seika-instance.service`: active/standby 用 systemd ユニットテンプレート
 - `prepare_x_login.sh`: `x_feed.py --prepare-login` 実行ヘルパー
 - `run_unit_tests.sh`: VM 上で venv 固定のユニットテスト実行
 - `acceptance_tests.sh`: 受け入れ確認コマンド
@@ -88,8 +88,11 @@ active/standby 構成が残っている場合も、上記コマンドで `seika`
 active/standby 構成が必要な過去互換ケースのみ、次を利用してください（非推奨）。
 
 ```bash
-./ops/oracle-always-free/install_systemd_active_standby.sh
+./ops/oracle-always-free/legacy/install_systemd_active_standby.sh
 ```
+
+`install_systemd.sh` は unit 配置後に `systemd-analyze security seika` も実行するため、
+hardening の崩れをその場で確認できます。
 
 8. 受け入れ確認
 

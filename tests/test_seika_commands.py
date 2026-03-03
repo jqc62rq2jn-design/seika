@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+from seika_commands import SeikaCommandDeps, SeikaCommandHandlers
+from seika_doctor import DoctorCheck
+from seika_state import create_runtime_state
+from tests.test_support import make_config
+
+
+class _FakeResponse:
+    def __init__(self) -> None:
+        self.send_message = AsyncMock()
+        self.defer = AsyncMock()
+
+
+class _FakeFollowup:
+    def __init__(self) -> None:
+        self.send = AsyncMock()
+
+
+class _FakeInteraction:
+    def __init__(self, *, user_id: int, channel_id: int) -> None:
+        self.user = SimpleNamespace(id=user_id)
+        self.channel_id = channel_id
+        self.response = _FakeResponse()
+        self.followup = _FakeFollowup()
+
+
+class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
+    def _build_handler(self) -> tuple[SeikaCommandHandlers, SeikaCommandDeps]:
+        config = make_config()
+        state = create_runtime_state(config)
+        deps = SeikaCommandDeps(
+            logger=SimpleNamespace(info=Mock(), warning=Mock(), exception=Mock()),
+            tree=SimpleNamespace(add_command=Mock()),
+            config=config,
+            state=state,
+            runtime_store=SimpleNamespace(
+                pause_state_restored=True,
+                warning="",
+                policy_channel_count=lambda: 0,
+                recent_audit_entries=lambda _limit: [],
+            ),
+            usage_tracker=SimpleNamespace(tokens_used_today=lambda: 0),
+            codex_exec_locks=SimpleNamespace(locked_key_count=AsyncMock(return_value=0)),
+            codex_handlers=SimpleNamespace(),
+            year_progress_service=SimpleNamespace(started=True),
+            x_feed_service=SimpleNamespace(
+                started=False,
+                loop_failure_count=lambda: 0,
+                consecutive_loop_failures=lambda: 0,
+                last_status_error=lambda: "",
+            ),
+            pixiv_feed_service=SimpleNamespace(started=False),
+            youtube_feed_service=SimpleNamespace(started=False),
+            apple_newsroom_feed_service=SimpleNamespace(started=False),
+            white_house_feed_service=SimpleNamespace(started=False),
+            x_feed_lock_path=Path(".x_feed.lock"),
+            pixiv_feed_lock_path=Path("data/.pixiv_feed.lock"),
+            youtube_feed_lock_path=Path("data/.youtube_feed.lock"),
+            apple_newsroom_feed_lock_path=Path("data/.apple_newsroom_feed.lock"),
+            white_house_feed_lock_path=Path("data/.white_house_feed.lock"),
+            seika_restart_notifier=SimpleNamespace(),
+            seika_service_name="seika",
+            seika_restart_delay_seconds=3,
+            ensure_operator=AsyncMock(return_value=True),
+            ensure_leader=AsyncMock(return_value=True),
+            read_runtime_git_state=lambda: None,
+            feature_state_text=lambda _feature: "running",
+            feature_in_quiet_hours=lambda _feature: False,
+            resolve_codex_output_mode=lambda **_kwargs: "stream",
+            record_audit=Mock(),
+            pause_feature=AsyncMock(),
+            resume_feature=AsyncMock(),
+            run_kintai_slash=AsyncMock(),
+            split_discord_message=lambda text, _max_chars: [text],
+        )
+        return SeikaCommandHandlers(deps), deps
+
+    async def test_status_defaults_to_ephemeral(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+
+        await handler.status(interaction)
+
+        interaction.response.send_message.assert_awaited_once()
+        self.assertTrue(interaction.response.send_message.await_args.kwargs["ephemeral"])
+        deps.record_audit.assert_called_once_with(
+            user_id=1,
+            command="/seika status",
+            result="ok",
+            detail="verbose=False public=False",
+        )
+
+    async def test_doctor_public_mode_uses_non_ephemeral_followups(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+
+        with patch(
+            "seika_commands.generate_doctor_checks",
+            return_value=[DoctorCheck("OK", "codex.sandbox", "sandbox=workspace-write")],
+        ):
+            await handler.doctor(interaction, public=True)
+
+        interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
+        interaction.followup.send.assert_awaited_once()
+        self.assertFalse(interaction.followup.send.await_args.kwargs["ephemeral"])
+        deps.record_audit.assert_called_once_with(
+            user_id=1,
+            command="/seika doctor",
+            result="ok",
+            detail="ok=1 warn=0 error=0 public=True",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

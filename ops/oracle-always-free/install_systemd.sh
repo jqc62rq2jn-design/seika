@@ -37,6 +37,7 @@ sudo install -m 0644 "${tmp_file}" "${SERVICE_PATH}"
 sudo systemctl daemon-reload
 sudo systemctl enable --now "${SERVICE_NAME}"
 sudo systemctl status "${SERVICE_NAME}" --no-pager
+sudo systemd-analyze security "${SERVICE_NAME}" || true
 
 echo "Installed ${SERVICE_PATH}"
 if [[ "${SERVICE_NAME}" == "seika" ]]; then
