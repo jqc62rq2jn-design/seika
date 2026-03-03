@@ -115,6 +115,7 @@ class SeikaStatusTests(unittest.TestCase):
                 youtube_feed_lock_path=youtube_lock_path,
                 apple_newsroom_feed_lock_path=apple_newsroom_lock_path,
                 white_house_feed_lock_path=white_house_lock_path,
+                public_view=False,
                 verbose=True,
             )
         text = "\n".join(lines)
@@ -210,6 +211,7 @@ class SeikaStatusTests(unittest.TestCase):
                 youtube_feed_lock_path=youtube_lock_path,
                 apple_newsroom_feed_lock_path=apple_newsroom_lock_path,
                 white_house_feed_lock_path=white_house_lock_path,
+                public_view=False,
                 verbose=False,
             )
         text = "\n".join(lines)
@@ -217,6 +219,79 @@ class SeikaStatusTests(unittest.TestCase):
         self.assertIn("youtube_feed_lock: disabled", text)
         self.assertIn("apple_newsroom_feed_lock: disabled", text)
         self.assertIn("white_house_feed_lock: disabled", text)
+        self.assertIn("sandbox=danger-full-access(WARN)", text)
+
+    def test_build_status_lines_redacts_sensitive_fields_in_public_view(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lock_path = Path(tmp_dir) / ".x_feed.lock"
+            pixiv_lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
+            youtube_lock_path = Path(tmp_dir) / ".youtube_feed.lock"
+            apple_newsroom_lock_path = Path(tmp_dir) / ".apple_newsroom_feed.lock"
+            white_house_lock_path = Path(tmp_dir) / ".white_house_feed.lock"
+            lines = build_status_lines(
+                join_state="running",
+                starter_state="running",
+                year_progress_state="running",
+                year_progress_started=True,
+                year_progress_enabled=True,
+                year_progress_timezone="Asia/Tokyo",
+                year_progress_check_interval_seconds=3600,
+                pause_state_restored=True,
+                pause_state_warning="",
+                quiet_hours_timezone="Asia/Tokyo",
+                quiet_hours_description="none",
+                active_quiet_hours_features=(),
+                x_feed_state="running",
+                x_feed_started=True,
+                x_feed_enabled=True,
+                x_feed_failure_count=0,
+                x_feed_consecutive_failures=0,
+                x_feed_last_error="",
+                pixiv_feed_state="running",
+                pixiv_feed_started=True,
+                pixiv_feed_enabled=True,
+                youtube_feed_state="running",
+                youtube_feed_started=False,
+                youtube_feed_enabled=False,
+                apple_newsroom_feed_state="running",
+                apple_newsroom_feed_started=False,
+                apple_newsroom_feed_enabled=False,
+                white_house_feed_state="running",
+                white_house_feed_started=False,
+                white_house_feed_enabled=False,
+                tokens_today=0,
+                token_budget=1200,
+                operator_user_ids={1, 2},
+                target_channel_ids={10, 20},
+                codex_enabled=True,
+                codex_public=False,
+                codex_sandbox="workspace-write",
+                codex_timeout_seconds=300,
+                codex_output_mode="stream",
+                codex_locked_keys=2,
+                policy_channel_count=1,
+                runtime_git_state=RuntimeGitState(
+                    branch="master",
+                    head="a456f5ce3a71",
+                    tracked_dirty=False,
+                    untracked_count=2,
+                ),
+                starter_check_interval_seconds=60,
+                x_feed_lock_path=lock_path,
+                pixiv_feed_lock_path=pixiv_lock_path,
+                youtube_feed_lock_path=youtube_lock_path,
+                apple_newsroom_feed_lock_path=apple_newsroom_lock_path,
+                white_house_feed_lock_path=white_house_lock_path,
+                public_view=True,
+                verbose=True,
+            )
+        text = "\n".join(lines)
+        self.assertIn("channels: 2 [hidden]", text)
+        self.assertIn("runtime_git: hidden", text)
+        self.assertIn("sandbox=redacted", text)
+        self.assertIn("operators: hidden", text)
+        self.assertNotIn("channels_verbose:", text)
+        self.assertNotIn("x_feed_lock_path:", text)
 
     def test_detect_youtube_feed_lock_state_reports_absent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

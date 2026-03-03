@@ -181,11 +181,17 @@ cd /home/ubuntu/seika
 ./ops/oracle-always-free/acceptance_tests.sh
 ```
 
+hardening 確認:
+
+```bash
+sudo systemd-analyze security seika
+```
+
 active/standby の互換運用が必要な場合のみ:
 
 ```bash
 cd /home/ubuntu/seika
-./ops/oracle-always-free/install_systemd_active_standby.sh
+./ops/oracle-always-free/legacy/install_systemd_active_standby.sh
 ```
 
 - 今後の標準運用は `seika.service` 単体です。

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import logging
 from dataclasses import dataclass
 from typing import Optional
 
@@ -153,15 +154,26 @@ def _load_codex_config() -> dict[str, object]:
     operator_user_ids = env_csv_ints("SEIKA_OPERATOR_USER_IDS")
     if not operator_user_ids:
         operator_user_ids = {743527170604924939}
+    codex_exec_sandbox = env_choice(
+        "SEIKA_CODEX_EXEC_SANDBOX",
+        "read-only",
+        {"read-only", "workspace-write", "danger-full-access"},
+    )
+    if codex_exec_sandbox == "danger-full-access" and not env_bool(
+        "SEIKA_CODEX_EXEC_ALLOW_DANGER_FULL_ACCESS",
+        False,
+    ):
+        logging.warning(
+            "SEIKA_CODEX_EXEC_SANDBOX=danger-full-access は "
+            "SEIKA_CODEX_EXEC_ALLOW_DANGER_FULL_ACCESS=true が無いため "
+            "workspace-write へ強制ダウングレードします。"
+        )
+        codex_exec_sandbox = "workspace-write"
     return {
         "operator_user_ids": operator_user_ids,
         "codex_exec_enabled": env_bool("SEIKA_CODEX_EXEC_ENABLED", True),
         "codex_exec_workspace": first_env("SEIKA_CODEX_EXEC_WORKSPACE", default=os.getcwd()),
-        "codex_exec_sandbox": env_choice(
-            "SEIKA_CODEX_EXEC_SANDBOX",
-            "read-only",
-            {"read-only", "workspace-write", "danger-full-access"},
-        ),
+        "codex_exec_sandbox": codex_exec_sandbox,
         "codex_exec_model": first_env("SEIKA_CODEX_EXEC_MODEL"),
         "codex_exec_timeout_seconds": env_int("SEIKA_CODEX_EXEC_TIMEOUT_SECONDS", 300, minimum=10),
         "codex_exec_max_prompt_chars": env_int(

@@ -188,10 +188,11 @@ def build_status_lines(
     youtube_feed_lock_path: Path,
     apple_newsroom_feed_lock_path: Path,
     white_house_feed_lock_path: Path,
+    public_view: bool = False,
     verbose: bool = False,
 ) -> list[str]:
-    channels_summary = summarize_ids(target_channel_ids, max_items=5)
-    operators_summary = summarize_ids(operator_user_ids, max_items=8)
+    channels_summary = "hidden" if public_view else summarize_ids(target_channel_ids, max_items=5)
+    operators_summary = "hidden" if public_view else summarize_ids(operator_user_ids, max_items=8)
     x_feed_lock_state = (
         "disabled" if not x_feed_enabled else detect_x_feed_lock_state(x_feed_lock_path)
     )
@@ -214,6 +215,13 @@ def build_status_lines(
         else detect_white_house_feed_lock_state(white_house_feed_lock_path)
     )
     active_quiet_hours_text = ",".join(active_quiet_hours_features) if active_quiet_hours_features else "none"
+    sandbox_text = codex_sandbox
+    if codex_sandbox == "danger-full-access":
+        sandbox_text += "(WARN)"
+    if public_view:
+        sandbox_text = "redacted"
+    runtime_git_text = format_runtime_git_state(runtime_git_state) if not public_view else "runtime_git: hidden"
+    codex_active_keys_text = "hidden" if public_view else str(codex_locked_keys)
 
     lines = [
         f"join: {join_state}",
@@ -251,12 +259,12 @@ def build_status_lines(
         ),
         f"tokens_today: {tokens_today}/{token_budget}",
         f"channels: {len(target_channel_ids)} [{channels_summary}]",
-        format_runtime_git_state(runtime_git_state),
+        runtime_git_text,
         (
             "codex: "
-            f"enabled={codex_enabled} public={codex_public} sandbox={codex_sandbox} "
+            f"enabled={codex_enabled} public={codex_public} sandbox={sandbox_text} "
             f"timeout={codex_timeout_seconds}s output_mode={codex_output_mode} "
-            f"active_keys={codex_locked_keys}"
+            f"active_keys={codex_active_keys_text}"
         ),
         f"channel_policies: {policy_channel_count}",
         f"starter_check_interval: {starter_check_interval_seconds}s",
@@ -267,7 +275,7 @@ def build_status_lines(
         f"white_house_feed_lock: {white_house_feed_lock_state}",
         f"operators: {operators_summary}",
     ]
-    if verbose:
+    if verbose and not public_view:
         lines.append(
             "channels_verbose: "
             + (",".join(str(v) for v in sorted(target_channel_ids)) if target_channel_ids else "none")

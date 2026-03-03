@@ -51,6 +51,7 @@ class XFeedServiceTests(unittest.IsolatedAsyncioTestCase):
             login_username="user@example.com",
             login_password="secret",
             login_email="user@example.com",
+            disable_browser_sandbox=False,
         )
 
         fake_module = SimpleNamespace(
@@ -59,7 +60,7 @@ class XFeedServiceTests(unittest.IsolatedAsyncioTestCase):
             XScraper=fake_scraper_factory,
             XFeedMonitor=lambda client, config, scraper, state_store, notify_allowed_resolver=None: fake_monitor,
             async_playwright=lambda: fake_manager,
-            build_browser_args=lambda: ["--no-sandbox"],
+            build_browser_args=lambda **_kwargs: ["--disable-dev-shm-usage"],
         )
 
         service = XFeedService(discord_client=SimpleNamespace(), enabled=True)
