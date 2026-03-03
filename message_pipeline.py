@@ -14,6 +14,7 @@ from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
 from features.starter_feature import StarterFeature
 from features.x_link_translation_feature import XLinkTranslationFeature
+from link_translation import extract_apple_music_urls, extract_spotify_urls
 from seika_env import SeikaConfig
 from seika_state import RuntimeState
 
@@ -69,6 +70,8 @@ class MessagePipeline:
         handled = False
         if self._feature_allowed(channel_id, "x_link_translation"):
             handled = await self.x_link_translation_feature.handle_message(message, channel_id) or handled
+            if handled and not self._has_music_translation_candidates(message.content or ""):
+                return
         if self._feature_allowed(channel_id, "link_translation"):
             handled = await self.link_translation_feature.handle_message(message, channel_id) or handled
         if handled:
@@ -104,3 +107,7 @@ class MessagePipeline:
         if self.feature_policy_resolver is None:
             return True
         return bool(self.feature_policy_resolver(channel_id, feature))
+
+    @staticmethod
+    def _has_music_translation_candidates(text: str) -> bool:
+        return bool(extract_apple_music_urls(text) or extract_spotify_urls(text))
