@@ -57,7 +57,7 @@ class XFeedServiceTests(unittest.IsolatedAsyncioTestCase):
             MonitorConfig=SimpleNamespace(from_env=lambda: fake_config),
             JsonStateStore=lambda path, limit: fake_state_store,
             XScraper=fake_scraper_factory,
-            XFeedMonitor=lambda client, config, scraper, state_store: fake_monitor,
+            XFeedMonitor=lambda client, config, scraper, state_store, notify_allowed_resolver=None: fake_monitor,
             async_playwright=lambda: fake_manager,
             build_browser_args=lambda: ["--no-sandbox"],
         )
@@ -99,3 +99,4 @@ class XFeedServiceTests(unittest.IsolatedAsyncioTestCase):
                     await service.start()
 
         self.assertFalse(service.started)
+        self.assertIn("already running", service.last_error)

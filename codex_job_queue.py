@@ -15,6 +15,7 @@ class CodexJob:
     channel_id: int
     prompt: str
     thread_key: str
+    output_mode: str
     attempts: int
 
 
@@ -40,6 +41,7 @@ class CodexJobQueue:
                     channel_id INTEGER NOT NULL,
                     prompt TEXT NOT NULL,
                     thread_key TEXT NOT NULL,
+                    output_mode TEXT NOT NULL DEFAULT 'stream',
                     status TEXT NOT NULL,
                     attempts INTEGER NOT NULL DEFAULT 0,
                     created_at REAL NOT NULL,
@@ -56,6 +58,10 @@ class CodexJobQueue:
             }
             if "final_report_sent_at" not in columns:
                 conn.execute("ALTER TABLE codex_jobs ADD COLUMN final_report_sent_at REAL")
+            if "output_mode" not in columns:
+                conn.execute(
+                    "ALTER TABLE codex_jobs ADD COLUMN output_mode TEXT NOT NULL DEFAULT 'stream'"
+                )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_codex_jobs_status_created "
                 "ON codex_jobs(status, created_at)"
@@ -73,6 +79,7 @@ class CodexJobQueue:
         channel_id: int,
         prompt: str,
         thread_key: str,
+        output_mode: str = "stream",
     ) -> str:
         now = time.time()
         job_id = uuid.uuid4().hex[:12]
@@ -81,10 +88,21 @@ class CodexJobQueue:
                 """
                 INSERT INTO codex_jobs (
                     job_id, source, user_id, channel_id, prompt, thread_key,
-                    status, attempts, created_at, updated_at, final_report_sent_at, worker_id, last_error
-                ) VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, NULL, NULL, NULL)
+                    output_mode, status, attempts, created_at, updated_at,
+                    final_report_sent_at, worker_id, last_error
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, NULL, NULL, NULL)
                 """,
-                (job_id, source, user_id, channel_id, prompt, thread_key, now, now),
+                (
+                    job_id,
+                    source,
+                    user_id,
+                    channel_id,
+                    prompt,
+                    thread_key,
+                    output_mode,
+                    now,
+                    now,
+                ),
             )
         return job_id
 
@@ -166,6 +184,7 @@ class CodexJobQueue:
                     channel_id=int(row["channel_id"]),
                     prompt=str(row["prompt"]),
                     thread_key=str(row["thread_key"]),
+                    output_mode=str(row["output_mode"] or "stream"),
                     attempts=attempts,
                 )
             except Exception:

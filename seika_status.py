@@ -68,6 +68,15 @@ def _format_ratio(value: float | None) -> str:
     return f"{value * 100:.0f}%"
 
 
+def _format_error_text(text: str | None, *, max_chars: int = 96) -> str:
+    normalized = " ".join((text or "").split())
+    if not normalized:
+        return "-"
+    if len(normalized) <= max_chars:
+        return normalized
+    return normalized[: max_chars - 1] + "…"
+
+
 def format_runtime_git_state(runtime_git_state: RuntimeGitState | None) -> str:
     if runtime_git_state is None:
         return "runtime_git: unavailable"
@@ -138,9 +147,17 @@ def build_status_lines(
     year_progress_enabled: bool,
     year_progress_timezone: str,
     year_progress_check_interval_seconds: int,
+    pause_state_restored: bool,
+    pause_state_warning: str | None,
+    quiet_hours_timezone: str,
+    quiet_hours_description: str,
+    active_quiet_hours_features: tuple[str, ...] | list[str],
     x_feed_state: str,
     x_feed_started: bool,
     x_feed_enabled: bool,
+    x_feed_failure_count: int,
+    x_feed_consecutive_failures: int,
+    x_feed_last_error: str | None,
     pixiv_feed_state: str,
     pixiv_feed_started: bool,
     pixiv_feed_enabled: bool,
@@ -161,7 +178,9 @@ def build_status_lines(
     codex_public: bool,
     codex_sandbox: str,
     codex_timeout_seconds: int,
+    codex_output_mode: str,
     codex_locked_keys: int,
+    policy_channel_count: int,
     runtime_git_state: RuntimeGitState | None,
     starter_check_interval_seconds: int,
     x_feed_lock_path: Path,
@@ -194,16 +213,30 @@ def build_status_lines(
         if not white_house_feed_enabled
         else detect_white_house_feed_lock_state(white_house_feed_lock_path)
     )
+    active_quiet_hours_text = ",".join(active_quiet_hours_features) if active_quiet_hours_features else "none"
 
     lines = [
         f"join: {join_state}",
         f"starter: {starter_state}",
         (
+            "pause_state: "
+            f"restored={pause_state_restored} warning={_format_error_text(pause_state_warning)}"
+        ),
+        (
+            "quiet_hours: "
+            f"tz={quiet_hours_timezone} active={active_quiet_hours_text} rules={quiet_hours_description}"
+        ),
+        (
             "year_progress: "
             f"{year_progress_state} (started={year_progress_started}, enabled={year_progress_enabled}, "
             f"tz={year_progress_timezone}, check={year_progress_check_interval_seconds}s)"
         ),
-        f"x_feed: {x_feed_state} (started={x_feed_started}, enabled={x_feed_enabled})",
+        (
+            "x_feed: "
+            f"{x_feed_state} (started={x_feed_started}, enabled={x_feed_enabled}, "
+            f"failures={x_feed_failure_count}, consecutive_failures={x_feed_consecutive_failures}, "
+            f"last_error={_format_error_text(x_feed_last_error)})"
+        ),
         f"pixiv_feed: {pixiv_feed_state} (started={pixiv_feed_started}, enabled={pixiv_feed_enabled})",
         f"youtube_feed: {youtube_feed_state} (started={youtube_feed_started}, enabled={youtube_feed_enabled})",
         (
@@ -222,8 +255,10 @@ def build_status_lines(
         (
             "codex: "
             f"enabled={codex_enabled} public={codex_public} sandbox={codex_sandbox} "
-            f"timeout={codex_timeout_seconds}s active_keys={codex_locked_keys}"
+            f"timeout={codex_timeout_seconds}s output_mode={codex_output_mode} "
+            f"active_keys={codex_locked_keys}"
         ),
+        f"channel_policies: {policy_channel_count}",
         f"starter_check_interval: {starter_check_interval_seconds}s",
         f"x_feed_lock: {x_feed_lock_state}",
         f"pixiv_feed_lock: {pixiv_feed_lock_state}",

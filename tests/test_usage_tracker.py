@@ -54,3 +54,27 @@ class UsageTrackerTests(unittest.TestCase):
             backups = sorted(Path(tmpdir).glob("reply_usage.json.broken.*"))
             self.assertTrue(backups)
             self.assertFalse(usage_path.exists())
+
+    def test_summarize_window_includes_zero_days(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            usage_path = Path(tmpdir) / "reply_usage.json"
+            usage_path.write_text(
+                json.dumps(
+                    {
+                        "2026-02-08": {"tokens": 20, "calls": 2},
+                        "2026-02-10": {"tokens": 10, "calls": 1},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            fixed_now = dt.datetime(2026, 2, 10, tzinfo=dt.timezone.utc)
+            with patch("usage_tracker.utc_now", return_value=fixed_now):
+                tracker = UsageTracker(str(usage_path), retention_days=90)
+                summary = tracker.summarize_window(3)
+
+        self.assertEqual(summary.days, 3)
+        self.assertEqual(summary.total_tokens, 30)
+        self.assertEqual(summary.total_calls, 3)
+        self.assertEqual(summary.active_days, 2)
+        self.assertAlmostEqual(summary.average_tokens_per_day, 10.0)

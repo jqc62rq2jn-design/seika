@@ -49,6 +49,7 @@ async def run_codex_request(
     send_text: SendFn,
     split_message: SplitFn,
     max_reply_chars: int,
+    output_mode: str,
     lock_try_acquire: TryAcquireFn,
     lock_release: ReleaseFn,
     exec_config: CodexExecConfig,
@@ -100,6 +101,8 @@ async def run_codex_request(
 
     async def on_progress(agent_message: str) -> None:
         nonlocal pending_plain_progress
+        if output_mode != "stream":
+            return
         masked = mask_sensitive_ids(agent_message)
         if masked.startswith("[command] "):
             await flush_plain_progress_if_needed()

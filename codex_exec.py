@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import fcntl
 import json
 import logging
 import shlex
 import tempfile
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -108,8 +110,8 @@ def _build_task_handoff_prompt() -> str:
     )
 
 
-def _load_thread_state(path: Path) -> dict[str, str]:
-    raw = _read_text(path).strip()
+def _parse_thread_state_text(raw: str) -> dict[str, str]:
+    raw = (raw or "").strip()
     if not raw:
         return {}
     try:
@@ -130,44 +132,58 @@ def _load_thread_state(path: Path) -> dict[str, str]:
     return state
 
 
-def _save_thread_state(path: Path, state: dict[str, str]) -> None:
+@contextmanager
+def _locked_thread_state_file(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(f".{path.name}.tmp")
-    tmp_path.write_text(
-        json.dumps(state, ensure_ascii=False, sort_keys=True),
-        encoding="utf-8",
-    )
-    tmp_path.replace(path)
+    with path.open("a+", encoding="utf-8") as state_file:
+        fcntl.flock(state_file.fileno(), fcntl.LOCK_EX)
+        try:
+            state_file.seek(0)
+            yield state_file
+        finally:
+            state_file.flush()
+            fcntl.flock(state_file.fileno(), fcntl.LOCK_UN)
+
+
+def _load_thread_state(path: Path) -> dict[str, str]:
+    with _locked_thread_state_file(path) as state_file:
+        return _parse_thread_state_text(state_file.read())
+
+
+def _save_thread_state(state_file, state: dict[str, str]) -> None:
+    state_file.seek(0)
+    state_file.truncate()
+    state_file.write(json.dumps(state, ensure_ascii=False, sort_keys=True))
+    state_file.flush()
 
 
 def _read_thread_id(path: Path, thread_key: str) -> str:
     if not thread_key:
         return ""
-    return _load_thread_state(path).get(thread_key, "")
+    with _locked_thread_state_file(path) as state_file:
+        return _parse_thread_state_text(state_file.read()).get(thread_key, "")
 
 
 def _write_thread_id(path: Path, thread_key: str, thread_id: str) -> None:
     if not thread_key or not thread_id:
         return
-    state = _load_thread_state(path)
-    state[thread_key] = thread_id
-    _save_thread_state(path, state)
+    with _locked_thread_state_file(path) as state_file:
+        state = _parse_thread_state_text(state_file.read())
+        state[thread_key] = thread_id
+        _save_thread_state(state_file, state)
 
 
 def _delete_thread_id(path: Path, thread_key: str) -> str:
     normalized_key = (thread_key or "").strip()
     if not normalized_key:
         return ""
-    state = _load_thread_state(path)
-    removed = state.pop(normalized_key, "")
-    if not removed:
-        return ""
-    if state:
-        _save_thread_state(path, state)
-    else:
-        with contextlib.suppress(FileNotFoundError):
-            path.unlink()
-    return removed
+    with _locked_thread_state_file(path) as state_file:
+        state = _parse_thread_state_text(state_file.read())
+        removed = state.pop(normalized_key, "")
+        if not removed:
+            return ""
+        _save_thread_state(state_file, state)
+        return removed
 
 
 def read_saved_thread_id(*, thread_state_path: str, thread_key: str) -> str:
@@ -296,6 +312,159 @@ def _parse_json_event_line(line: str) -> tuple[str, str, list[str], int]:
     return "", "", progress_messages, 0
 
 
+def _normalize_exec_config(config: CodexExecConfig) -> tuple[CodexExecConfig, int, int]:
+    sandbox = config.sandbox if config.sandbox in VALID_SANDBOX_MODES else "read-only"
+    safe_timeout = max(1, config.timeout_seconds)
+    first_phase_timeout = max(1, int(safe_timeout * TASK_HANDOFF_RATIO))
+    second_phase_timeout = max(0, safe_timeout - first_phase_timeout)
+    thread_state_path = Path(config.thread_state_path).expanduser()
+    normalized_config = CodexExecConfig(
+        workspace=config.workspace,
+        sandbox=sandbox,
+        model=config.model,
+        timeout_seconds=safe_timeout,
+        max_reply_chars=max(100, min(1900, config.max_reply_chars)),
+        thread_state_path=str(thread_state_path),
+    )
+    return normalized_config, first_phase_timeout, second_phase_timeout
+
+
+def _select_initial_command(
+    *,
+    prompt: str,
+    config: CodexExecConfig,
+    thread_state_path: Path,
+    thread_key: str,
+) -> tuple[list[str], str]:
+    known_thread_id = _read_thread_id(thread_state_path, thread_key)
+    if known_thread_id:
+        return _build_resume_command(prompt, known_thread_id, config), known_thread_id
+    return _build_exec_command(prompt, config), ""
+
+
+async def _run_codex_phase(
+    *,
+    command: list[str],
+    stderr_path: Path,
+    timeout_seconds: int,
+    on_agent_message: Callable[[str], Awaitable[None]] | None,
+    logger: logging.Logger,
+) -> tuple[int, bool, str, str, int, int]:
+    return await _run_command(
+        command,
+        stderr_path=stderr_path,
+        timeout_seconds=timeout_seconds,
+        on_agent_message=on_agent_message,
+        logger=logger,
+    )
+
+
+async def _retry_resume_as_exec_if_needed(
+    *,
+    prompt: str,
+    config: CodexExecConfig,
+    stderr_path: Path,
+    first_phase_timeout: int,
+    is_resume: bool,
+    known_thread_id: str,
+    result: tuple[int, bool, str, str, int, int],
+    on_agent_message: Callable[[str], Awaitable[None]] | None,
+    logger: logging.Logger,
+    run_id: str,
+) -> tuple[int, bool, str, str, int, int]:
+    return_code, timed_out, _, _, _, _ = result
+    if not is_resume or timed_out or return_code == 0:
+        return result
+
+    stderr_tail = _read_tail(stderr_path)
+    safe_stderr_tail = mask_sensitive_ids(stderr_tail)
+    if stderr_tail:
+        logger.warning(
+            "[codex] resume failed run_id=%s thread_id=%s code=%s stderr_tail=%s",
+            run_id,
+            known_thread_id,
+            return_code,
+            safe_stderr_tail,
+        )
+    else:
+        logger.warning(
+            "[codex] resume failed run_id=%s thread_id=%s code=%s",
+            run_id,
+            known_thread_id,
+            return_code,
+        )
+    return await _run_codex_phase(
+        command=_build_exec_command(prompt, config),
+        stderr_path=stderr_path,
+        timeout_seconds=first_phase_timeout,
+        on_agent_message=on_agent_message,
+        logger=logger,
+    )
+
+
+async def _run_task_handoff_if_needed(
+    *,
+    known_thread_id: str,
+    thread_id: str,
+    parsed_message: str,
+    message_count: int,
+    agent_message_count: int,
+    stderr_path: Path,
+    second_phase_timeout: int,
+    timed_out: bool,
+    return_code: int,
+    config: CodexExecConfig,
+    on_agent_message: Callable[[str], Awaitable[None]] | None,
+    logger: logging.Logger,
+) -> tuple[int, bool, str, str, int, int]:
+    if not timed_out or second_phase_timeout <= 0:
+        return return_code, timed_out, thread_id, parsed_message, message_count, agent_message_count
+
+    handoff_thread_id = thread_id or known_thread_id
+    if not handoff_thread_id:
+        return return_code, timed_out, thread_id, parsed_message, message_count, agent_message_count
+
+    if on_agent_message is not None:
+        try:
+            await on_agent_message(TASK_HANDOFF_NOTICE)
+        except Exception:
+            logger.warning("[codex] handoff callback failed", exc_info=True)
+
+    (
+        handoff_return_code,
+        handoff_timed_out,
+        handoff_thread_id_from_result,
+        handoff_parsed_message,
+        handoff_message_count,
+        handoff_agent_message_count,
+    ) = await _run_codex_phase(
+        command=_build_resume_command(
+            _build_task_handoff_prompt(),
+            handoff_thread_id,
+            config,
+        ),
+        stderr_path=stderr_path,
+        timeout_seconds=second_phase_timeout,
+        on_agent_message=on_agent_message,
+        logger=logger,
+    )
+    message_count += handoff_message_count
+    agent_message_count += handoff_agent_message_count
+    thread_id = handoff_thread_id_from_result or handoff_thread_id
+    if handoff_parsed_message.strip():
+        parsed_message = handoff_parsed_message
+    if not handoff_timed_out and handoff_return_code == 0:
+        return 0, False, thread_id, parsed_message, message_count, agent_message_count
+    return (
+        handoff_return_code,
+        handoff_timed_out or timed_out,
+        thread_id,
+        parsed_message,
+        message_count,
+        agent_message_count,
+    )
+
+
 async def _run_command(
     command: list[str],
     *,
@@ -412,30 +581,20 @@ async def run_codex_exec(
 ) -> CodexExecResult:
     active_logger = logger or logging.getLogger(__name__)
     run_id = uuid.uuid4().hex[:8]
-    sandbox = config.sandbox if config.sandbox in VALID_SANDBOX_MODES else "read-only"
-    safe_timeout = max(1, config.timeout_seconds)
-    first_phase_timeout = max(1, int(safe_timeout * TASK_HANDOFF_RATIO))
-    second_phase_timeout = max(0, safe_timeout - first_phase_timeout)
-    thread_state_path = Path(config.thread_state_path).expanduser()
-
-    normalized_config = CodexExecConfig(
-        workspace=config.workspace,
-        sandbox=sandbox,
-        model=config.model,
-        timeout_seconds=safe_timeout,
-        max_reply_chars=max(100, min(1900, config.max_reply_chars)),
-        thread_state_path=str(thread_state_path),
-    )
+    normalized_config, first_phase_timeout, second_phase_timeout = _normalize_exec_config(config)
+    safe_timeout = normalized_config.timeout_seconds
+    thread_state_path = Path(normalized_config.thread_state_path).expanduser()
 
     with tempfile.TemporaryDirectory(prefix=f"seika-codex-{run_id}-") as tmp_dir:
         tmp_path = Path(tmp_dir)
         stderr_path = tmp_path / "stderr.log"
-        known_thread_id = _read_thread_id(thread_state_path, thread_key)
+        command, known_thread_id = _select_initial_command(
+            prompt=prompt,
+            config=normalized_config,
+            thread_state_path=thread_state_path,
+            thread_key=thread_key,
+        )
         is_resume = bool(known_thread_id)
-        if is_resume:
-            command = _build_resume_command(prompt, known_thread_id, normalized_config)
-        else:
-            command = _build_exec_command(prompt, normalized_config)
         safe_thread_key = mask_sensitive_ids(thread_key) if thread_key else "-"
 
         active_logger.info(
@@ -454,90 +613,62 @@ async def run_codex_exec(
             parsed_message,
             message_count,
             agent_message_count,
-        ) = await _run_command(
-            command,
+        ) = await _run_codex_phase(
+            command=command,
             stderr_path=stderr_path,
             timeout_seconds=first_phase_timeout,
             on_agent_message=on_agent_message,
             logger=active_logger,
         )
 
-        if is_resume and not timed_out and return_code != 0:
-            stderr_tail = _read_tail(stderr_path)
-            safe_stderr_tail = mask_sensitive_ids(stderr_tail)
-            if stderr_tail:
-                active_logger.warning(
-                    "[codex] resume failed run_id=%s thread_id=%s code=%s stderr_tail=%s",
-                    run_id,
-                    known_thread_id,
-                    return_code,
-                    safe_stderr_tail,
-                )
-            else:
-                active_logger.warning(
-                    "[codex] resume failed run_id=%s thread_id=%s code=%s",
-                    run_id,
-                    known_thread_id,
-                    return_code,
-                )
-            command = _build_exec_command(prompt, normalized_config)
-            (
+        (
+            return_code,
+            timed_out,
+            thread_id,
+            parsed_message,
+            message_count,
+            agent_message_count,
+        ) = await _retry_resume_as_exec_if_needed(
+            prompt=prompt,
+            config=normalized_config,
+            stderr_path=stderr_path,
+            first_phase_timeout=first_phase_timeout,
+            is_resume=is_resume,
+            known_thread_id=known_thread_id,
+            result=(
                 return_code,
                 timed_out,
                 thread_id,
                 parsed_message,
                 message_count,
                 agent_message_count,
-            ) = await _run_command(
-                command,
-                stderr_path=stderr_path,
-                timeout_seconds=first_phase_timeout,
-                on_agent_message=on_agent_message,
-                logger=active_logger,
-            )
+            ),
+            on_agent_message=on_agent_message,
+            logger=active_logger,
+            run_id=run_id,
+        )
 
-        if timed_out and second_phase_timeout > 0:
-            handoff_thread_id = thread_id or known_thread_id
-            if handoff_thread_id:
-                if on_agent_message is not None:
-                    try:
-                        await on_agent_message(TASK_HANDOFF_NOTICE)
-                    except Exception:
-                        active_logger.warning("[codex] handoff callback failed", exc_info=True)
-                handoff_command = _build_resume_command(
-                    _build_task_handoff_prompt(),
-                    handoff_thread_id,
-                    normalized_config,
-                )
-                (
-                    handoff_return_code,
-                    handoff_timed_out,
-                    handoff_thread_id_from_result,
-                    handoff_parsed_message,
-                    handoff_message_count,
-                    handoff_agent_message_count,
-                ) = await _run_command(
-                    handoff_command,
-                    stderr_path=stderr_path,
-                    timeout_seconds=second_phase_timeout,
-                    on_agent_message=on_agent_message,
-                    logger=active_logger,
-                )
-                message_count += handoff_message_count
-                agent_message_count += handoff_agent_message_count
-                if handoff_thread_id_from_result:
-                    thread_id = handoff_thread_id_from_result
-                else:
-                    thread_id = handoff_thread_id
-
-                if handoff_parsed_message.strip():
-                    parsed_message = handoff_parsed_message
-                if not handoff_timed_out and handoff_return_code == 0:
-                    timed_out = False
-                    return_code = 0
-                else:
-                    timed_out = handoff_timed_out or timed_out
-                    return_code = handoff_return_code
+        (
+            return_code,
+            timed_out,
+            thread_id,
+            parsed_message,
+            message_count,
+            agent_message_count,
+        ) = await _run_task_handoff_if_needed(
+            known_thread_id=known_thread_id,
+            thread_id=thread_id,
+            parsed_message=parsed_message,
+            message_count=message_count,
+            agent_message_count=agent_message_count,
+            stderr_path=stderr_path,
+            second_phase_timeout=second_phase_timeout,
+            timed_out=timed_out,
+            return_code=return_code,
+            config=normalized_config,
+            on_agent_message=on_agent_message,
+            logger=active_logger,
+        )
 
         if not thread_id and known_thread_id:
             thread_id = known_thread_id

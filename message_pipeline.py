@@ -28,6 +28,7 @@ class MessagePipeline:
         link_translation_feature: LinkTranslationFeature,
         dm_codex_handler: Callable[[discord.Message], Awaitable[None]] | None = None,
         mention_codex_handler: Callable[[discord.Message], Awaitable[bool]] | None = None,
+        feature_policy_resolver: Callable[[int, str], bool] | None = None,
     ) -> None:
         self.config = config
         self.state = state
@@ -36,6 +37,7 @@ class MessagePipeline:
         self.link_translation_feature = link_translation_feature
         self.dm_codex_handler = dm_codex_handler
         self.mention_codex_handler = mention_codex_handler
+        self.feature_policy_resolver = feature_policy_resolver
 
     async def handle_message(self, message: discord.Message) -> None:
         if message.author.bot:
@@ -61,7 +63,7 @@ class MessagePipeline:
             message_at=message.created_at,
         )
 
-        if await self.link_translation_feature.handle_message(message, channel_id):
+        if self._feature_allowed(channel_id, "link_translation") and await self.link_translation_feature.handle_message(message, channel_id):
             return
 
         text = normalize_text(self.config.join_max_message_chars, message)
@@ -77,11 +79,20 @@ class MessagePipeline:
             }
         )
         self.state.messages_since_join[channel_id] += 1
+        if not self._feature_allowed(channel_id, "join"):
+            return
         if self.state.feature_paused.get("join", False):
             return
         await self.join_feature.handle_message(message, channel_id)
 
     async def handle_starter_tick(self, channel_id: int) -> None:
+        if not self._feature_allowed(channel_id, "starter"):
+            return
         if self.state.feature_paused.get("starter", False):
             return
         await self.starter_feature.maybe_start(channel_id)
+
+    def _feature_allowed(self, channel_id: int, feature: str) -> bool:
+        if self.feature_policy_resolver is None:
+            return True
+        return bool(self.feature_policy_resolver(channel_id, feature))

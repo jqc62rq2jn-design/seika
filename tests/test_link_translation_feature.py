@@ -20,14 +20,14 @@ class LinkTranslationFeatureTests(unittest.IsolatedAsyncioTestCase):
             channel=SimpleNamespace(send=AsyncMock()),
         )
 
-    async def test_handle_message_returns_false_on_no_apple_link(self) -> None:
+    async def test_handle_message_returns_false_on_no_supported_link(self) -> None:
         with patch(
             "features.link_translation_feature.translate_message_text",
             new=AsyncMock(
                 return_value=LinkTranslationResult(
-                    status="no_apple_link",
-                    apple_url_count=0,
-                    apple_url=None,
+                    status="no_supported_link",
+                    supported_url_count=0,
+                    source_url=None,
                     spotify_url=None,
                     error_detail=None,
                 )
@@ -41,8 +41,8 @@ class LinkTranslationFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.state.messages_since_join[456] = 10
         result = LinkTranslationResult(
             status="converted",
-            apple_url_count=1,
-            apple_url="https://music.apple.com/us/song/test/123",
+            supported_url_count=1,
+            source_url="https://music.apple.com/us/song/test/123",
             spotify_url="https://open.spotify.com/track/abc",
             error_detail=None,
         )
@@ -58,7 +58,7 @@ class LinkTranslationFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(handled)
         mock_send.assert_awaited_once()
-        self.assertEqual(self.state.messages_since_join[456], 0)
+        self.assertEqual(self.state.messages_since_join[456], 10)
 
     async def test_handle_message_returns_true_for_skipped_status(self) -> None:
         with patch(
@@ -66,8 +66,8 @@ class LinkTranslationFeatureTests(unittest.IsolatedAsyncioTestCase):
             new=AsyncMock(
                 return_value=LinkTranslationResult(
                     status="spotify_not_found",
-                    apple_url_count=1,
-                    apple_url="https://music.apple.com/us/song/test/123",
+                    supported_url_count=1,
+                    source_url="https://music.apple.com/us/song/test/123",
                     spotify_url=None,
                     error_detail=None,
                 )

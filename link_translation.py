@@ -16,8 +16,8 @@ NETWORK_TIMEOUT_RETRY_COUNT = 1
 NETWORK_TIMEOUT_RETRY_DELAY_SECONDS = 0.35
 
 LinkTranslationStatus = Literal[
-    "no_apple_link",
-    "multiple_apple_links",
+    "no_supported_link",
+    "multiple_supported_links",
     "unsupported_apple_link",
     "unsupported_spotify_link",
     "converted",
@@ -56,12 +56,20 @@ COUNTRY_FALLBACK_ELIGIBLE_STATUSES: set[LinkTranslationStatus] = {
 @dataclass(frozen=True)
 class LinkTranslationResult:
     status: LinkTranslationStatus
-    apple_url_count: int
-    apple_url: str | None
+    supported_url_count: int
+    source_url: str | None
     spotify_url: str | None
     error_detail: str | None
     youtube_music_url: str | None = None
     apple_music_url: str | None = None
+
+    @property
+    def apple_url_count(self) -> int:
+        return self.supported_url_count
+
+    @property
+    def apple_url(self) -> str | None:
+        return self.source_url
 
 
 class SongLinkNetworkError(RuntimeError):
@@ -214,28 +222,21 @@ def _extract_spotify_country_code(url: str) -> str | None:
 
 
 def _build_country_attempt_order(url: str) -> list[str | None]:
-    candidates: list[str | None] = [None]
-    apple_country = _extract_apple_country_code(url)
-    if apple_country:
-        candidates.append(apple_country)
-    candidates.append(DEFAULT_FALLBACK_USER_COUNTRY)
-
-    seen: set[str] = set()
-    ordered: list[str | None] = []
-    for candidate in candidates:
-        key = "" if candidate is None else candidate
-        if key in seen:
-            continue
-        seen.add(key)
-        ordered.append(candidate)
-    return ordered
+    return _build_country_attempt_order_from_extractor(url, _extract_apple_country_code)
 
 
 def _build_spotify_country_attempt_order(url: str) -> list[str | None]:
+    return _build_country_attempt_order_from_extractor(url, _extract_spotify_country_code)
+
+
+def _build_country_attempt_order_from_extractor(
+    url: str,
+    extractor,
+) -> list[str | None]:
     candidates: list[str | None] = [None]
-    spotify_country = _extract_spotify_country_code(url)
-    if spotify_country:
-        candidates.append(spotify_country)
+    detected_country = extractor(url)
+    if detected_country:
+        candidates.append(detected_country)
     candidates.append(DEFAULT_FALLBACK_USER_COUNTRY)
 
     seen: set[str] = set()
@@ -256,17 +257,23 @@ def _should_try_country_fallback(status: LinkTranslationStatus) -> bool:
 def _build_result(
     *,
     status: LinkTranslationStatus,
-    apple_url_count: int,
+    supported_url_count: int | None = None,
+    source_url: str | None = None,
+    apple_url_count: int | None = None,
     apple_url: str | None = None,
     spotify_url: str | None = None,
     apple_music_url: str | None = None,
     error_detail: str | None = None,
     youtube_music_url: str | None = None,
 ) -> LinkTranslationResult:
+    canonical_count = supported_url_count
+    if canonical_count is None:
+        canonical_count = apple_url_count if apple_url_count is not None else 0
+    canonical_source_url = source_url if source_url is not None else apple_url
     return LinkTranslationResult(
         status=status,
-        apple_url_count=apple_url_count,
-        apple_url=apple_url,
+        supported_url_count=canonical_count,
+        source_url=canonical_source_url,
         spotify_url=spotify_url,
         apple_music_url=apple_music_url,
         error_detail=error_detail,
@@ -357,9 +364,12 @@ async def translate_message_text(
     supported_url_count = len(apple_urls) + len(spotify_urls)
 
     if supported_url_count == 0:
-        return _build_result(status="no_apple_link", apple_url_count=0)
+        return _build_result(status="no_supported_link", supported_url_count=0)
     if supported_url_count > 1:
-        return _build_result(status="multiple_apple_links", apple_url_count=supported_url_count)
+        return _build_result(
+            status="multiple_supported_links",
+            supported_url_count=supported_url_count,
+        )
 
     if apple_urls:
         return await translate_apple_url(apple_urls[0], timeout_seconds=timeout_seconds)
@@ -448,25 +458,12 @@ async def _translate_apple_url_with_timeout_retry(
     timeout_seconds: float,
     user_country: str | None,
 ) -> LinkTranslationResult:
-    result = await _translate_apple_url_once(
+    return await _translate_with_timeout_retry(
         url,
         timeout_seconds=timeout_seconds,
         user_country=user_country,
+        translate_once=_translate_apple_url_once,
     )
-    if result.status != "network_timeout":
-        return result
-
-    for _ in range(NETWORK_TIMEOUT_RETRY_COUNT):
-        await asyncio.sleep(NETWORK_TIMEOUT_RETRY_DELAY_SECONDS)
-        retried = await _translate_apple_url_once(
-            url,
-            timeout_seconds=timeout_seconds,
-            user_country=user_country,
-        )
-        if retried.status != "network_timeout":
-            return retried
-        result = retried
-    return result
 
 
 async def _translate_spotify_url_with_timeout_retry(
@@ -475,7 +472,22 @@ async def _translate_spotify_url_with_timeout_retry(
     timeout_seconds: float,
     user_country: str | None,
 ) -> LinkTranslationResult:
-    result = await _translate_spotify_url_once(
+    return await _translate_with_timeout_retry(
+        url,
+        timeout_seconds=timeout_seconds,
+        user_country=user_country,
+        translate_once=_translate_spotify_url_once,
+    )
+
+
+async def _translate_with_timeout_retry(
+    url: str,
+    *,
+    timeout_seconds: float,
+    user_country: str | None,
+    translate_once,
+) -> LinkTranslationResult:
+    result = await translate_once(
         url,
         timeout_seconds=timeout_seconds,
         user_country=user_country,
@@ -485,7 +497,7 @@ async def _translate_spotify_url_with_timeout_retry(
 
     for _ in range(NETWORK_TIMEOUT_RETRY_COUNT):
         await asyncio.sleep(NETWORK_TIMEOUT_RETRY_DELAY_SECONDS)
-        retried = await _translate_spotify_url_once(
+        retried = await translate_once(
             url,
             timeout_seconds=timeout_seconds,
             user_country=user_country,
@@ -494,6 +506,86 @@ async def _translate_spotify_url_with_timeout_retry(
             return retried
         result = retried
     return result
+
+
+def _build_song_link_fetch_error_result(
+    *,
+    url: str,
+    exc: Exception,
+) -> LinkTranslationResult:
+    if isinstance(exc, SongLinkNetworkError):
+        return _build_result(
+            status=_network_status_from_kind(exc.kind),
+            apple_url_count=1,
+            apple_url=url,
+            error_detail=str(exc),
+        )
+    return _build_result(
+        status="invalid_response",
+        apple_url_count=1,
+        apple_url=url,
+        error_detail=str(exc),
+    )
+
+
+def _validate_song_link_payload(
+    *,
+    url: str,
+    status_code: int,
+    payload: object,
+) -> tuple[dict[str, object] | None, LinkTranslationResult | None]:
+    # まず HTTP / payload の土台だけを共通化し、platform 差分は後段で分ける。
+    if status_code == 429:
+        return None, _build_result(
+            status="rate_limited",
+            apple_url_count=1,
+            apple_url=url,
+            error_detail="song.link rate limited",
+        )
+    if 500 <= status_code <= 599:
+        return None, _build_result(
+            status="http_server_error",
+            apple_url_count=1,
+            apple_url=url,
+            error_detail=f"song.link HTTP {status_code}",
+        )
+    if 400 <= status_code <= 499:
+        return None, _build_result(
+            status="http_client_error",
+            apple_url_count=1,
+            apple_url=url,
+            error_detail=f"song.link HTTP {status_code}",
+        )
+    if status_code >= 400:
+        return None, _build_result(
+            status="network_error",
+            apple_url_count=1,
+            apple_url=url,
+            error_detail=f"song.link HTTP {status_code}",
+        )
+    if not isinstance(payload, dict):
+        return None, _build_result(
+            status="invalid_response",
+            apple_url_count=1,
+            apple_url=url,
+            error_detail="song.link response is not an object",
+        )
+    links_by_platform = payload.get("linksByPlatform")
+    if links_by_platform is None:
+        return None, _build_result(
+            status="invalid_response",
+            apple_url_count=1,
+            apple_url=url,
+            error_detail="song.link response missing linksByPlatform",
+        )
+    if not isinstance(links_by_platform, dict):
+        return None, _build_result(
+            status="invalid_response",
+            apple_url_count=1,
+            apple_url=url,
+            error_detail="song.link linksByPlatform is not an object",
+        )
+    return links_by_platform, None
 
 
 async def _translate_apple_url_once(
@@ -508,73 +600,16 @@ async def _translate_apple_url_once(
             timeout_seconds=timeout_seconds,
             user_country=user_country,
         )
-    except SongLinkNetworkError as exc:
-        return _build_result(
-            status=_network_status_from_kind(exc.kind),
-            apple_url_count=1,
-            apple_url=url,
-            error_detail=str(exc),
-        )
-    except SongLinkInvalidResponseError as exc:
-        return _build_result(
-            status="invalid_response",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail=str(exc),
-        )
+    except (SongLinkNetworkError, SongLinkInvalidResponseError) as exc:
+        return _build_song_link_fetch_error_result(url=url, exc=exc)
 
-    if status_code == 429:
-        return _build_result(
-            status="rate_limited",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail="song.link rate limited",
-        )
-    if 500 <= status_code <= 599:
-        return _build_result(
-            status="http_server_error",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail=f"song.link HTTP {status_code}",
-        )
-    if 400 <= status_code <= 499:
-        return _build_result(
-            status="http_client_error",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail=f"song.link HTTP {status_code}",
-        )
-    if status_code >= 400:
-        return _build_result(
-            status="network_error",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail=f"song.link HTTP {status_code}",
-        )
-    if not isinstance(payload, dict):
-        return _build_result(
-            status="invalid_response",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail="song.link response is not an object",
-        )
-
-    if "linksByPlatform" not in payload:
-        return _build_result(
-            status="invalid_response",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail="song.link response missing linksByPlatform",
-        )
-
-    links_by_platform = payload["linksByPlatform"]
-    if not isinstance(links_by_platform, dict):
-        return _build_result(
-            status="invalid_response",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail="song.link linksByPlatform is not an object",
-        )
+    links_by_platform, invalid_result = _validate_song_link_payload(
+        url=url,
+        status_code=status_code,
+        payload=payload,
+    )
+    if invalid_result is not None or links_by_platform is None:
+        return invalid_result or _build_result(status="invalid_response", apple_url_count=1, apple_url=url)
 
     spotify_url, spotify_error = _extract_platform_url(links_by_platform, "spotify")
     if spotify_error:
@@ -629,73 +664,16 @@ async def _translate_spotify_url_once(
             timeout_seconds=timeout_seconds,
             user_country=user_country,
         )
-    except SongLinkNetworkError as exc:
-        return _build_result(
-            status=_network_status_from_kind(exc.kind),
-            apple_url_count=1,
-            apple_url=url,
-            error_detail=str(exc),
-        )
-    except SongLinkInvalidResponseError as exc:
-        return _build_result(
-            status="invalid_response",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail=str(exc),
-        )
+    except (SongLinkNetworkError, SongLinkInvalidResponseError) as exc:
+        return _build_song_link_fetch_error_result(url=url, exc=exc)
 
-    if status_code == 429:
-        return _build_result(
-            status="rate_limited",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail="song.link rate limited",
-        )
-    if 500 <= status_code <= 599:
-        return _build_result(
-            status="http_server_error",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail=f"song.link HTTP {status_code}",
-        )
-    if 400 <= status_code <= 499:
-        return _build_result(
-            status="http_client_error",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail=f"song.link HTTP {status_code}",
-        )
-    if status_code >= 400:
-        return _build_result(
-            status="network_error",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail=f"song.link HTTP {status_code}",
-        )
-    if not isinstance(payload, dict):
-        return _build_result(
-            status="invalid_response",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail="song.link response is not an object",
-        )
-
-    if "linksByPlatform" not in payload:
-        return _build_result(
-            status="invalid_response",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail="song.link response missing linksByPlatform",
-        )
-
-    links_by_platform = payload["linksByPlatform"]
-    if not isinstance(links_by_platform, dict):
-        return _build_result(
-            status="invalid_response",
-            apple_url_count=1,
-            apple_url=url,
-            error_detail="song.link linksByPlatform is not an object",
-        )
+    links_by_platform, invalid_result = _validate_song_link_payload(
+        url=url,
+        status_code=status_code,
+        payload=payload,
+    )
+    if invalid_result is not None or links_by_platform is None:
+        return invalid_result or _build_result(status="invalid_response", apple_url_count=1, apple_url=url)
 
     apple_music_url, apple_music_error = _extract_platform_url(links_by_platform, "appleMusic")
     if apple_music_error:

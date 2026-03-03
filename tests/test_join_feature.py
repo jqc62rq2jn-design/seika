@@ -92,6 +92,10 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         message.channel.send.assert_awaited_once_with("joined")
         self.assertEqual(self.usage.tokens_used_today(), 42)
         self.assertEqual(self.state.messages_since_join[channel_id], 0)
+        self.assertGreater(
+            self.state.join_openai_last_activity_at[channel_id],
+            dt.datetime.min.replace(tzinfo=dt.timezone.utc),
+        )
 
     def test_evaluate_join_decision_mention_bonus_increases_score(self) -> None:
         channel_id = 456
@@ -151,6 +155,59 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(sent)
         generate_join.assert_not_called()
         message.channel.send.assert_not_awaited()
+
+    async def test_handle_message_ignores_other_channel_generation_lock(self) -> None:
+        channel_id = 456
+        other_channel_id = 999
+        self.state.messages_since_join[channel_id] = 2
+        self.state.recent_messages[channel_id].extend(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello"},
+                {"author_id": 2, "author_name": "b", "text": "world"},
+            ]
+        )
+        message = self._build_message(channel_id=channel_id)
+
+        other_lock = self.state.generation_locks[other_channel_id]
+        await other_lock.acquire()
+        try:
+            with patch("features.join_feature.random.random", return_value=0.0):
+                with patch.object(
+                    self.feature,
+                    "generate_join",
+                    new=AsyncMock(return_value=("joined", 42)),
+                ):
+                    sent = await self.feature.handle_message(message, channel_id)
+        finally:
+            other_lock.release()
+
+        self.assertTrue(sent)
+        message.channel.send.assert_awaited_once_with("joined")
+
+    async def test_handle_message_join_cooldown_isolated_from_starter(self) -> None:
+        channel_id = 456
+        self.config = replace(self.config, join_cooldown_seconds=3600)
+        self.feature.config = self.config
+        self.state.messages_since_join[channel_id] = 2
+        self.state.recent_messages[channel_id].extend(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello"},
+                {"author_id": 2, "author_name": "b", "text": "world"},
+            ]
+        )
+        self.state.starter_openai_last_activity_at[channel_id] = dt.datetime.now(dt.timezone.utc)
+        message = self._build_message(channel_id=channel_id)
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            with patch.object(
+                self.feature,
+                "generate_join",
+                new=AsyncMock(return_value=("joined", 42)),
+            ):
+                sent = await self.feature.handle_message(message, channel_id)
+
+        self.assertTrue(sent)
+        message.channel.send.assert_awaited_once_with("joined")
 
     def test_build_prompt_includes_intent_guidance(self) -> None:
         self.config = replace(

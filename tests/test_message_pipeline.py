@@ -125,3 +125,25 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         await self.pipeline.handle_starter_tick(456)
 
         self.starter_feature.maybe_start.assert_not_called()
+
+    async def test_pipeline_skips_join_when_channel_policy_disables_it(self) -> None:
+        message = self._build_message(content="普通のメッセージです")
+        self.link_feature.handle_message = AsyncMock(return_value=False)
+        self.pipeline.feature_policy_resolver = lambda channel_id, feature: feature != "join"
+
+        await self.pipeline.handle_message(message)
+
+        self.join_feature.handle_message.assert_not_called()
+        self.assertEqual(self.state.messages_since_join[456], 1)
+
+    async def test_pipeline_skips_link_translation_when_channel_policy_disables_it(self) -> None:
+        message = self._build_message(content="https://music.apple.com/us/song/test/123")
+        self.link_feature.handle_message = AsyncMock(return_value=True)
+        self.pipeline.feature_policy_resolver = (
+            lambda channel_id, feature: feature != "link_translation"
+        )
+
+        await self.pipeline.handle_message(message)
+
+        self.link_feature.handle_message.assert_not_called()
+        self.join_feature.handle_message.assert_awaited_once_with(message, 456)

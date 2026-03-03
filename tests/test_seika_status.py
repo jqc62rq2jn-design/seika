@@ -69,9 +69,17 @@ class SeikaStatusTests(unittest.TestCase):
                 year_progress_enabled=True,
                 year_progress_timezone="Asia/Tokyo",
                 year_progress_check_interval_seconds=3600,
+                pause_state_restored=True,
+                pause_state_warning="",
+                quiet_hours_timezone="Asia/Tokyo",
+                quiet_hours_description="starter=00:00-08:00",
+                active_quiet_hours_features=("starter",),
                 x_feed_state="running",
                 x_feed_started=True,
                 x_feed_enabled=True,
+                x_feed_failure_count=2,
+                x_feed_consecutive_failures=1,
+                x_feed_last_error="RuntimeError: boom",
                 pixiv_feed_state="running",
                 pixiv_feed_started=False,
                 pixiv_feed_enabled=True,
@@ -92,7 +100,9 @@ class SeikaStatusTests(unittest.TestCase):
                 codex_public=False,
                 codex_sandbox="workspace-write",
                 codex_timeout_seconds=120,
+                codex_output_mode="final-only",
                 codex_locked_keys=2,
+                policy_channel_count=1,
                 runtime_git_state=RuntimeGitState(
                     branch="master",
                     head="a456f5ce3a71",
@@ -117,7 +127,20 @@ class SeikaStatusTests(unittest.TestCase):
             "runtime_git: branch=master head=a456f5ce3a71 tracked_dirty=False untracked_count=2",
             text,
         )
-        self.assertIn("codex: enabled=True public=False sandbox=workspace-write timeout=120s", text)
+        self.assertIn(
+            "x_feed: running (started=True, enabled=True, failures=2, consecutive_failures=1, last_error=RuntimeError: boom)",
+            text,
+        )
+        self.assertIn("pause_state: restored=True warning=-", text)
+        self.assertIn(
+            "quiet_hours: tz=Asia/Tokyo active=starter rules=starter=00:00-08:00",
+            text,
+        )
+        self.assertIn(
+            "codex: enabled=True public=False sandbox=workspace-write timeout=120s output_mode=final-only",
+            text,
+        )
+        self.assertIn("channel_policies: 1", text)
         self.assertIn("starter_check_interval: 60s", text)
         self.assertIn("x_feed_lock_path:", text)
         self.assertIn("pixiv_feed_lock_path:", text)
@@ -141,9 +164,17 @@ class SeikaStatusTests(unittest.TestCase):
                 year_progress_enabled=True,
                 year_progress_timezone="Asia/Tokyo",
                 year_progress_check_interval_seconds=3600,
+                pause_state_restored=False,
+                pause_state_warning="warning text",
+                quiet_hours_timezone="Asia/Tokyo",
+                quiet_hours_description="none",
+                active_quiet_hours_features=(),
                 x_feed_state="running",
                 x_feed_started=True,
                 x_feed_enabled=True,
+                x_feed_failure_count=0,
+                x_feed_consecutive_failures=0,
+                x_feed_last_error="",
                 pixiv_feed_state="running",
                 pixiv_feed_started=False,
                 pixiv_feed_enabled=False,
@@ -164,7 +195,9 @@ class SeikaStatusTests(unittest.TestCase):
                 codex_public=True,
                 codex_sandbox="danger-full-access",
                 codex_timeout_seconds=300,
+                codex_output_mode="stream",
                 codex_locked_keys=0,
+                policy_channel_count=0,
                 runtime_git_state=RuntimeGitState(
                     branch="master",
                     head="a456f5ce3a71",

@@ -352,10 +352,14 @@ def openai_call_block_reason(
     state: RuntimeState,
     usage_tracker: UsageTracker,
     channel_id: int,
+    feature_name: str = "join",
 ) -> str | None:
     if usage_tracker.tokens_used_today() >= config.join_daily_token_budget:
         return "budget"
-    last = state.last_bot_activity_at[channel_id]
+    if feature_name == "starter":
+        last = state.starter_openai_last_activity_at[channel_id]
+    else:
+        last = state.join_openai_last_activity_at[channel_id]
     if (utc_now() - last).total_seconds() < config.join_cooldown_seconds:
         return "cooldown"
     suppression = bot_suppression_reason(
@@ -374,6 +378,7 @@ def can_call_openai(
     state: RuntimeState,
     usage_tracker: UsageTracker,
     channel_id: int,
+    feature_name: str = "join",
 ) -> bool:
     return (
         openai_call_block_reason(
@@ -381,6 +386,7 @@ def can_call_openai(
             state=state,
             usage_tracker=usage_tracker,
             channel_id=channel_id,
+            feature_name=feature_name,
         )
         is None
     )
