@@ -613,11 +613,21 @@ async def _codex_worker_loop() -> None:
         if codex_worker_draining and codex_worker_inflight_job_id is None:
             logger.info("[codex_worker] drain completed; stop polling")
             return
-        job = await asyncio.to_thread(
-            codex_job_queue.claim_next,
-            worker_id=codex_worker_id,
-            stale_after_seconds=codex_worker_stale_seconds,
-        )
+        try:
+            job = await asyncio.to_thread(
+                codex_job_queue.claim_next,
+                worker_id=codex_worker_id,
+                stale_after_seconds=codex_worker_stale_seconds,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception(
+                "[codex_worker] claim_next failed; retrying in %ss",
+                codex_worker_poll_seconds,
+            )
+            await asyncio.sleep(codex_worker_poll_seconds)
+            continue
         if job is None:
             if codex_worker_draining:
                 logger.info("[codex_worker] no job during drain; exiting")
