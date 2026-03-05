@@ -62,6 +62,10 @@ def detect_white_house_feed_lock_state(lock_path: Path) -> str:
     return _detect_lock_state(lock_path)
 
 
+def detect_openai_release_feed_lock_state(lock_path: Path) -> str:
+    return _detect_lock_state(lock_path)
+
+
 def _format_ratio(value: float | None) -> str:
     if value is None:
         return "n/a"
@@ -170,6 +174,9 @@ def build_status_lines(
     white_house_feed_state: str,
     white_house_feed_started: bool,
     white_house_feed_enabled: bool,
+    openai_release_feed_state: str,
+    openai_release_feed_started: bool,
+    openai_release_feed_enabled: bool,
     tokens_today: int,
     token_budget: int,
     operator_user_ids: set[int],
@@ -188,6 +195,7 @@ def build_status_lines(
     youtube_feed_lock_path: Path,
     apple_newsroom_feed_lock_path: Path,
     white_house_feed_lock_path: Path,
+    openai_release_feed_lock_path: Path,
     public_view: bool = False,
     verbose: bool = False,
 ) -> list[str]:
@@ -213,6 +221,11 @@ def build_status_lines(
         "disabled"
         if not white_house_feed_enabled
         else detect_white_house_feed_lock_state(white_house_feed_lock_path)
+    )
+    openai_release_feed_lock_state = (
+        "disabled"
+        if not openai_release_feed_enabled
+        else detect_openai_release_feed_lock_state(openai_release_feed_lock_path)
     )
     active_quiet_hours_text = ",".join(active_quiet_hours_features) if active_quiet_hours_features else "none"
     sandbox_text = codex_sandbox
@@ -257,6 +270,11 @@ def build_status_lines(
             f"{white_house_feed_state} (started={white_house_feed_started}, "
             f"enabled={white_house_feed_enabled})"
         ),
+        (
+            "openai_release_feed: "
+            f"{openai_release_feed_state} (started={openai_release_feed_started}, "
+            f"enabled={openai_release_feed_enabled})"
+        ),
         f"tokens_today: {tokens_today}/{token_budget}",
         f"channels: {len(target_channel_ids)} [{channels_summary}]",
         runtime_git_text,
@@ -273,6 +291,7 @@ def build_status_lines(
         f"youtube_feed_lock: {youtube_feed_lock_state}",
         f"apple_newsroom_feed_lock: {apple_newsroom_feed_lock_state}",
         f"white_house_feed_lock: {white_house_feed_lock_state}",
+        f"openai_release_feed_lock: {openai_release_feed_lock_state}",
         f"operators: {operators_summary}",
     ]
     if verbose and not public_view:
@@ -285,6 +304,7 @@ def build_status_lines(
         lines.append(f"youtube_feed_lock_path: {youtube_feed_lock_path}")
         lines.append(f"apple_newsroom_feed_lock_path: {apple_newsroom_feed_lock_path}")
         lines.append(f"white_house_feed_lock_path: {white_house_feed_lock_path}")
+        lines.append(f"openai_release_feed_lock_path: {openai_release_feed_lock_path}")
         lines.append(
             "operators_verbose: "
             + (",".join(str(v) for v in sorted(operator_user_ids)) if operator_user_ids else "none")

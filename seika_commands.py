@@ -25,6 +25,7 @@ FeatureName = Literal[
     "youtube_feed",
     "apple_newsroom_feed",
     "white_house_feed",
+    "openai_release_feed",
 ]
 
 PolicyFeatureName = Literal[
@@ -69,11 +70,13 @@ class SeikaCommandDeps:
     youtube_feed_service: Any
     apple_newsroom_feed_service: Any
     white_house_feed_service: Any
+    openai_release_feed_service: Any
     x_feed_lock_path: Path
     pixiv_feed_lock_path: Path
     youtube_feed_lock_path: Path
     apple_newsroom_feed_lock_path: Path
     white_house_feed_lock_path: Path
+    openai_release_feed_lock_path: Path
     seika_restart_notifier: Any
     seika_service_name: str
     seika_restart_delay_seconds: int
@@ -268,6 +271,9 @@ class SeikaCommandHandlers:
             white_house_feed_state=self.deps.feature_state_text("white_house_feed"),
             white_house_feed_started=self.deps.white_house_feed_service.started,
             white_house_feed_enabled=self.deps.config.white_house_feed_enabled,
+            openai_release_feed_state=self.deps.feature_state_text("openai_release_feed"),
+            openai_release_feed_started=self.deps.openai_release_feed_service.started,
+            openai_release_feed_enabled=self.deps.config.openai_release_feed_enabled,
             tokens_today=self.deps.usage_tracker.tokens_used_today(),
             token_budget=self.deps.config.join_daily_token_budget,
             operator_user_ids=self.deps.config.operator_user_ids,
@@ -286,6 +292,7 @@ class SeikaCommandHandlers:
             youtube_feed_lock_path=self.deps.youtube_feed_lock_path,
             apple_newsroom_feed_lock_path=self.deps.apple_newsroom_feed_lock_path,
             white_house_feed_lock_path=self.deps.white_house_feed_lock_path,
+            openai_release_feed_lock_path=self.deps.openai_release_feed_lock_path,
             public_view=public,
             verbose=verbose and not public,
         )

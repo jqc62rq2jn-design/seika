@@ -45,6 +45,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertFalse(config.youtube_feed_enabled)
         self.assertFalse(config.apple_newsroom_feed_enabled)
         self.assertFalse(config.white_house_feed_enabled)
+        self.assertFalse(config.openai_release_feed_enabled)
 
     def test_load_config_parses_openai_retry_and_operator_ids(self) -> None:
         env = {
@@ -97,6 +98,7 @@ class SeikaEnvTests(unittest.TestCase):
             "YOUTUBE_FEED_ENABLED": "true",
             "APPLE_NEWSROOM_FEED_ENABLED": "true",
             "WHITE_HOUSE_FEED_ENABLED": "true",
+            "OPENAI_RELEASE_FEED_ENABLED": "true",
         }
         with patch.dict("os.environ", env, clear=True):
             with patch("seika_env.load_dotenv", return_value=True):
@@ -149,6 +151,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertTrue(config.youtube_feed_enabled)
         self.assertTrue(config.apple_newsroom_feed_enabled)
         self.assertTrue(config.white_house_feed_enabled)
+        self.assertTrue(config.openai_release_feed_enabled)
 
     def test_load_config_downgrades_danger_full_access_without_explicit_allow(self) -> None:
         env = {
