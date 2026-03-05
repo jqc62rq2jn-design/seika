@@ -12,6 +12,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `youtube_feed`: YouTube の新着動画監視通知（`seika.py` 起動時に同時起動）
 - `apple_newsroom_feed`: Apple Newsroom の最新記事通知（`seika.py` 起動時に同時起動）
 - `white_house_feed`: White House News の最新記事通知（`seika.py` 起動時に同時起動）
+- `openai_release_feed`: OpenAI release sitemap の最新URL通知（`seika.py` 起動時に同時起動）
 - `slash commands`: `/seika status|doctor|pause|resume|codex|codex_reset|codex_kill|restart`（運用者ID allowlist 制御）
 - `mention codex`: `@seika <prompt>`（`/seika codex` と同等の実行仕様）
 
@@ -25,7 +26,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 4. `join`
 
 `starter` は定期ループで別途判定されます。  
-`x_feed` / `pixiv_feed` / `youtube_feed` / `apple_newsroom_feed` / `white_house_feed` は `on_ready` で起動されます。
+`x_feed` / `pixiv_feed` / `youtube_feed` / `apple_newsroom_feed` / `white_house_feed` / `openai_release_feed` は `on_ready` で起動されます。
 
 ## Join / Starter Behavior
 
@@ -283,6 +284,23 @@ python3 x_feed.py --prepare-login
 - `WHITE_HOUSE_SYNC_ON_START_ONLY` (default: `true`)
 - White House 側の anti-bot challenge が出た場合は、短いクールダウン後に再試行します
 
+## openai_release_feed Env Vars
+
+- `OPENAI_RELEASE_FEED_ENABLED` (`true`/`false`, default: `false`)
+- `OPENAI_RELEASE_FEED_URL` (default: `https://openai.com/sitemap.xml/release/`)
+- `OPENAI_RELEASE_FEED_CHANNEL_ID`（未指定時は `JOIN_TARGET_CHANNEL_ID`）
+- `OPENAI_RELEASE_CHECK_INTERVAL_SECONDS` (default: `1800`, min: `60`)
+- `OPENAI_RELEASE_MAX_ENTRIES` (default: `400`)
+- `OPENAI_RELEASE_MAX_NOTIFIED_IDS` (default: `5000`)
+- `OPENAI_RELEASE_RETRY_COUNT` (default: `2`)
+- `OPENAI_RELEASE_REQUEST_TIMEOUT_SECONDS` (default: `20`)
+- `OPENAI_RELEASE_CHALLENGE_COOLDOWN_SECONDS` (default: `31`)
+- `OPENAI_RELEASE_STATE_PATH` (default: `data/openai_release_feed_state.json`)
+- `OPENAI_RELEASE_FEED_LOCK_PATH` (default: `data/.openai_release_feed.lock`)
+- `OPENAI_RELEASE_BOOTSTRAP_SILENT` (default: `true`)
+- `OPENAI_RELEASE_SYNC_ON_START_ONLY` (default: `true`)
+- `sitemap.xml/release/` は順序保証がないため、実装側で `lastmod` ソートして差分通知します
+
 ## Tests
 
 ```bash
@@ -308,8 +326,8 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `/seika status`: 既定は `ephemeral`。`public=true` を付けた時だけチャンネル公開で表示し、その場合は ID / path / sandbox 詳細を要約します。
 - `/seika doctor`: 既定は `ephemeral`。`public=true` を付けた時だけチャンネル公開で表示し、その場合は診断詳細を要約します。
 - `/seika status`: 稼働状態と当日トークン使用量（実行中の Git branch / HEAD / dirty 状態を含む）
-- `/seika pause <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed|white_house_feed>`: 指定機能を停止
-- `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed|white_house_feed>`: 指定機能を再開
+- `/seika pause <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed|white_house_feed|openai_release_feed>`: 指定機能を停止
+- `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed|white_house_feed|openai_release_feed>`: 指定機能を再開
 - `/seika codex_reset`: このチャンネルの Codex thread 文脈を初期化
 - `/seika restart`: 再起動を遅延予約し、再起動後に `[最終報告]` を通知
 - `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（`agent_message` を都度リアルタイム送信、返信内の機密情報は自動マスク）
@@ -347,6 +365,9 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 - `white_house_feed.py`: White House News 監視ロジック（RSS取得）
 - `white_house_feed_service.py`: white_house_feed 同時起動サービス
 - `white_house_feed_lock.py`: white_house_feed ロック
+- `openai_release_feed.py`: OpenAI release sitemap 監視ロジック（sitemap取得）
+- `openai_release_feed_service.py`: openai_release_feed 同時起動サービス
+- `openai_release_feed_lock.py`: openai_release_feed ロック
 - `seika_env.py`: 設定ロード
 - `seika_state.py`: ランタイム状態
 - `usage_tracker.py`: 日次トークン使用量管理

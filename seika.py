@@ -44,6 +44,7 @@ from usage_tracker import UsageTracker
 from seika_codex_handlers import SeikaCodexHandlerDeps, SeikaCodexHandlers
 from seika_commands import SeikaCommandDeps, SeikaCommandHandlers
 from apple_newsroom_feed_service import AppleNewsroomFeedService
+from openai_release_feed_service import OpenAIReleaseFeedService
 from white_house_feed_service import WhiteHouseFeedService
 from x_feed_service import XFeedService
 from pixiv_feed_service import PixivFeedService
@@ -129,6 +130,10 @@ white_house_feed_service = WhiteHouseFeedService(
     discord_client=client,
     enabled=config.white_house_feed_enabled,
 )
+openai_release_feed_service = OpenAIReleaseFeedService(
+    discord_client=client,
+    enabled=config.openai_release_feed_enabled,
+)
 year_progress_service = YearProgressService(
     discord_client=client,
     enabled=config.year_progress_enabled,
@@ -170,6 +175,12 @@ white_house_feed_lock_path = Path(
     first_env(
         "WHITE_HOUSE_FEED_LOCK_PATH",
         default="data/.white_house_feed.lock",
+    )
+)
+openai_release_feed_lock_path = Path(
+    first_env(
+        "OPENAI_RELEASE_FEED_LOCK_PATH",
+        default="data/.openai_release_feed.lock",
     )
 )
 instance_role = normalize_instance_role(first_env("SEIKA_INSTANCE_ROLE", default="legacy"))
@@ -685,6 +696,8 @@ async def _pause_feature(feature: str) -> None:
         await apple_newsroom_feed_service.stop()
     if feature == "white_house_feed":
         await white_house_feed_service.stop()
+    if feature == "openai_release_feed":
+        await openai_release_feed_service.stop()
 
 
 async def _resume_feature(feature: str) -> None:
@@ -704,6 +717,8 @@ async def _resume_feature(feature: str) -> None:
         await apple_newsroom_feed_service.start()
     if feature == "white_house_feed":
         await white_house_feed_service.start()
+    if feature == "openai_release_feed":
+        await openai_release_feed_service.start()
 
 
 async def _run_kintai_slash(
@@ -831,11 +846,13 @@ command_handlers = SeikaCommandHandlers(
         youtube_feed_service=youtube_feed_service,
         apple_newsroom_feed_service=apple_newsroom_feed_service,
         white_house_feed_service=white_house_feed_service,
+        openai_release_feed_service=openai_release_feed_service,
         x_feed_lock_path=x_feed_lock_path,
         pixiv_feed_lock_path=pixiv_feed_lock_path,
         youtube_feed_lock_path=youtube_feed_lock_path,
         apple_newsroom_feed_lock_path=apple_newsroom_feed_lock_path,
         white_house_feed_lock_path=white_house_feed_lock_path,
+        openai_release_feed_lock_path=openai_release_feed_lock_path,
         seika_restart_notifier=seika_restart_notifier,
         seika_service_name=seika_service_name,
         seika_restart_delay_seconds=seika_restart_delay_seconds,
@@ -965,6 +982,16 @@ async def _start_leader_runtime() -> None:
             await white_house_feed_service.start()
         except Exception:
             logger.exception("[boot] white_house_feed startup failed; shutting down")
+            await client.close()
+            return
+
+    if state.feature_paused.get("openai_release_feed", False):
+        logger.info("[openai_release_feed] startup skipped because paused")
+    elif not openai_release_feed_service.started:
+        try:
+            await openai_release_feed_service.start()
+        except Exception:
+            logger.exception("[boot] openai_release_feed startup failed; shutting down")
             await client.close()
             return
 
@@ -1106,7 +1133,7 @@ async def _handle_standby_ready() -> None:
     if codex_worker_enabled:
         logger.info("[codex_worker] standby instance: worker startup skipped")
     logger.info(
-        "[leader] standby instance: starter/year_progress/x_feed/pixiv_feed/youtube_feed/apple_newsroom_feed/white_house_feed startup skipped"
+        "[leader] standby instance: starter/year_progress/x_feed/pixiv_feed/youtube_feed/apple_newsroom_feed/white_house_feed/openai_release_feed startup skipped"
     )
     if not leader_eligible:
         logger.info("[leader] promotion disabled for role=%s", instance_role)
@@ -1181,6 +1208,7 @@ async def shutdown() -> None:
     await youtube_feed_service.stop()
     await apple_newsroom_feed_service.stop()
     await white_house_feed_service.stop()
+    await openai_release_feed_service.stop()
     active_quiet_hours_task = quiet_hours_task
     quiet_hours_task = None
     if active_quiet_hours_task is not None:
