@@ -33,7 +33,12 @@ class CodexJobQueue:
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self._path), timeout=5.0)
+        try:
+            conn = sqlite3.connect(str(self._path), timeout=5.0)
+        except sqlite3.OperationalError:
+            # まれに親ディレクトリ再作成直後のタイミングで open 失敗するため一度だけ再試行する。
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            conn = sqlite3.connect(str(self._path), timeout=5.0)
         conn.row_factory = sqlite3.Row
         return conn
 

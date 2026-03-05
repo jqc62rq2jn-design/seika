@@ -4,11 +4,30 @@ import tempfile
 import unittest
 from pathlib import Path
 import sqlite3
+from unittest.mock import patch
 
 from codex_job_queue import CodexJobQueue
 
 
 class CodexJobQueueTests(unittest.TestCase):
+    def test_init_db_retries_connect_after_operational_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "jobs.sqlite3"
+            real_connect = sqlite3.connect
+            attempts = {"count": 0}
+
+            def flaky_connect(path: str, timeout: float = 5.0):
+                attempts["count"] += 1
+                if attempts["count"] == 1:
+                    raise sqlite3.OperationalError("unable to open database file")
+                return real_connect(path, timeout=timeout)
+
+            with patch("codex_job_queue.sqlite3.connect", side_effect=flaky_connect):
+                queue = CodexJobQueue(str(db_path))
+
+            self.assertGreaterEqual(attempts["count"], 2)
+            self.assertIsNone(queue.claim_next(worker_id="w1", stale_after_seconds=60))
+
     def test_enqueue_and_claim_complete(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             queue = CodexJobQueue(str(Path(tmpdir) / "jobs.sqlite3"))
