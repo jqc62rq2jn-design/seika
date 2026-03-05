@@ -368,6 +368,7 @@ def _load_feature_flags() -> dict[str, object]:
         "youtube_feed_enabled": env_bool("YOUTUBE_FEED_ENABLED", False),
         "apple_newsroom_feed_enabled": env_bool("APPLE_NEWSROOM_FEED_ENABLED", False),
         "white_house_feed_enabled": env_bool("WHITE_HOUSE_FEED_ENABLED", False),
+        "openai_release_feed_enabled": env_bool("OPENAI_RELEASE_FEED_ENABLED", False),
     }
 
 
@@ -465,6 +466,7 @@ class SeikaConfig:
     youtube_feed_enabled: bool
     apple_newsroom_feed_enabled: bool
     white_house_feed_enabled: bool
+    openai_release_feed_enabled: bool
     prompt_safety_log_suspicious_inputs: bool
     prompt_safety_log_snippet_chars: int
     prompt_injection_extra_keywords: tuple[str, ...]
@@ -569,6 +571,7 @@ def load_config() -> SeikaConfig:
         youtube_feed_enabled=feature_flags["youtube_feed_enabled"],  # type: ignore[arg-type]
         apple_newsroom_feed_enabled=feature_flags["apple_newsroom_feed_enabled"],  # type: ignore[arg-type]
         white_house_feed_enabled=feature_flags["white_house_feed_enabled"],  # type: ignore[arg-type]
+        openai_release_feed_enabled=feature_flags["openai_release_feed_enabled"],  # type: ignore[arg-type]
         prompt_safety_log_suspicious_inputs=prompt_safety_config["prompt_safety_log_suspicious_inputs"],  # type: ignore[arg-type]
         prompt_safety_log_snippet_chars=prompt_safety_config["prompt_safety_log_snippet_chars"],  # type: ignore[arg-type]
         prompt_injection_extra_keywords=prompt_safety_config["prompt_injection_extra_keywords"],  # type: ignore[arg-type]

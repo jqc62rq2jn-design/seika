@@ -86,6 +86,7 @@ def make_config(**overrides) -> SeikaConfig:
         "youtube_feed_enabled": False,
         "apple_newsroom_feed_enabled": False,
         "white_house_feed_enabled": False,
+        "openai_release_feed_enabled": False,
         "prompt_safety_log_suspicious_inputs": True,
         "prompt_safety_log_snippet_chars": 80,
         "prompt_injection_extra_keywords": (),
