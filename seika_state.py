@@ -62,6 +62,7 @@ def create_runtime_state(config: SeikaConfig) -> RuntimeState:
             "youtube_feed": False,
             "apple_newsroom_feed": False,
             "white_house_feed": False,
+            "openai_release_feed": False,
         },
         generation_locks=defaultdict(asyncio.Lock),
         starter_loop_task=None,
