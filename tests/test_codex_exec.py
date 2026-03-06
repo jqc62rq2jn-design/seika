@@ -484,3 +484,27 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
                 "[handoff] 実行時間が上限の2/3に達したため、残タスク整理モードへ移行します。",
                 progress_messages,
             )
+
+    async def test_run_codex_exec_fd_exhaustion_returns_controlled_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+            config = CodexExecConfig(
+                workspace="/tmp/workspace",
+                sandbox="read-only",
+                model="",
+                timeout_seconds=30,
+                max_reply_chars=1800,
+                thread_state_path=str(thread_state_path),
+            )
+
+            with patch("codex_exec._run_codex_phase", side_effect=OSError(24, "Too many open files")):
+                result = await run_codex_exec(
+                    prompt="anything",
+                    config=config,
+                    thread_key="channel:123",
+                )
+
+            self.assertFalse(result.ok)
+            self.assertFalse(result.timed_out)
+            self.assertEqual(result.return_code, 1)
+            self.assertIn("Too many open files", result.final_message)

@@ -3,8 +3,10 @@ from __future__ import annotations
 import sqlite3
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Iterator
 
 
 @dataclass(frozen=True)
@@ -28,22 +30,51 @@ class CodexJobEnqueueResult:
 
 class CodexJobQueue:
     def __init__(self, db_path: str) -> None:
-        self._path = Path(db_path).expanduser()
+        raw_path = Path(db_path).expanduser()
+        if raw_path.is_absolute():
+            self._path = raw_path
+        else:
+            # Resolve once at initialization so runtime chdir does not break DB access.
+            self._path = (Path.cwd() / raw_path).resolve()
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
+        max_attempts = 3
+        last_error: sqlite3.OperationalError | None = None
+        for attempt in range(1, max_attempts + 1):
+            try:
+                conn = sqlite3.connect(str(self._path), timeout=5.0)
+                conn.row_factory = sqlite3.Row
+                return conn
+            except sqlite3.OperationalError as exc:
+                last_error = exc
+                # 親ディレクトリ再作成直後や一時的なFD逼迫でopenに失敗することがあるため再試行する。
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                if attempt < max_attempts:
+                    time.sleep(0.05 * attempt)
+                    continue
+                break
+        if last_error is not None:
+            raise last_error
+        raise sqlite3.OperationalError("failed to open codex job queue database")
+
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        conn = self._connect()
         try:
-            conn = sqlite3.connect(str(self._path), timeout=5.0)
-        except sqlite3.OperationalError:
-            # まれに親ディレクトリ再作成直後のタイミングで open 失敗するため一度だけ再試行する。
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(str(self._path), timeout=5.0)
-        conn.row_factory = sqlite3.Row
-        return conn
+            yield conn
+            if conn.in_transaction:
+                conn.commit()
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def _init_db(self) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS codex_jobs (
@@ -115,7 +146,7 @@ class CodexJobQueue:
     ) -> CodexJobEnqueueResult:
         now = time.time()
         job_id = uuid.uuid4().hex[:12]
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.isolation_level = None
             conn.execute("BEGIN IMMEDIATE")
             try:
@@ -171,7 +202,7 @@ class CodexJobQueue:
     def claim_next(self, *, worker_id: str, stale_after_seconds: int) -> CodexJob | None:
         now = time.time()
         stale_before = now - max(1, stale_after_seconds)
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.isolation_level = None
             conn.execute("BEGIN IMMEDIATE")
             try:
@@ -254,7 +285,7 @@ class CodexJobQueue:
                 raise
 
     def touch_running(self, *, job_id: str, worker_id: str) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 UPDATE codex_jobs
@@ -267,14 +298,14 @@ class CodexJobQueue:
             )
 
     def complete(self, *, job_id: str, worker_id: str) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 "DELETE FROM codex_jobs WHERE job_id = ? AND worker_id = ?",
                 (job_id, worker_id),
             )
 
     def requeue(self, *, job_id: str, worker_id: str, error_text: str) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             deleted = conn.execute(
                 """
                 DELETE FROM codex_jobs
@@ -300,7 +331,7 @@ class CodexJobQueue:
             )
 
     def try_mark_final_report_sent(self, *, job_id: str) -> bool:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute(
                 """
                 UPDATE codex_jobs
@@ -313,7 +344,7 @@ class CodexJobQueue:
             return conn.total_changes > 0
 
     def has_final_report_sent(self, *, job_id: str) -> bool:
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 """
                 SELECT final_report_sent_at
@@ -335,7 +366,7 @@ class CodexJobQueue:
         normalized = (thread_key or "").strip()
         if not normalized:
             return []
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.isolation_level = None
             conn.execute("BEGIN IMMEDIATE")
             try:
@@ -360,7 +391,7 @@ class CodexJobQueue:
         normalized = (thread_key or "").strip()
         if not normalized:
             return 0
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 "SELECT COUNT(*) AS count FROM codex_jobs WHERE status = 'queued' AND thread_key = ?",
                 (normalized,),
