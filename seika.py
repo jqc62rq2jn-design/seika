@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import errno
 import logging
 import signal
 import subprocess
@@ -275,6 +276,28 @@ async def _codex_inflight_clear(*, thread_key: str, task: asyncio.Task) -> None:
             return
         if existing.task is task:
             codex_inflight_by_thread.pop(thread_key, None)
+
+
+def _is_fd_exhaustion_error(exc: BaseException) -> bool:
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, OSError) and current.errno == errno.EMFILE:
+            return True
+        if "Too many open files" in str(current):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+async def _safe_codex_queue_call(label: str, fn, /, **kwargs) -> bool:
+    try:
+        await asyncio.to_thread(fn, **kwargs)
+        return True
+    except Exception:
+        logger.exception("[codex_worker] %s failed", label)
+        return False
 
 
 async def _codex_inflight_get(*, thread_key: str) -> _CodexInflight | None:
@@ -653,7 +676,8 @@ async def _codex_worker_loop() -> None:
                 keepalive_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await keepalive_task
-            await asyncio.to_thread(
+            await _safe_codex_queue_call(
+                "complete",
                 codex_job_queue.complete,
                 job_id=job.job_id,
                 worker_id=codex_worker_id,
@@ -661,15 +685,28 @@ async def _codex_worker_loop() -> None:
         except Exception as exc:
             logger.exception("[codex_worker] failed job_id=%s", job.job_id)
             error_text = str(exc) or type(exc).__name__
-            if job.attempts >= codex_worker_max_attempts:
+            if _is_fd_exhaustion_error(exc):
+                await _fail_captured_codex_job(
+                    job,
+                    error_text="Too many open files",
+                )
+                await _safe_codex_queue_call(
+                    "complete_after_fd_exhaustion",
+                    codex_job_queue.complete,
+                    job_id=job.job_id,
+                    worker_id=codex_worker_id,
+                )
+            elif job.attempts >= codex_worker_max_attempts:
                 await _fail_captured_codex_job(job, error_text=error_text)
-                await asyncio.to_thread(
+                await _safe_codex_queue_call(
+                    "complete_after_failure",
                     codex_job_queue.complete,
                     job_id=job.job_id,
                     worker_id=codex_worker_id,
                 )
             else:
-                await asyncio.to_thread(
+                await _safe_codex_queue_call(
+                    "requeue",
                     codex_job_queue.requeue,
                     job_id=job.job_id,
                     worker_id=codex_worker_id,
@@ -684,7 +721,8 @@ async def _codex_worker_loop() -> None:
 async def _codex_worker_keepalive(job_id: str) -> None:
     while True:
         await asyncio.sleep(max(5, codex_worker_poll_seconds))
-        await asyncio.to_thread(
+        await _safe_codex_queue_call(
+            "keepalive_touch_running",
             codex_job_queue.touch_running,
             job_id=job_id,
             worker_id=codex_worker_id,
@@ -1251,6 +1289,11 @@ async def shutdown() -> None:
                 await worker_task
             except asyncio.CancelledError:
                 pass
+        except Exception:
+            logger.exception("[codex_worker] drain failed; cancelling task")
+            worker_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await worker_task
         finally:
             codex_worker_draining = False
     if leader_controller.is_leader:
