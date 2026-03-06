@@ -16,6 +16,7 @@ class PixivFeedService:
         self.monitor: PixivFeedMonitor | None = None
         self.state_store: JsonStateStore | None = None
         self.monitor_lock: PixivFeedMonitorLock | None = None
+        self.last_error = ""
 
     async def start(self) -> None:
         if not self.enabled:
@@ -42,12 +43,14 @@ class PixivFeedService:
             )
             await self.monitor.start_once()
             self.started = True
+            self.last_error = ""
             self.logger.info(
                 "[pixiv_feed] monitor started users=%s interval=%ss",
                 ",".join(config.target_user_ids),
                 config.interval_seconds,
             )
-        except (Exception, SystemExit):
+        except (Exception, SystemExit) as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
             self.logger.exception("[pixiv_feed] failed to start")
             await self.stop()
             raise
@@ -77,3 +80,6 @@ class PixivFeedService:
                 self.logger.exception("[pixiv_feed] lock release failed")
 
         self.started = False
+
+    def last_status_error(self) -> str:
+        return self.last_error

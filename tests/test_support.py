@@ -60,7 +60,7 @@ def make_config(**overrides) -> SeikaConfig:
         "codex_exec_enabled": True,
         "codex_exec_workspace": "/Users/tamakuwa/seika",
         "codex_exec_sandbox": "read-only",
-        "codex_exec_model": "",
+        "codex_exec_model": "gpt-5.4",
         "codex_exec_timeout_seconds": 300,
         "codex_exec_max_prompt_chars": 1200,
         "codex_exec_max_reply_chars": 1800,

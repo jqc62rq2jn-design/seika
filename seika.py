@@ -38,6 +38,7 @@ from interaction_response_utils import send_followup_with_channel_fallback
 from seika_env import load_config
 from seika_env import env_int
 from seika_env import first_env
+from seika_optional_service_startup import start_optional_service
 from seika_status import RuntimeGitState
 from seika_state import create_runtime_state
 from sensitive_masking import mask_sensitive_ids
@@ -241,6 +242,8 @@ codex_worker_task: asyncio.Task | None = None
 codex_worker_id = f"{instance_role}-{uuid4().hex[:8]}"
 codex_worker_draining = False
 codex_worker_inflight_job_id: str | None = None
+codex_worker_claim_failure_count = 0
+codex_worker_last_claim_error = ""
 quiet_hours_task: asyncio.Task | None = None
 shutdown_signal_task: asyncio.Task | None = None
 
@@ -374,6 +377,32 @@ def _feature_state_text(feature: str) -> str:
             return "degraded"
         if not x_feed_service.started and x_feed_service.last_status_error():
             return "error"
+    if feature == "pixiv_feed" and not pixiv_feed_service.started and pixiv_feed_service.last_status_error():
+        return "error"
+    if (
+        feature == "youtube_feed"
+        and not youtube_feed_service.started
+        and youtube_feed_service.last_status_error()
+    ):
+        return "error"
+    if (
+        feature == "apple_newsroom_feed"
+        and not apple_newsroom_feed_service.started
+        and apple_newsroom_feed_service.last_status_error()
+    ):
+        return "error"
+    if (
+        feature == "white_house_feed"
+        and not white_house_feed_service.started
+        and white_house_feed_service.last_status_error()
+    ):
+        return "error"
+    if (
+        feature == "openai_release_feed"
+        and not openai_release_feed_service.started
+        and openai_release_feed_service.last_status_error()
+    ):
+        return "error"
     return "running"
 
 
@@ -627,7 +656,8 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
 
 
 async def _codex_worker_loop() -> None:
-    global codex_worker_inflight_job_id
+    global codex_worker_claim_failure_count, codex_worker_inflight_job_id
+    global codex_worker_last_claim_error
     await client.wait_until_ready()
     while not client.is_closed():
         if not codex_worker_enabled:
@@ -644,13 +674,36 @@ async def _codex_worker_loop() -> None:
             )
         except asyncio.CancelledError:
             raise
-        except Exception:
-            logger.exception(
-                "[codex_worker] claim_next failed; retrying in %ss",
-                codex_worker_poll_seconds,
+        except Exception as exc:
+            previous_error = codex_worker_last_claim_error
+            error_text = str(exc) or type(exc).__name__
+            codex_worker_last_claim_error = f"{type(exc).__name__}: {error_text}"
+            codex_worker_claim_failure_count += 1
+            retry_seconds = min(
+                60,
+                codex_worker_poll_seconds * (2 ** min(codex_worker_claim_failure_count - 1, 5)),
             )
-            await asyncio.sleep(codex_worker_poll_seconds)
+            should_log_stack = (
+                codex_worker_last_claim_error != previous_error
+                or codex_worker_claim_failure_count in {1, 2, 4, 8, 16}
+            )
+            if should_log_stack:
+                logger.exception(
+                    "[codex_worker] claim_next failed count=%s retry_in=%ss",
+                    codex_worker_claim_failure_count,
+                    retry_seconds,
+                )
+            else:
+                logger.warning(
+                    "[codex_worker] claim_next still failing count=%s retry_in=%ss error=%s",
+                    codex_worker_claim_failure_count,
+                    retry_seconds,
+                    mask_sensitive_ids(codex_worker_last_claim_error),
+                )
+            await asyncio.sleep(retry_seconds)
             continue
+        codex_worker_claim_failure_count = 0
+        codex_worker_last_claim_error = ""
         if job is None:
             if codex_worker_draining:
                 logger.info("[codex_worker] no job during drain; exiting")
@@ -901,6 +954,8 @@ command_handlers = SeikaCommandHandlers(
         apple_newsroom_feed_lock_path=apple_newsroom_feed_lock_path,
         white_house_feed_lock_path=white_house_feed_lock_path,
         openai_release_feed_lock_path=openai_release_feed_lock_path,
+        codex_worker_claim_failures=lambda: codex_worker_claim_failure_count,
+        codex_worker_last_error=lambda: codex_worker_last_claim_error,
         seika_restart_notifier=seika_restart_notifier,
         seika_service_name=seika_service_name,
         seika_restart_delay_seconds=seika_restart_delay_seconds,
@@ -985,63 +1040,48 @@ async def _start_leader_runtime() -> None:
             await client.close()
             return
 
-    if _feature_effectively_paused("x_feed"):
-        logger.info("[x_feed] startup skipped because paused_or_quiet_hours")
-    elif not x_feed_service.started:
-        try:
-            await x_feed_service.start()
-        except Exception:
-            logger.exception("[boot] x_feed startup failed; continuing without x_feed")
-
-    if state.feature_paused.get("pixiv_feed", False):
-        logger.info("[pixiv_feed] startup skipped because paused")
-    elif not pixiv_feed_service.started:
-        try:
-            await pixiv_feed_service.start()
-        except Exception:
-            logger.exception("[boot] pixiv_feed startup failed; shutting down")
-            await client.close()
-            return
-
-    if state.feature_paused.get("youtube_feed", False):
-        logger.info("[youtube_feed] startup skipped because paused")
-    elif not youtube_feed_service.started:
-        try:
-            await youtube_feed_service.start()
-        except Exception:
-            logger.exception("[boot] youtube_feed startup failed; shutting down")
-            await client.close()
-            return
-
-    if state.feature_paused.get("apple_newsroom_feed", False):
-        logger.info("[apple_newsroom_feed] startup skipped because paused")
-    elif not apple_newsroom_feed_service.started:
-        try:
-            await apple_newsroom_feed_service.start()
-        except Exception:
-            logger.exception("[boot] apple_newsroom_feed startup failed; shutting down")
-            await client.close()
-            return
-
-    if state.feature_paused.get("white_house_feed", False):
-        logger.info("[white_house_feed] startup skipped because paused")
-    elif not white_house_feed_service.started:
-        try:
-            await white_house_feed_service.start()
-        except Exception:
-            logger.exception("[boot] white_house_feed startup failed; shutting down")
-            await client.close()
-            return
-
-    if state.feature_paused.get("openai_release_feed", False):
-        logger.info("[openai_release_feed] startup skipped because paused")
-    elif not openai_release_feed_service.started:
-        try:
-            await openai_release_feed_service.start()
-        except Exception:
-            logger.exception("[boot] openai_release_feed startup failed; shutting down")
-            await client.close()
-            return
+    await start_optional_service(
+        feature_name="x_feed",
+        paused=_feature_effectively_paused("x_feed"),
+        pause_reason="paused_or_quiet_hours",
+        service=x_feed_service,
+        logger=logger,
+    )
+    await start_optional_service(
+        feature_name="pixiv_feed",
+        paused=state.feature_paused.get("pixiv_feed", False),
+        pause_reason="paused",
+        service=pixiv_feed_service,
+        logger=logger,
+    )
+    await start_optional_service(
+        feature_name="youtube_feed",
+        paused=state.feature_paused.get("youtube_feed", False),
+        pause_reason="paused",
+        service=youtube_feed_service,
+        logger=logger,
+    )
+    await start_optional_service(
+        feature_name="apple_newsroom_feed",
+        paused=state.feature_paused.get("apple_newsroom_feed", False),
+        pause_reason="paused",
+        service=apple_newsroom_feed_service,
+        logger=logger,
+    )
+    await start_optional_service(
+        feature_name="white_house_feed",
+        paused=state.feature_paused.get("white_house_feed", False),
+        pause_reason="paused",
+        service=white_house_feed_service,
+        logger=logger,
+    )
+    await start_optional_service(
+        feature_name="openai_release_feed",
+        paused=state.feature_paused.get("openai_release_feed", False),
+        pause_reason="paused",
+        service=openai_release_feed_service,
+        logger=logger,
+    )
 
 
 async def _leader_probe_loop() -> None:

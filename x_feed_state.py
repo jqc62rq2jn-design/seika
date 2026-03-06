@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from json_state_backup import backup_corrupt_json_file
+
 
 @dataclass
 class Tweet:
@@ -39,8 +41,7 @@ class JsonStateStore:
             loaded.setdefault("accounts", {})
             return loaded
         except json.JSONDecodeError:
-            backup = self.path.with_suffix(self.path.suffix + ".broken")
-            self.path.replace(backup)
+            backup = backup_corrupt_json_file(self.path)
             logging.warning("state ファイルが壊れていたため %s に退避しました。", backup)
             return self._default_state()
 

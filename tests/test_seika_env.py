@@ -19,6 +19,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.operator_user_ids, {743527170604924939})
         self.assertTrue(config.codex_exec_enabled)
         self.assertEqual(config.codex_exec_sandbox, "read-only")
+        self.assertEqual(config.codex_exec_model, "gpt-5.4")
         self.assertEqual(config.codex_exec_output_mode, "stream")
         self.assertTrue(config.codex_exec_public)
         self.assertEqual(config.codex_exec_thread_state_path, "data/codex_exec_threads.json")

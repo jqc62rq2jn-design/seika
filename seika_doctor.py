@@ -10,6 +10,10 @@ from typing import Callable
 from features.common import BOT_REPLY_WINDOW_SECONDS
 from features.common import summarize_bot_behavior_metrics
 from seika_env import first_env
+from seika_status import detect_apple_newsroom_feed_lock_state
+from seika_status import detect_openai_release_feed_lock_state
+from seika_status import detect_pixiv_feed_lock_state
+from seika_status import detect_white_house_feed_lock_state
 from seika_status import detect_x_feed_lock_state
 from seika_status import detect_youtube_feed_lock_state
 
@@ -50,6 +54,13 @@ def generate_doctor_checks(
     config,
     *,
     x_feed_started: bool,
+    pixiv_feed_started: bool = False,
+    youtube_feed_started: bool = False,
+    apple_newsroom_feed_started: bool = False,
+    white_house_feed_started: bool = False,
+    openai_release_feed_started: bool = False,
+    codex_worker_claim_failures: int = 0,
+    codex_worker_last_error: str = "",
     state=None,
     which: Callable[[str], str | None] = shutil.which,
     run_command: Callable[[list[str], int], tuple[int, str, str]] = _run_command,
@@ -106,6 +117,9 @@ def generate_doctor_checks(
             sandbox_level = "WARN"
             sandbox_detail += " (danger-full-access is explicitly enabled)"
         checks.append(DoctorCheck(sandbox_level, "codex.sandbox", sandbox_detail))
+        checks.append(
+            DoctorCheck("OK", "codex.model", f"model={getattr(config, 'codex_exec_model', '')}")
+        )
         codex_bin = which("codex")
         if not codex_bin:
             checks.append(DoctorCheck("ERROR", "codex.binary", "`codex` command not found"))
@@ -120,6 +134,19 @@ def generate_doctor_checks(
                     checks.append(DoctorCheck("WARN", "codex.login", detail))
             except Exception as exc:
                 checks.append(DoctorCheck("WARN", "codex.login", f"failed to run status: {exc}"))
+        if codex_worker_claim_failures > 0:
+            checks.append(
+                DoctorCheck(
+                    "WARN",
+                    "codex.worker_queue",
+                    (
+                        f"claim_failures={codex_worker_claim_failures} "
+                        f"last_error={codex_worker_last_error or '-'}"
+                    ),
+                )
+            )
+        else:
+            checks.append(DoctorCheck("OK", "codex.worker_queue", "claim_failures=0"))
     else:
         checks.append(DoctorCheck("OK", "codex.enabled", "codex execution is disabled"))
 
@@ -145,12 +172,64 @@ def generate_doctor_checks(
     else:
         checks.append(DoctorCheck("OK", "x_feed.enabled", "x_feed is disabled"))
 
-    if bool(getattr(config, "youtube_feed_enabled", False)):
-        lock_path = Path(first_env("YOUTUBE_FEED_LOCK_PATH", default="data/.youtube_feed.lock"))
-        lock_state = detect_youtube_feed_lock_state(lock_path)
-        checks.append(DoctorCheck("OK", "youtube_feed.lock", f"{lock_state} path={lock_path}"))
-    else:
-        checks.append(DoctorCheck("OK", "youtube_feed.enabled", "youtube_feed is disabled"))
+    feed_runtime_specs = (
+        (
+            "pixiv_feed",
+            bool(getattr(config, "pixiv_feed_enabled", False)),
+            pixiv_feed_started,
+            "PIXIV_FEED_LOCK_PATH",
+            "data/.pixiv_feed.lock",
+            detect_pixiv_feed_lock_state,
+        ),
+        (
+            "youtube_feed",
+            bool(getattr(config, "youtube_feed_enabled", False)),
+            youtube_feed_started,
+            "YOUTUBE_FEED_LOCK_PATH",
+            "data/.youtube_feed.lock",
+            detect_youtube_feed_lock_state,
+        ),
+        (
+            "apple_newsroom_feed",
+            bool(getattr(config, "apple_newsroom_feed_enabled", False)),
+            apple_newsroom_feed_started,
+            "APPLE_NEWSROOM_FEED_LOCK_PATH",
+            "data/.apple_newsroom_feed.lock",
+            detect_apple_newsroom_feed_lock_state,
+        ),
+        (
+            "white_house_feed",
+            bool(getattr(config, "white_house_feed_enabled", False)),
+            white_house_feed_started,
+            "WHITE_HOUSE_FEED_LOCK_PATH",
+            "data/.white_house_feed.lock",
+            detect_white_house_feed_lock_state,
+        ),
+        (
+            "openai_release_feed",
+            bool(getattr(config, "openai_release_feed_enabled", False)),
+            openai_release_feed_started,
+            "OPENAI_RELEASE_FEED_LOCK_PATH",
+            "data/.openai_release_feed.lock",
+            detect_openai_release_feed_lock_state,
+        ),
+    )
+    for name, enabled, started, env_name, default_path, detector in feed_runtime_specs:
+        if not enabled:
+            checks.append(DoctorCheck("OK", f"{name}.enabled", f"{name} is disabled"))
+            continue
+        lock_path = Path(first_env(env_name, default=default_path))
+        lock_state = detector(lock_path)
+        level = "OK"
+        if not started or lock_state.startswith("stale("):
+            level = "WARN"
+        checks.append(
+            DoctorCheck(
+                level,
+                f"{name}.runtime",
+                f"started={started} lock={lock_state} path={lock_path}",
+            )
+        )
 
     thread_state_dir = Path(config.codex_exec_thread_state_path).expanduser().parent
     if _ensure_dir_writable(thread_state_dir):
