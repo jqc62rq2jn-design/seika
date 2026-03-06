@@ -75,7 +75,7 @@ class MonitorConfig:
 
     @classmethod
     def from_env(cls) -> "MonitorConfig":
-        load_dotenv(override=True)
+        load_dotenv()
 
         discord_token = first_env("JOIN_TOKEN", "TOKEN")
         if not discord_token:

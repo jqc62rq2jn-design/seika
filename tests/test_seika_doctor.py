@@ -17,7 +17,13 @@ class SeikaDoctorTests(unittest.TestCase):
             target_channel_ids={123},
             codex_exec_enabled=True,
             codex_exec_sandbox="read-only",
+            codex_exec_model="gpt-5.4",
             x_feed_enabled=True,
+            pixiv_feed_enabled=True,
+            youtube_feed_enabled=True,
+            apple_newsroom_feed_enabled=True,
+            white_house_feed_enabled=True,
+            openai_release_feed_enabled=True,
             codex_exec_thread_state_path=str(Path(tmp_dir) / "data" / "threads.json"),
             usage_file=str(Path(tmp_dir) / "data" / "reply_usage.json"),
         )
@@ -36,6 +42,7 @@ class SeikaDoctorTests(unittest.TestCase):
             )
         by_name = {check.name: check for check in checks}
         self.assertEqual(by_name["codex.binary"].level, "ERROR")
+        self.assertIn("codex.model", by_name)
 
     def test_generate_doctor_checks_reports_codex_login_warn(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -103,3 +110,48 @@ class SeikaDoctorTests(unittest.TestCase):
         by_name = {check.name: check for check in checks}
         self.assertEqual(by_name["codex.sandbox"].level, "WARN")
         self.assertIn("danger-full-access", by_name["codex.sandbox"].detail)
+
+    def test_generate_doctor_checks_warns_when_enabled_feed_is_not_started(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = self._config(tmp_dir)
+
+            checks = generate_doctor_checks(
+                config,
+                x_feed_started=False,
+                pixiv_feed_started=False,
+                youtube_feed_started=False,
+                apple_newsroom_feed_started=False,
+                white_house_feed_started=False,
+                openai_release_feed_started=False,
+                which=lambda _: "/usr/bin/codex",
+                run_command=lambda _cmd, _timeout: (0, "ok", ""),
+            )
+
+        by_name = {check.name: check for check in checks}
+        self.assertEqual(by_name["pixiv_feed.runtime"].level, "WARN")
+        self.assertEqual(by_name["youtube_feed.runtime"].level, "WARN")
+        self.assertEqual(by_name["apple_newsroom_feed.runtime"].level, "WARN")
+        self.assertEqual(by_name["white_house_feed.runtime"].level, "WARN")
+        self.assertEqual(by_name["openai_release_feed.runtime"].level, "WARN")
+
+    def test_generate_doctor_checks_warns_when_codex_worker_queue_is_degraded(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = self._config(tmp_dir)
+
+            checks = generate_doctor_checks(
+                config,
+                x_feed_started=True,
+                pixiv_feed_started=True,
+                youtube_feed_started=True,
+                apple_newsroom_feed_started=True,
+                white_house_feed_started=True,
+                openai_release_feed_started=True,
+                codex_worker_claim_failures=3,
+                codex_worker_last_error="OperationalError: database is locked",
+                which=lambda _: "/usr/bin/codex",
+                run_command=lambda _cmd, _timeout: (0, "ok", ""),
+            )
+
+        by_name = {check.name: check for check in checks}
+        self.assertEqual(by_name["codex.worker_queue"].level, "WARN")
+        self.assertIn("claim_failures=3", by_name["codex.worker_queue"].detail)

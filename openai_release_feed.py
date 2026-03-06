@@ -16,6 +16,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+from json_state_backup import backup_corrupt_json_file
+
 try:
     import discord
 except ModuleNotFoundError as exc:
@@ -34,6 +36,8 @@ except ModuleNotFoundError as exc:
 OPENAI_RELEASE_DEFAULT_FEED_URL = "https://openai.com/sitemap.xml/release/"
 DISCORD_MESSAGE_MAX_LENGTH = 2000
 RELEASE_INDEX_PATH_RE = re.compile(r"/research/index/release/?$")
+NON_ARTICLE_PATH_RE = re.compile(r"^/(?:[a-z]{2}(?:-[A-Z]{2})?/)?(?:research/index|research/index/release|news/research)/?$")
+FALLBACK_PUBLISHED_AT = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def clean_env(raw: str | None) -> str:
@@ -75,7 +79,7 @@ def env_bool(name: str, default: bool) -> bool:
 def parse_datetime(raw: str) -> datetime:
     value = (raw or "").strip()
     if not value:
-        return datetime.now(timezone.utc)
+        return FALLBACK_PUBLISHED_AT
     normalized = value.replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(normalized)
@@ -83,12 +87,25 @@ def parse_datetime(raw: str) -> datetime:
             return dt.replace(tzinfo=timezone.utc)
         return dt
     except ValueError:
-        return datetime.now(timezone.utc)
+        return FALLBACK_PUBLISHED_AT
 
 
 def is_release_index_url(url: str) -> bool:
     path = (urlparse(url).path or "").rstrip("/")
     return bool(RELEASE_INDEX_PATH_RE.search(path))
+
+
+def is_release_article_url(url: str) -> bool:
+    parsed = urlparse(url)
+    path = (parsed.path or "").rstrip("/")
+    if not path:
+        return False
+    if is_release_index_url(url):
+        return False
+    if NON_ARTICLE_PATH_RE.match(path):
+        return False
+    last_segment = path.rsplit("/", 1)[-1]
+    return last_segment not in {"index", "research", "release"}
 
 
 @dataclass
@@ -108,7 +125,7 @@ class MonitorConfig:
 
     @classmethod
     def from_env(cls) -> "MonitorConfig":
-        load_dotenv(override=True)
+        load_dotenv()
 
         notify_channel_raw = first_env(
             "OPENAI_RELEASE_FEED_CHANNEL_ID",
@@ -192,7 +209,7 @@ def parse_sitemap_entries(xml_text: str, *, limit: int) -> list[OpenAIReleaseEnt
         loc = (node.findtext("sm:loc", default="", namespaces=ns) or "").strip()
         if not loc:
             loc = (node.findtext("loc") or "").strip()
-        if not loc or is_release_index_url(loc):
+        if not loc or not is_release_article_url(loc):
             continue
 
         lastmod_raw = (node.findtext("sm:lastmod", default="", namespaces=ns) or "").strip()
@@ -245,8 +262,7 @@ class JsonStateStore:
             loaded.setdefault("notified_ids", [])
             return loaded
         except json.JSONDecodeError:
-            backup = self.path.with_suffix(self.path.suffix + ".broken")
-            self.path.replace(backup)
+            backup = backup_corrupt_json_file(self.path)
             logging.warning("state ファイルが壊れていたため %s に退避しました。", backup)
             return self._default_state()
 

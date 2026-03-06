@@ -21,6 +21,7 @@ class AppleNewsroomFeedService:
         self.monitor: AppleNewsroomFeedMonitor | None = None
         self.state_store: JsonStateStore | None = None
         self.monitor_lock: AppleNewsroomFeedMonitorLock | None = None
+        self.last_error = ""
 
     async def start(self) -> None:
         if not self.enabled:
@@ -43,12 +44,14 @@ class AppleNewsroomFeedService:
             )
             await self.monitor.start_once()
             self.started = True
+            self.last_error = ""
             self.logger.info(
                 "[apple_newsroom_feed] monitor started feed=%s interval=%ss",
                 config.feed_url,
                 config.interval_seconds,
             )
-        except (Exception, SystemExit):
+        except (Exception, SystemExit) as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
             self.logger.exception("[apple_newsroom_feed] failed to start")
             await self.stop()
             raise
@@ -78,3 +81,6 @@ class AppleNewsroomFeedService:
                 self.logger.exception("[apple_newsroom_feed] lock release failed")
 
         self.started = False
+
+    def last_status_error(self) -> str:
+        return self.last_error

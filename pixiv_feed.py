@@ -13,6 +13,8 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from json_state_backup import backup_corrupt_json_file
+
 try:
     import discord
 except ModuleNotFoundError as exc:
@@ -30,6 +32,7 @@ except ModuleNotFoundError as exc:
 
 DISCORD_MESSAGE_MAX_LENGTH = 2000
 PIXIV_BASE_URL = "https://www.pixiv.net"
+FALLBACK_PUBLISHED_AT = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def clean_env(raw: str | None) -> str:
@@ -141,7 +144,7 @@ class MonitorConfig:
 
     @classmethod
     def from_env(cls) -> "MonitorConfig":
-        load_dotenv(override=True)
+        load_dotenv()
 
         notify_channel_raw = first_env(
             "PIXIV_FEED_CHANNEL_ID",
@@ -210,8 +213,7 @@ class JsonStateStore:
             loaded.setdefault("users", {})
             return loaded
         except json.JSONDecodeError:
-            backup = self.path.with_suffix(self.path.suffix + ".broken")
-            self.path.replace(backup)
+            backup = backup_corrupt_json_file(self.path)
             logging.warning("state ファイルが壊れていたため %s に退避しました。", backup)
             return self._default_state()
 
@@ -333,14 +335,14 @@ class PixivClient:
     @staticmethod
     def _parse_datetime_static(raw: str) -> datetime:
         if not raw:
-            return datetime.now(timezone.utc)
+            return FALLBACK_PUBLISHED_AT
         try:
             dt = datetime.fromisoformat(raw)
             if dt.tzinfo is None:
                 return dt.replace(tzinfo=timezone.utc)
             return dt
         except ValueError:
-            return datetime.now(timezone.utc)
+            return FALLBACK_PUBLISHED_AT
 
 
 class PixivFeedMonitor:
