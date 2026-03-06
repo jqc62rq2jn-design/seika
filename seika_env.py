@@ -8,6 +8,8 @@ from typing import Optional
 from dotenv import load_dotenv
 from seika_runtime_policy import parse_quiet_hours_spec
 
+DEFAULT_SEIKA_CODEX_EXEC_MODEL = "gpt-5.4"
+
 
 def _clean_env(raw: Optional[str]) -> str:
     if raw is None:
@@ -174,7 +176,10 @@ def _load_codex_config() -> dict[str, object]:
         "codex_exec_enabled": env_bool("SEIKA_CODEX_EXEC_ENABLED", True),
         "codex_exec_workspace": first_env("SEIKA_CODEX_EXEC_WORKSPACE", default=os.getcwd()),
         "codex_exec_sandbox": codex_exec_sandbox,
-        "codex_exec_model": first_env("SEIKA_CODEX_EXEC_MODEL"),
+        "codex_exec_model": first_env(
+            "SEIKA_CODEX_EXEC_MODEL",
+            default=DEFAULT_SEIKA_CODEX_EXEC_MODEL,
+        ),
         "codex_exec_timeout_seconds": env_int("SEIKA_CODEX_EXEC_TIMEOUT_SECONDS", 300, minimum=10),
         "codex_exec_max_prompt_chars": env_int(
             "SEIKA_CODEX_EXEC_MAX_PROMPT_CHARS",

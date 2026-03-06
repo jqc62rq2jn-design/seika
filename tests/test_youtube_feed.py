@@ -67,6 +67,24 @@ class YouTubeFeedParsingTests(unittest.TestCase):
         self.assertEqual(videos[0].video_id, "new456")
         self.assertEqual(videos[0].url, "https://www.youtube.com/watch?v=new456")
 
+    def test_parse_feed_videos_treats_invalid_published_as_oldest(self) -> None:
+        xml_text = """
+        <feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+          <entry>
+            <yt:videoId>old123</yt:videoId>
+            <title>older</title>
+            <published>invalid-date</published>
+          </entry>
+          <entry>
+            <yt:videoId>new456</yt:videoId>
+            <title>newer</title>
+            <published>2025-01-02T00:00:00+00:00</published>
+          </entry>
+        </feed>
+        """
+        videos = parse_feed_videos(xml_text, channel_id="UCabcdefghijklmnopqrstuv", limit=2)
+        self.assertEqual([video.video_id for video in videos], ["new456", "old123"])
+
     def test_is_stream_target_source_detects_streams_path(self) -> None:
         self.assertTrue(is_stream_target_source("https://www.youtube.com/@TodorokiHajime/streams"))
         self.assertTrue(is_stream_target_source("https://www.youtube.com/channel/UCx/live"))
@@ -179,3 +197,15 @@ class YouTubeFeedStateTests(unittest.TestCase):
             store.add_notified("UCabcdefghijklmnopqrstuv", "c")
             channel = store.ensure_channel("UCabcdefghijklmnopqrstuv")
             self.assertEqual(channel["notified_ids"], ["b", "c"])
+
+    def test_state_store_moves_corrupt_json_to_timestamped_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "youtube_state.json"
+            state_path.write_text("{broken", encoding="utf-8")
+
+            store = JsonStateStore(state_path, max_notified_ids=2)
+
+            channel = store.ensure_channel("UCabcdefghijklmnopqrstuv")
+            self.assertEqual(channel["notified_ids"], [])
+            backups = sorted(Path(tmp_dir).glob("youtube_state.json.broken.*"))
+            self.assertEqual(len(backups), 1)

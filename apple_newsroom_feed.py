@@ -14,6 +14,8 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from json_state_backup import backup_corrupt_json_file
+
 try:
     import discord
 except ModuleNotFoundError as exc:
@@ -31,6 +33,7 @@ except ModuleNotFoundError as exc:
 
 APPLE_NEWSROOM_DEFAULT_FEED_URL = "https://www.apple.com/jp/newsroom/rss-feed.rss"
 DISCORD_MESSAGE_MAX_LENGTH = 2000
+FALLBACK_PUBLISHED_AT = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def clean_env(raw: str | None) -> str:
@@ -72,7 +75,7 @@ def env_bool(name: str, default: bool) -> bool:
 def parse_datetime(raw: str) -> datetime:
     value = (raw or "").strip()
     if not value:
-        return datetime.now(timezone.utc)
+        return FALLBACK_PUBLISHED_AT
     normalized = value.replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(normalized)
@@ -80,7 +83,7 @@ def parse_datetime(raw: str) -> datetime:
             return dt.replace(tzinfo=timezone.utc)
         return dt
     except ValueError:
-        return datetime.now(timezone.utc)
+        return FALLBACK_PUBLISHED_AT
 
 
 def clean_text(value: str) -> str:
@@ -114,7 +117,7 @@ class MonitorConfig:
 
     @classmethod
     def from_env(cls) -> "MonitorConfig":
-        load_dotenv(override=True)
+        load_dotenv()
 
         notify_channel_raw = first_env(
             "APPLE_NEWSROOM_FEED_CHANNEL_ID",
@@ -266,8 +269,7 @@ class JsonStateStore:
             loaded.setdefault("notified_ids", [])
             return loaded
         except json.JSONDecodeError:
-            backup = self.path.with_suffix(self.path.suffix + ".broken")
-            self.path.replace(backup)
+            backup = backup_corrupt_json_file(self.path)
             logging.warning("state ファイルが壊れていたため %s に退避しました。", backup)
             return self._default_state()
 

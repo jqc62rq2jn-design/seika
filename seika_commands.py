@@ -77,6 +77,8 @@ class SeikaCommandDeps:
     apple_newsroom_feed_lock_path: Path
     white_house_feed_lock_path: Path
     openai_release_feed_lock_path: Path
+    codex_worker_claim_failures: Any
+    codex_worker_last_error: Any
     seika_restart_notifier: Any
     seika_service_name: str
     seika_restart_delay_seconds: int
@@ -96,6 +98,23 @@ class SeikaCommandDeps:
 class SeikaCommandHandlers:
     def __init__(self, deps: SeikaCommandDeps) -> None:
         self.deps = deps
+
+    def _retryable_failed_feature(self, feature: FeatureName) -> bool:
+        if self.deps.state.feature_paused.get(feature, False):
+            return False
+        service_by_feature = {
+            "x_feed": self.deps.x_feed_service,
+            "pixiv_feed": self.deps.pixiv_feed_service,
+            "youtube_feed": self.deps.youtube_feed_service,
+            "apple_newsroom_feed": self.deps.apple_newsroom_feed_service,
+            "white_house_feed": self.deps.white_house_feed_service,
+            "openai_release_feed": self.deps.openai_release_feed_service,
+        }
+        service = service_by_feature.get(feature)
+        if service is None or getattr(service, "started", False):
+            return False
+        last_status_error = getattr(service, "last_status_error", None)
+        return bool(callable(last_status_error) and last_status_error())
 
     def register(self) -> None:
         seika_group = app_commands.Group(name="seika", description="seika operational commands")
@@ -262,28 +281,36 @@ class SeikaCommandHandlers:
             pixiv_feed_state=self.deps.feature_state_text("pixiv_feed"),
             pixiv_feed_started=self.deps.pixiv_feed_service.started,
             pixiv_feed_enabled=self.deps.config.pixiv_feed_enabled,
+            pixiv_feed_last_error=self.deps.pixiv_feed_service.last_status_error(),
             youtube_feed_state=self.deps.feature_state_text("youtube_feed"),
             youtube_feed_started=self.deps.youtube_feed_service.started,
             youtube_feed_enabled=self.deps.config.youtube_feed_enabled,
+            youtube_feed_last_error=self.deps.youtube_feed_service.last_status_error(),
             apple_newsroom_feed_state=self.deps.feature_state_text("apple_newsroom_feed"),
             apple_newsroom_feed_started=self.deps.apple_newsroom_feed_service.started,
             apple_newsroom_feed_enabled=self.deps.config.apple_newsroom_feed_enabled,
+            apple_newsroom_feed_last_error=self.deps.apple_newsroom_feed_service.last_status_error(),
             white_house_feed_state=self.deps.feature_state_text("white_house_feed"),
             white_house_feed_started=self.deps.white_house_feed_service.started,
             white_house_feed_enabled=self.deps.config.white_house_feed_enabled,
+            white_house_feed_last_error=self.deps.white_house_feed_service.last_status_error(),
             openai_release_feed_state=self.deps.feature_state_text("openai_release_feed"),
             openai_release_feed_started=self.deps.openai_release_feed_service.started,
             openai_release_feed_enabled=self.deps.config.openai_release_feed_enabled,
+            openai_release_feed_last_error=self.deps.openai_release_feed_service.last_status_error(),
             tokens_today=self.deps.usage_tracker.tokens_used_today(),
             token_budget=self.deps.config.join_daily_token_budget,
             operator_user_ids=self.deps.config.operator_user_ids,
             target_channel_ids=self.deps.config.target_channel_ids,
             codex_enabled=self.deps.config.codex_exec_enabled,
             codex_public=self.deps.config.codex_exec_public,
+            codex_model=self.deps.config.codex_exec_model,
             codex_sandbox=self.deps.config.codex_exec_sandbox,
             codex_timeout_seconds=self.deps.config.codex_exec_timeout_seconds,
             codex_output_mode=self.deps.config.codex_exec_output_mode,
             codex_locked_keys=await self.deps.codex_exec_locks.locked_key_count(),
+            codex_worker_claim_failures=int(self.deps.codex_worker_claim_failures()),
+            codex_worker_last_error=str(self.deps.codex_worker_last_error() or ""),
             policy_channel_count=self.deps.runtime_store.policy_channel_count(),
             runtime_git_state=runtime_git_state,
             starter_check_interval_seconds=self.deps.config.starter_check_interval_seconds,
@@ -511,13 +538,8 @@ class SeikaCommandHandlers:
             return
 
         await interaction.response.defer(ephemeral=False, thinking=True)
-        retry_failed_x_feed = (
-            feature == "x_feed"
-            and not self.deps.state.feature_paused.get(feature, False)
-            and not self.deps.x_feed_service.started
-            and bool(self.deps.x_feed_service.last_status_error())
-        )
-        if not self.deps.state.feature_paused.get(feature, False) and not retry_failed_x_feed:
+        retry_failed_feature = self._retryable_failed_feature(feature)
+        if not self.deps.state.feature_paused.get(feature, False) and not retry_failed_feature:
             await interaction.followup.send(f"{feature} は既に稼働中です。", ephemeral=False)
             return
 
@@ -549,7 +571,7 @@ class SeikaCommandHandlers:
                 ephemeral=False,
             )
             return
-        if retry_failed_x_feed:
+        if retry_failed_feature:
             await interaction.followup.send(f"{feature} の起動を再試行しました。", ephemeral=False)
             return
         await interaction.followup.send(f"{feature} を再開しました。", ephemeral=False)
@@ -594,6 +616,13 @@ class SeikaCommandHandlers:
             generate_doctor_checks,
             self.deps.config,
             x_feed_started=self.deps.x_feed_service.started,
+            pixiv_feed_started=self.deps.pixiv_feed_service.started,
+            youtube_feed_started=self.deps.youtube_feed_service.started,
+            apple_newsroom_feed_started=self.deps.apple_newsroom_feed_service.started,
+            white_house_feed_started=self.deps.white_house_feed_service.started,
+            openai_release_feed_started=self.deps.openai_release_feed_service.started,
+            codex_worker_claim_failures=int(self.deps.codex_worker_claim_failures()),
+            codex_worker_last_error=str(self.deps.codex_worker_last_error() or ""),
             state=self.deps.state,
         )
         error_count = sum(1 for check in checks if check.level == "ERROR")

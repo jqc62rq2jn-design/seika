@@ -165,7 +165,7 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 - `SEIKA_CODEX_EXEC_ALLOW_DANGER_FULL_ACCESS` (`true`/`false`, default: `false`)
   - `SEIKA_CODEX_EXEC_SANDBOX=danger-full-access` を使う場合の二段階ガードです。
   - 未設定なら runtime では `workspace-write` へ強制ダウングレードします。
-- `SEIKA_CODEX_EXEC_MODEL` (default: 空文字=Codex CLI既定モデル)
+- `SEIKA_CODEX_EXEC_MODEL` (default: `gpt-5.4`)
 - `SEIKA_CODEX_EXEC_TIMEOUT_SECONDS` (default: `300`)
 - `SEIKA_CODEX_EXEC_MAX_PROMPT_CHARS` (default: `1200`)
 - `SEIKA_CODEX_EXEC_MAX_REPLY_CHARS` (default: `1800`, max: `1900`)

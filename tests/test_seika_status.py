@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,6 +36,12 @@ class SeikaStatusTests(unittest.TestCase):
             lock_path = Path(tmp_dir) / ".x_feed.lock"
             lock_path.write_text("pid=999999\n", encoding="utf-8")
             self.assertEqual(detect_x_feed_lock_state(lock_path), "stale(pid=999999)")
+
+    def test_detect_x_feed_lock_state_reports_held_current_pid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lock_path = Path(tmp_dir) / ".x_feed.lock"
+            lock_path.write_text(f"pid={os.getpid()}\n", encoding="utf-8")
+            self.assertEqual(detect_x_feed_lock_state(lock_path), f"held(pid={os.getpid()})")
 
     def test_detect_pixiv_feed_lock_state_reports_absent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -85,28 +92,36 @@ class SeikaStatusTests(unittest.TestCase):
                 pixiv_feed_state="running",
                 pixiv_feed_started=False,
                 pixiv_feed_enabled=True,
+                pixiv_feed_last_error="RuntimeError: pixiv",
                 youtube_feed_state="running",
                 youtube_feed_started=False,
                 youtube_feed_enabled=True,
+                youtube_feed_last_error="RuntimeError: youtube",
                 apple_newsroom_feed_state="running",
                 apple_newsroom_feed_started=False,
                 apple_newsroom_feed_enabled=True,
+                apple_newsroom_feed_last_error="RuntimeError: apple",
                 white_house_feed_state="running",
                 white_house_feed_started=False,
                 white_house_feed_enabled=True,
+                white_house_feed_last_error="RuntimeError: whitehouse",
                 openai_release_feed_state="running",
                 openai_release_feed_started=False,
                 openai_release_feed_enabled=True,
+                openai_release_feed_last_error="RuntimeError: openai",
                 tokens_today=100,
                 token_budget=1200,
                 operator_user_ids={3, 1},
                 target_channel_ids={20, 10},
                 codex_enabled=True,
                 codex_public=False,
+                codex_model="gpt-5.4",
                 codex_sandbox="workspace-write",
                 codex_timeout_seconds=120,
                 codex_output_mode="final-only",
                 codex_locked_keys=2,
+                codex_worker_claim_failures=3,
+                codex_worker_last_error="OperationalError: locked",
                 policy_channel_count=1,
                 runtime_git_state=RuntimeGitState(
                     branch="master",
@@ -138,13 +153,17 @@ class SeikaStatusTests(unittest.TestCase):
             "x_feed: running (started=True, enabled=True, failures=2, consecutive_failures=1, last_error=RuntimeError: boom)",
             text,
         )
+        self.assertIn(
+            "pixiv_feed: running (started=False, enabled=True, last_error=RuntimeError: pixiv)",
+            text,
+        )
         self.assertIn("pause_state: restored=True warning=-", text)
         self.assertIn(
             "quiet_hours: tz=Asia/Tokyo active=starter rules=starter=00:00-08:00",
             text,
         )
         self.assertIn(
-            "codex: enabled=True public=False sandbox=workspace-write timeout=120s output_mode=final-only",
+            "codex: enabled=True public=False model=gpt-5.4 sandbox=workspace-write timeout=120s output_mode=final-only active_keys=2 worker_claim_failures=3 worker_last_error=OperationalError: locked",
             text,
         )
         self.assertIn("channel_policies: 1", text)
@@ -187,28 +206,36 @@ class SeikaStatusTests(unittest.TestCase):
                 pixiv_feed_state="running",
                 pixiv_feed_started=False,
                 pixiv_feed_enabled=False,
+                pixiv_feed_last_error="",
                 youtube_feed_state="running",
                 youtube_feed_started=False,
                 youtube_feed_enabled=False,
+                youtube_feed_last_error="",
                 apple_newsroom_feed_state="running",
                 apple_newsroom_feed_started=False,
                 apple_newsroom_feed_enabled=False,
+                apple_newsroom_feed_last_error="",
                 white_house_feed_state="running",
                 white_house_feed_started=False,
                 white_house_feed_enabled=False,
+                white_house_feed_last_error="",
                 openai_release_feed_state="running",
                 openai_release_feed_started=False,
                 openai_release_feed_enabled=False,
+                openai_release_feed_last_error="",
                 tokens_today=0,
                 token_budget=1200,
                 operator_user_ids={1},
                 target_channel_ids={10},
                 codex_enabled=True,
                 codex_public=True,
+                codex_model="gpt-5.4",
                 codex_sandbox="danger-full-access",
                 codex_timeout_seconds=300,
                 codex_output_mode="stream",
                 codex_locked_keys=0,
+                codex_worker_claim_failures=0,
+                codex_worker_last_error="",
                 policy_channel_count=0,
                 runtime_git_state=RuntimeGitState(
                     branch="master",
@@ -264,28 +291,36 @@ class SeikaStatusTests(unittest.TestCase):
                 pixiv_feed_state="running",
                 pixiv_feed_started=True,
                 pixiv_feed_enabled=True,
+                pixiv_feed_last_error="",
                 youtube_feed_state="running",
                 youtube_feed_started=False,
                 youtube_feed_enabled=False,
+                youtube_feed_last_error="",
                 apple_newsroom_feed_state="running",
                 apple_newsroom_feed_started=False,
                 apple_newsroom_feed_enabled=False,
+                apple_newsroom_feed_last_error="",
                 white_house_feed_state="running",
                 white_house_feed_started=False,
                 white_house_feed_enabled=False,
+                white_house_feed_last_error="",
                 openai_release_feed_state="running",
                 openai_release_feed_started=False,
                 openai_release_feed_enabled=False,
+                openai_release_feed_last_error="",
                 tokens_today=0,
                 token_budget=1200,
                 operator_user_ids={1, 2},
                 target_channel_ids={10, 20},
                 codex_enabled=True,
                 codex_public=False,
+                codex_model="gpt-5.4",
                 codex_sandbox="workspace-write",
                 codex_timeout_seconds=300,
                 codex_output_mode="stream",
                 codex_locked_keys=2,
+                codex_worker_claim_failures=0,
+                codex_worker_last_error="",
                 policy_channel_count=1,
                 runtime_git_state=RuntimeGitState(
                     branch="master",

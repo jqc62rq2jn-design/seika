@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,10 +36,15 @@ def _detect_lock_state(lock_path: Path) -> str:
     if raw.startswith("pid="):
         pid_str = raw.removeprefix("pid=").strip()
         if pid_str.isdigit():
-            proc_path = Path("/proc") / pid_str
-            if proc_path.exists():
+            try:
+                os.kill(int(pid_str), 0)
                 return f"held(pid={pid_str})"
-            return f"stale(pid={pid_str})"
+            except ProcessLookupError:
+                return f"stale(pid={pid_str})"
+            except PermissionError:
+                return f"held(pid={pid_str})"
+            except OSError:
+                return f"exists(pid={pid_str})"
     return "exists"
 
 
@@ -165,28 +171,36 @@ def build_status_lines(
     pixiv_feed_state: str,
     pixiv_feed_started: bool,
     pixiv_feed_enabled: bool,
+    pixiv_feed_last_error: str | None,
     youtube_feed_state: str,
     youtube_feed_started: bool,
     youtube_feed_enabled: bool,
+    youtube_feed_last_error: str | None,
     apple_newsroom_feed_state: str,
     apple_newsroom_feed_started: bool,
     apple_newsroom_feed_enabled: bool,
+    apple_newsroom_feed_last_error: str | None,
     white_house_feed_state: str,
     white_house_feed_started: bool,
     white_house_feed_enabled: bool,
+    white_house_feed_last_error: str | None,
     openai_release_feed_state: str,
     openai_release_feed_started: bool,
     openai_release_feed_enabled: bool,
+    openai_release_feed_last_error: str | None,
     tokens_today: int,
     token_budget: int,
     operator_user_ids: set[int],
     target_channel_ids: set[int],
     codex_enabled: bool,
     codex_public: bool,
+    codex_model: str,
     codex_sandbox: str,
     codex_timeout_seconds: int,
     codex_output_mode: str,
     codex_locked_keys: int,
+    codex_worker_claim_failures: int,
+    codex_worker_last_error: str | None,
     policy_channel_count: int,
     runtime_git_state: RuntimeGitState | None,
     starter_check_interval_seconds: int,
@@ -258,31 +272,44 @@ def build_status_lines(
             f"failures={x_feed_failure_count}, consecutive_failures={x_feed_consecutive_failures}, "
             f"last_error={_format_error_text(x_feed_last_error)})"
         ),
-        f"pixiv_feed: {pixiv_feed_state} (started={pixiv_feed_started}, enabled={pixiv_feed_enabled})",
-        f"youtube_feed: {youtube_feed_state} (started={youtube_feed_started}, enabled={youtube_feed_enabled})",
+        (
+            "pixiv_feed: "
+            f"{pixiv_feed_state} (started={pixiv_feed_started}, enabled={pixiv_feed_enabled}, "
+            f"last_error={_format_error_text(pixiv_feed_last_error)})"
+        ),
+        (
+            "youtube_feed: "
+            f"{youtube_feed_state} (started={youtube_feed_started}, enabled={youtube_feed_enabled}, "
+            f"last_error={_format_error_text(youtube_feed_last_error)})"
+        ),
         (
             "apple_newsroom_feed: "
             f"{apple_newsroom_feed_state} (started={apple_newsroom_feed_started}, "
-            f"enabled={apple_newsroom_feed_enabled})"
+            f"enabled={apple_newsroom_feed_enabled}, "
+            f"last_error={_format_error_text(apple_newsroom_feed_last_error)})"
         ),
         (
             "white_house_feed: "
             f"{white_house_feed_state} (started={white_house_feed_started}, "
-            f"enabled={white_house_feed_enabled})"
+            f"enabled={white_house_feed_enabled}, "
+            f"last_error={_format_error_text(white_house_feed_last_error)})"
         ),
         (
             "openai_release_feed: "
             f"{openai_release_feed_state} (started={openai_release_feed_started}, "
-            f"enabled={openai_release_feed_enabled})"
+            f"enabled={openai_release_feed_enabled}, "
+            f"last_error={_format_error_text(openai_release_feed_last_error)})"
         ),
         f"tokens_today: {tokens_today}/{token_budget}",
         f"channels: {len(target_channel_ids)} [{channels_summary}]",
         runtime_git_text,
         (
             "codex: "
-            f"enabled={codex_enabled} public={codex_public} sandbox={sandbox_text} "
+            f"enabled={codex_enabled} public={codex_public} model={codex_model} sandbox={sandbox_text} "
             f"timeout={codex_timeout_seconds}s output_mode={codex_output_mode} "
-            f"active_keys={codex_active_keys_text}"
+            f"active_keys={codex_active_keys_text} "
+            f"worker_claim_failures={codex_worker_claim_failures} "
+            f"worker_last_error={_format_error_text(codex_worker_last_error)}"
         ),
         f"channel_policies: {policy_channel_count}",
         f"starter_check_interval: {starter_check_interval_seconds}s",

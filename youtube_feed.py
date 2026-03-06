@@ -16,6 +16,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+from json_state_backup import backup_corrupt_json_file
+
 try:
     import discord
 except ModuleNotFoundError as exc:
@@ -49,6 +51,7 @@ ARCHIVED_LIVE_HTML_RE = re.compile(
     r'"(?:publishDate|dateText)"\s*:\s*\{\s*"simpleText"\s*:\s*"[^"]*(?:ライブ配信|Streamed live)[^"]*"',
     re.IGNORECASE,
 )
+FALLBACK_PUBLISHED_AT = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def clean_env(raw: str | None) -> str:
@@ -287,7 +290,7 @@ class MonitorConfig:
 
     @classmethod
     def from_env(cls) -> "MonitorConfig":
-        load_dotenv(override=True)
+        load_dotenv()
 
         notify_channel_raw = first_env(
             "YOUTUBE_FEED_CHANNEL_ID",
@@ -398,7 +401,7 @@ def parse_feed_videos(xml_text: str, *, channel_id: str, limit: int) -> list[You
 def parse_datetime(raw: str) -> datetime:
     value = (raw or "").strip()
     if not value:
-        return datetime.now(timezone.utc)
+        return FALLBACK_PUBLISHED_AT
     normalized = value.replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(normalized)
@@ -406,7 +409,7 @@ def parse_datetime(raw: str) -> datetime:
             return dt.replace(tzinfo=timezone.utc)
         return dt
     except ValueError:
-        return datetime.now(timezone.utc)
+        return FALLBACK_PUBLISHED_AT
 
 
 class JsonStateStore:
@@ -430,8 +433,7 @@ class JsonStateStore:
             loaded.setdefault("channels", {})
             return loaded
         except json.JSONDecodeError:
-            backup = self.path.with_suffix(self.path.suffix + ".broken")
-            self.path.replace(backup)
+            backup = backup_corrupt_json_file(self.path)
             logging.warning("state ファイルが壊れていたため %s に退避しました。", backup)
             return self._default_state()
 

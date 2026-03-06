@@ -40,6 +40,30 @@ class PixivFeedParsingTests(unittest.TestCase):
         self.assertEqual(works[0].illust_id, "123")
         self.assertEqual(works[0].title, "")
 
+    def test_extract_works_latest_treats_invalid_create_date_as_oldest(self) -> None:
+        data = {
+            "body": {
+                "illusts": {
+                    "1": {
+                        "id": "1",
+                        "title": "older",
+                        "userId": "10",
+                        "userName": "user",
+                        "createDate": "invalid-date",
+                    },
+                    "2": {
+                        "id": "2",
+                        "title": "newer",
+                        "userId": "10",
+                        "userName": "user",
+                        "createDate": "2023-10-30T00:00:00+09:00",
+                    },
+                }
+            }
+        }
+        works = extract_works_latest(data, "10")
+        self.assertEqual([work.illust_id for work in works], ["2", "1"])
+
     def test_extract_profile_all_ids_sorts_desc(self) -> None:
         data = {"body": {"illusts": {"2": None, "10": None, "1": None}}}
         self.assertEqual(extract_profile_all_ids(data), ["10", "2", "1"])
@@ -55,3 +79,15 @@ class PixivFeedStateTests(unittest.TestCase):
             store.add_notified("100", "3")
             user = store.ensure_user("100")
             self.assertEqual(user["notified_ids"], ["2", "3"])
+
+    def test_state_store_moves_corrupt_json_to_timestamped_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "pixiv_state.json"
+            state_path.write_text("{broken", encoding="utf-8")
+
+            store = JsonStateStore(state_path, max_notified_ids=2)
+
+            user = store.ensure_user("100")
+            self.assertEqual(user["notified_ids"], [])
+            backups = sorted(Path(tmp_dir).glob("pixiv_state.json.broken.*"))
+            self.assertEqual(len(backups), 1)
