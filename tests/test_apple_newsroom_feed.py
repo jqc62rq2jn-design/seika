@@ -48,6 +48,27 @@ class AppleNewsroomFeedParsingTests(unittest.TestCase):
             "https://www.apple.com/newsroom/images/2026/03/newer.jpg",
         )
 
+    def test_parse_feed_articles_treats_invalid_updated_as_oldest(self) -> None:
+        xml_text = """
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <updated>invalid-date</updated>
+            <title>Older article</title>
+            <link href="https://www.apple.com/jp/newsroom/2026/03/older/" />
+            <id>older</id>
+          </entry>
+          <entry>
+            <updated>2026-03-02T10:00:00Z</updated>
+            <title>Newer article</title>
+            <link href="https://www.apple.com/jp/newsroom/2026/03/newer/" />
+            <id>newer</id>
+          </entry>
+        </feed>
+        """
+
+        articles = parse_feed_articles(xml_text, limit=2)
+        self.assertEqual([article.title for article in articles], ["Newer article", "Older article"])
+
 
 class AppleNewsroomFeedStateTests(unittest.TestCase):
     def test_state_store_trims_notified_ids(self) -> None:
@@ -58,3 +79,14 @@ class AppleNewsroomFeedStateTests(unittest.TestCase):
             store.add_notified("b")
             store.add_notified("c")
             self.assertEqual(store.state["notified_ids"], ["b", "c"])
+
+    def test_state_store_moves_corrupt_json_to_timestamped_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "apple_newsroom_state.json"
+            state_path.write_text("{broken", encoding="utf-8")
+
+            store = JsonStateStore(state_path, max_notified_ids=2)
+
+            self.assertEqual(store.state["notified_ids"], [])
+            backups = sorted(Path(tmp_dir).glob("apple_newsroom_state.json.broken.*"))
+            self.assertEqual(len(backups), 1)

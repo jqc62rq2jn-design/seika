@@ -55,17 +55,19 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
                 consecutive_loop_failures=lambda: 0,
                 last_status_error=lambda: "",
             ),
-            pixiv_feed_service=SimpleNamespace(started=False),
-            youtube_feed_service=SimpleNamespace(started=False),
-            apple_newsroom_feed_service=SimpleNamespace(started=False),
-            white_house_feed_service=SimpleNamespace(started=False),
-            openai_release_feed_service=SimpleNamespace(started=False),
+            pixiv_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
+            youtube_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
+            apple_newsroom_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
+            white_house_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
+            openai_release_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
             x_feed_lock_path=Path(".x_feed.lock"),
             pixiv_feed_lock_path=Path("data/.pixiv_feed.lock"),
             youtube_feed_lock_path=Path("data/.youtube_feed.lock"),
             apple_newsroom_feed_lock_path=Path("data/.apple_newsroom_feed.lock"),
             white_house_feed_lock_path=Path("data/.white_house_feed.lock"),
             openai_release_feed_lock_path=Path("data/.openai_release_feed.lock"),
+            codex_worker_claim_failures=lambda: 0,
+            codex_worker_last_error=lambda: "",
             seika_restart_notifier=SimpleNamespace(),
             seika_service_name="seika",
             seika_restart_delay_seconds=3,
@@ -146,6 +148,23 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             command="/seika restart",
             result="ok",
             detail="delay=3s token=seika-self-restart-abcd1234",
+        )
+
+    async def test_resume_retries_failed_optional_feed_even_when_not_paused(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+        object.__setattr__(
+            deps,
+            "openai_release_feed_service",
+            SimpleNamespace(started=False, last_status_error=lambda: "RuntimeError: boom"),
+        )
+
+        await handler.resume(interaction, feature="openai_release_feed")
+
+        deps.resume_feature.assert_awaited_once_with("openai_release_feed")
+        interaction.followup.send.assert_awaited_once_with(
+            "openai_release_feed の起動を再試行しました。",
+            ephemeral=False,
         )
 
 
