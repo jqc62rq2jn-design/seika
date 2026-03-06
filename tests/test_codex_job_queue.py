@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 from unittest.mock import patch
@@ -27,6 +29,30 @@ class CodexJobQueueTests(unittest.TestCase):
 
             self.assertGreaterEqual(attempts["count"], 2)
             self.assertIsNone(queue.claim_next(worker_id="w1", stale_after_seconds=60))
+
+    def test_relative_db_path_is_anchored_at_initial_cwd(self) -> None:
+        original_cwd = Path.cwd()
+        with tempfile.TemporaryDirectory() as tmpdir, tempfile.TemporaryDirectory() as other:
+            os.chdir(tmpdir)
+            try:
+                queue = CodexJobQueue("data/jobs.sqlite3")
+            finally:
+                os.chdir(original_cwd)
+
+            os.chdir(other)
+            try:
+                queue.enqueue(
+                    source="mention",
+                    user_id=1,
+                    channel_id=100,
+                    prompt="hello",
+                    thread_key="channel:100",
+                )
+            finally:
+                os.chdir(original_cwd)
+
+            anchored_path = Path(tmpdir) / "data" / "jobs.sqlite3"
+            self.assertTrue(anchored_path.exists())
 
     def test_enqueue_and_claim_complete(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -113,11 +139,12 @@ class CodexJobQueueTests(unittest.TestCase):
             assert first is not None
 
             # Make the running lease stale by forcing updated_at into the past.
-            with sqlite3.connect(str(db_path)) as conn:
-                conn.execute(
-                    "UPDATE codex_jobs SET updated_at = 0 WHERE job_id = ?",
-                    (first.job_id,),
-                )
+            with closing(sqlite3.connect(str(db_path))) as conn:
+                with conn:
+                    conn.execute(
+                        "UPDATE codex_jobs SET updated_at = 0 WHERE job_id = ?",
+                        (first.job_id,),
+                    )
 
             reclaimed = queue.claim_next(worker_id="w2", stale_after_seconds=30)
             self.assertIsNotNone(reclaimed)
@@ -142,25 +169,26 @@ class CodexJobQueueTests(unittest.TestCase):
     def test_init_db_adds_missing_final_report_sent_column(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "jobs.sqlite3"
-            with sqlite3.connect(str(db_path)) as conn:
-                conn.execute(
-                    """
-                    CREATE TABLE codex_jobs (
-                        job_id TEXT PRIMARY KEY,
-                        source TEXT NOT NULL,
-                        user_id INTEGER NOT NULL,
-                        channel_id INTEGER NOT NULL,
-                        prompt TEXT NOT NULL,
-                        thread_key TEXT NOT NULL,
-                        status TEXT NOT NULL,
-                        attempts INTEGER NOT NULL DEFAULT 0,
-                        created_at REAL NOT NULL,
-                        updated_at REAL NOT NULL,
-                        worker_id TEXT,
-                        last_error TEXT
+            with closing(sqlite3.connect(str(db_path))) as conn:
+                with conn:
+                    conn.execute(
+                        """
+                        CREATE TABLE codex_jobs (
+                            job_id TEXT PRIMARY KEY,
+                            source TEXT NOT NULL,
+                            user_id INTEGER NOT NULL,
+                            channel_id INTEGER NOT NULL,
+                            prompt TEXT NOT NULL,
+                            thread_key TEXT NOT NULL,
+                            status TEXT NOT NULL,
+                            attempts INTEGER NOT NULL DEFAULT 0,
+                            created_at REAL NOT NULL,
+                            updated_at REAL NOT NULL,
+                            worker_id TEXT,
+                            last_error TEXT
+                        )
+                        """
                     )
-                    """
-                )
 
             queue = CodexJobQueue(str(db_path))
             job_id = queue.enqueue(
@@ -209,11 +237,12 @@ class CodexJobQueueTests(unittest.TestCase):
             self.assertEqual(first_claim.job_id, first_job_id)
 
             self.assertTrue(queue.try_mark_final_report_sent(job_id=first_job_id))
-            with sqlite3.connect(str(db_path)) as conn:
-                conn.execute(
-                    "UPDATE codex_jobs SET updated_at = 0 WHERE job_id = ?",
-                    (first_job_id,),
-                )
+            with closing(sqlite3.connect(str(db_path))) as conn:
+                with conn:
+                    conn.execute(
+                        "UPDATE codex_jobs SET updated_at = 0 WHERE job_id = ?",
+                        (first_job_id,),
+                    )
 
             self.assertIsNone(queue.claim_next(worker_id="w2", stale_after_seconds=30))
 
@@ -345,3 +374,33 @@ class CodexJobQueueTests(unittest.TestCase):
             purged_ids = queue.purge_queued_job_ids_by_thread_key(thread_key="channel:100")
             self.assertEqual(purged_ids, [queued_id])
             self.assertEqual(queue.count_queued_by_thread_key(thread_key="channel:100"), 0)
+
+    def test_each_queue_operation_closes_sqlite_connection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "jobs.sqlite3"
+            real_connect = sqlite3.connect
+            close_calls = {"count": 0}
+
+            class TrackingConnection(sqlite3.Connection):
+                def close(self) -> None:
+                    close_calls["count"] += 1
+                    super().close()
+
+            def tracking_connect(path: str, timeout: float = 5.0):
+                return real_connect(path, timeout=timeout, factory=TrackingConnection)
+
+            with patch("codex_job_queue.sqlite3.connect", side_effect=tracking_connect):
+                queue = CodexJobQueue(str(db_path))
+                job_id = queue.enqueue(
+                    source="mention",
+                    user_id=1,
+                    channel_id=100,
+                    prompt="hello",
+                    thread_key="channel:100",
+                )
+                claimed = queue.claim_next(worker_id="w1", stale_after_seconds=60)
+                self.assertIsNotNone(claimed)
+                queue.complete(job_id=job_id, worker_id="w1")
+
+            # init + enqueue + claim + complete で少なくとも4回 close される。
+            self.assertGreaterEqual(close_calls["count"], 4)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import fcntl
 import json
 import logging
@@ -84,6 +85,19 @@ def _read_tail(path: Path, max_chars: int = 1200) -> str:
     if len(text) <= max_chars:
         return text
     return text[-max_chars:]
+
+
+def _is_fd_exhaustion_error(exc: BaseException) -> bool:
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, OSError) and current.errno == errno.EMFILE:
+            return True
+        if "Too many open files" in str(current):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 def _build_exec_command(prompt: str, config: CodexExecConfig) -> list[str]:
@@ -528,6 +542,14 @@ async def _run_command(
             if process is not None and process.returncode is None:
                 await _kill_process(process)
             raise
+        finally:
+            # Explicitly close stdout pipe transport to avoid FD buildup when
+            # subprocess lifecycle is abnormal under high load.
+            if process is not None and process.stdout is not None:
+                transport = getattr(process.stdout, "_transport", None)
+                if transport is not None:
+                    with contextlib.suppress(Exception):
+                        transport.close()
     return state.build_result(return_code=return_code, timed_out=timed_out)
 
 
@@ -670,7 +692,10 @@ async def run_codex_exec(
     safe_timeout = normalized_config.timeout_seconds
     thread_state_path = Path(normalized_config.thread_state_path).expanduser()
 
-    with tempfile.TemporaryDirectory(prefix=f"seika-codex-{run_id}-") as tmp_dir:
+    with tempfile.TemporaryDirectory(
+        prefix=f"seika-codex-{run_id}-",
+        ignore_cleanup_errors=True,
+    ) as tmp_dir:
         tmp_path = Path(tmp_dir)
         stderr_path = tmp_path / "stderr.log"
         command, known_thread_id = _select_initial_command(
@@ -691,20 +716,37 @@ async def run_codex_exec(
             safe_thread_key,
         )
 
-        (
-            return_code,
-            timed_out,
-            thread_id,
-            parsed_message,
-            message_count,
-            agent_message_count,
-        ) = await _run_codex_phase(
-            command=command,
-            stderr_path=stderr_path,
-            timeout_seconds=first_phase_timeout,
-            on_agent_message=on_agent_message,
-            logger=active_logger,
-        )
+        try:
+            (
+                return_code,
+                timed_out,
+                thread_id,
+                parsed_message,
+                message_count,
+                agent_message_count,
+            ) = await _run_codex_phase(
+                command=command,
+                stderr_path=stderr_path,
+                timeout_seconds=first_phase_timeout,
+                on_agent_message=on_agent_message,
+                logger=active_logger,
+            )
+        except Exception as exc:
+            if _is_fd_exhaustion_error(exc):
+                active_logger.exception(
+                    "[codex] FD exhaustion detected run_id=%s; returning controlled failure",
+                    run_id,
+                )
+                return CodexExecResult(
+                    run_id=run_id,
+                    ok=False,
+                    final_message=_normalize_reply("Codex実行に失敗しました: Too many open files"),
+                    progress_message_count=0,
+                    progress_agent_message_count=0,
+                    return_code=1,
+                    timed_out=False,
+                )
+            raise
 
         (
             return_code,
