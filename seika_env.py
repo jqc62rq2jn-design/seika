@@ -101,6 +101,42 @@ def env_csv_strings(name: str) -> tuple[str, ...]:
     return parse_csv_strings(raw)
 
 
+def parse_weekday_tokens(raw: str) -> tuple[int, ...]:
+    mapping = {
+        "mon": 0,
+        "monday": 0,
+        "tue": 1,
+        "tues": 1,
+        "tuesday": 1,
+        "wed": 2,
+        "wednesday": 2,
+        "thu": 3,
+        "thur": 3,
+        "thurs": 3,
+        "thursday": 3,
+        "fri": 4,
+        "friday": 4,
+        "sat": 5,
+        "saturday": 5,
+        "sun": 6,
+        "sunday": 6,
+    }
+    values: set[int] = set()
+    for part in raw.split(","):
+        candidate = part.strip().lower()
+        if not candidate:
+            continue
+        if candidate.isdigit():
+            day = int(candidate)
+            if 0 <= day <= 6:
+                values.add(day)
+            continue
+        mapped = mapping.get(candidate)
+        if mapped is not None:
+            values.add(mapped)
+    return tuple(sorted(values))
+
+
 def clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
@@ -242,6 +278,99 @@ def _load_year_progress_config(target_channel_ids: set[int]) -> dict[str, object
         "year_progress_state_path": first_env(
             "SEIKA_YEAR_PROGRESS_STATE_PATH",
             default="data/year_progress_state.json",
+        ),
+    }
+
+
+def _parse_multi_env_int(*names: str, default: int, minimum: int | None = None) -> int:
+    raw = first_env(*names, default="")
+    if not raw:
+        value = default
+    else:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = default
+    if minimum is not None:
+        return max(minimum, value)
+    return value
+
+
+def _parse_multi_env_bool(*names: str, default: bool) -> bool:
+    raw = first_env(*names, default="")
+    if not raw:
+        return default
+    return raw.lower() in {"1", "true", "yes", "on"}
+
+
+def _load_kintai_auto_run_config(target_channel_ids: set[int]) -> dict[str, object]:
+    weekdays = parse_weekday_tokens(
+        first_env(
+            "KINTAI_AUTO_RUN_WEEKDAYS",
+            "SEIKA_KINTAI_AUTO_RUN_WEEKDAYS",
+            default="mon,tue,wed,thu,fri",
+        )
+    )
+    if not weekdays:
+        weekdays = (0, 1, 2, 3, 4)
+
+    channel_id = _parse_multi_env_int(
+        "KINTAI_AUTO_RUN_CHANNEL_ID",
+        "SEIKA_KINTAI_AUTO_RUN_CHANNEL_ID",
+        default=env_int("JOIN_TARGET_CHANNEL_ID", 0),
+    )
+    if channel_id <= 0 and target_channel_ids:
+        channel_id = sorted(target_channel_ids)[0]
+
+    return {
+        "kintai_auto_run_enabled": _parse_multi_env_bool(
+            "KINTAI_AUTO_RUN_ENABLED",
+            "SEIKA_KINTAI_AUTO_RUN_ENABLED",
+            default=False,
+        ),
+        "kintai_auto_run_window_start": first_env(
+            "KINTAI_AUTO_RUN_WINDOW_START",
+            "SEIKA_KINTAI_AUTO_RUN_WINDOW_START",
+            default="08:30",
+        ),
+        "kintai_auto_run_window_end": first_env(
+            "KINTAI_AUTO_RUN_WINDOW_END",
+            "SEIKA_KINTAI_AUTO_RUN_WINDOW_END",
+            default="09:00",
+        ),
+        "kintai_auto_run_timezone": first_env(
+            "KINTAI_AUTO_RUN_TIMEZONE",
+            "SEIKA_KINTAI_AUTO_RUN_TIMEZONE",
+            default="Asia/Tokyo",
+        ),
+        "kintai_auto_run_weekdays": weekdays,
+        "kintai_auto_run_send_mail": _parse_multi_env_bool(
+            "KINTAI_AUTO_RUN_SEND_MAIL",
+            "SEIKA_KINTAI_AUTO_RUN_SEND_MAIL",
+            default=True,
+        ),
+        "kintai_auto_run_channel_id": channel_id,
+        "kintai_auto_run_state_path": first_env(
+            "KINTAI_AUTO_RUN_STATE_PATH",
+            "SEIKA_KINTAI_AUTO_RUN_STATE_PATH",
+            default="data/kintai_auto_run_state.json",
+        ),
+        "kintai_auto_run_plan_path": first_env(
+            "KINTAI_AUTO_RUN_PLAN_PATH",
+            "SEIKA_KINTAI_AUTO_RUN_PLAN_PATH",
+            default="data/kintai_auto_run_plan.json",
+        ),
+        "kintai_auto_run_history_retention_days": _parse_multi_env_int(
+            "KINTAI_AUTO_RUN_HISTORY_RETENTION_DAYS",
+            "SEIKA_KINTAI_AUTO_RUN_HISTORY_RETENTION_DAYS",
+            default=90,
+            minimum=1,
+        ),
+        "kintai_auto_run_poll_seconds": _parse_multi_env_int(
+            "KINTAI_AUTO_RUN_POLL_SECONDS",
+            "SEIKA_KINTAI_AUTO_RUN_POLL_SECONDS",
+            default=15,
+            minimum=5,
         ),
     }
 
@@ -466,6 +595,17 @@ class SeikaConfig:
     year_progress_check_interval_seconds: int
     year_progress_timezone: str
     year_progress_state_path: str
+    kintai_auto_run_enabled: bool
+    kintai_auto_run_window_start: str
+    kintai_auto_run_window_end: str
+    kintai_auto_run_timezone: str
+    kintai_auto_run_weekdays: tuple[int, ...]
+    kintai_auto_run_send_mail: bool
+    kintai_auto_run_channel_id: int
+    kintai_auto_run_state_path: str
+    kintai_auto_run_plan_path: str
+    kintai_auto_run_history_retention_days: int
+    kintai_auto_run_poll_seconds: int
     x_feed_enabled: bool
     pixiv_feed_enabled: bool
     youtube_feed_enabled: bool
@@ -486,6 +626,7 @@ def load_config() -> SeikaConfig:
     targeting_config = _load_targeting_config()
     runtime_control_config = _load_runtime_control_config()
     year_progress_config = _load_year_progress_config(targeting_config["target_channel_ids"])  # type: ignore[arg-type]
+    kintai_auto_run_config = _load_kintai_auto_run_config(targeting_config["target_channel_ids"])  # type: ignore[arg-type]
     join_config = _load_join_config()
     persona_config = _load_persona_config()
     usage_config = _load_usage_config()
@@ -571,6 +712,17 @@ def load_config() -> SeikaConfig:
         year_progress_check_interval_seconds=year_progress_config["year_progress_check_interval_seconds"],  # type: ignore[arg-type]
         year_progress_timezone=year_progress_config["year_progress_timezone"],  # type: ignore[arg-type]
         year_progress_state_path=year_progress_config["year_progress_state_path"],  # type: ignore[arg-type]
+        kintai_auto_run_enabled=kintai_auto_run_config["kintai_auto_run_enabled"],  # type: ignore[arg-type]
+        kintai_auto_run_window_start=kintai_auto_run_config["kintai_auto_run_window_start"],  # type: ignore[arg-type]
+        kintai_auto_run_window_end=kintai_auto_run_config["kintai_auto_run_window_end"],  # type: ignore[arg-type]
+        kintai_auto_run_timezone=kintai_auto_run_config["kintai_auto_run_timezone"],  # type: ignore[arg-type]
+        kintai_auto_run_weekdays=kintai_auto_run_config["kintai_auto_run_weekdays"],  # type: ignore[arg-type]
+        kintai_auto_run_send_mail=kintai_auto_run_config["kintai_auto_run_send_mail"],  # type: ignore[arg-type]
+        kintai_auto_run_channel_id=kintai_auto_run_config["kintai_auto_run_channel_id"],  # type: ignore[arg-type]
+        kintai_auto_run_state_path=kintai_auto_run_config["kintai_auto_run_state_path"],  # type: ignore[arg-type]
+        kintai_auto_run_plan_path=kintai_auto_run_config["kintai_auto_run_plan_path"],  # type: ignore[arg-type]
+        kintai_auto_run_history_retention_days=kintai_auto_run_config["kintai_auto_run_history_retention_days"],  # type: ignore[arg-type]
+        kintai_auto_run_poll_seconds=kintai_auto_run_config["kintai_auto_run_poll_seconds"],  # type: ignore[arg-type]
         x_feed_enabled=feature_flags["x_feed_enabled"],  # type: ignore[arg-type]
         pixiv_feed_enabled=feature_flags["pixiv_feed_enabled"],  # type: ignore[arg-type]
         youtube_feed_enabled=feature_flags["youtube_feed_enabled"],  # type: ignore[arg-type]
