@@ -57,6 +57,7 @@ def create_runtime_state(config: SeikaConfig) -> RuntimeState:
             "join": False,
             "starter": False,
             "year_progress": False,
+            "kintai_auto_run": False,
             "x_feed": False,
             "pixiv_feed": False,
             "youtube_feed": False,

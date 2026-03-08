@@ -17,7 +17,8 @@ from codex_job_queue import CodexJob, CodexJobEnqueueResult, CodexJobQueue
 from codex_restart_notifier import CodexRestartNotifier
 from seika_restart_notifier import SeikaRestartNotifier
 from codex_typing import maybe_typing
-from kintai_automation import KintaiAutomationConfig, run_kintai_automation
+from kintai_automation import KintaiAutomationConfig, KintaiRunResult, run_kintai_automation
+from kintai_auto_run_service import KintaiAutoRunConfig, KintaiAutoRunService
 from codex_exec import CodexExecConfig, run_codex_exec
 from seika_leader_controller import SeikaLeaderController
 from seika_leader_lock import SeikaLeaderLock
@@ -144,6 +145,7 @@ year_progress_service = YearProgressService(
     interval_seconds=config.year_progress_check_interval_seconds,
     state_path=config.year_progress_state_path,
 )
+kintai_execution_lock = asyncio.Lock()
 codex_exec_config = CodexExecConfig(
     workspace=config.codex_exec_workspace,
     sandbox=config.codex_exec_sandbox,
@@ -372,6 +374,12 @@ def _feature_state_text(feature: str) -> str:
         return "paused"
     if _feature_in_quiet_hours(feature):
         return "quiet_hours"
+    if feature == "kintai_auto_run":
+        if kintai_auto_run_service.started and kintai_auto_run_service.last_status_error():
+            return "degraded"
+        if not kintai_auto_run_service.started and kintai_auto_run_service.last_status_error():
+            return "error"
+        return "running"
     if feature == "x_feed":
         if x_feed_service.started and x_feed_service.consecutive_loop_failures() > 0:
             return "degraded"
@@ -443,6 +451,108 @@ def _record_audit(*, user_id: int, command: str, result: str, detail: str = "") 
         result=result,
         detail=detail,
     )
+
+
+def _build_kintai_config() -> KintaiAutomationConfig:
+    def _env_int_fallback(primary: str, secondary: str, default: int, minimum: int) -> int:
+        raw = first_env(primary, secondary, default="")
+        if not raw:
+            return default
+        try:
+            value = int(raw)
+        except ValueError:
+            return default
+        return max(minimum, value)
+
+    headless = (
+        first_env("KINTAI_HEADLESS", "SEIKA_KINTAI_HEADLESS", default="1").lower()
+        in {"1", "true", "yes", "on"}
+    )
+    nav_timeout = max(
+        5,
+        _env_int_fallback(
+            "KINTAI_NAV_TIMEOUT_SECONDS",
+            "SEIKA_KINTAI_NAVIGATION_TIMEOUT_SECONDS",
+            30,
+            1,
+        ),
+    )
+    slow_mo_ms = _env_int_fallback("KINTAI_SLOW_MO_MS", "SEIKA_KINTAI_SLOW_MO_MS", 0, 0)
+    debug_hold_seconds = _env_int_fallback(
+        "KINTAI_DEBUG_HOLD_SECONDS",
+        "SEIKA_KINTAI_DEBUG_HOLD_SECONDS",
+        0,
+        0,
+    )
+    return KintaiAutomationConfig(
+        login_url=first_env(
+            "KINTAI_LOGIN_URL",
+            "SEIKA_KINTAI_LOGIN_URL",
+            default="https://e-timecard.ne.jp/s/EPPLGN01/staff/",
+        ),
+        corp_id=first_env("KINTAI_CORP_ID", "SEIKA_KINTAI_CORP_ID", default="").strip(),
+        user_id=first_env("KINTAI_USER_ID", "SEIKA_KINTAI_USER_ID", default="").strip(),
+        password=first_env("KINTAI_PASSWORD", "SEIKA_KINTAI_PASSWORD", default=""),
+        headless=headless,
+        slow_mo_ms=slow_mo_ms,
+        navigation_timeout_seconds=nav_timeout,
+        artifacts_dir=first_env(
+            "KINTAI_ARTIFACTS_DIR",
+            "SEIKA_KINTAI_ARTIFACTS_DIR",
+            default="data/kintai",
+        ),
+        start_time=first_env("KINTAI_START_TIME", "SEIKA_KINTAI_START_TIME", default="2000"),
+        end_time=first_env("KINTAI_END_TIME", "SEIKA_KINTAI_END_TIME", default="3210"),
+        break_minutes=first_env("KINTAI_BREAK_MINUTES", "SEIKA_KINTAI_BREAK_MINUTES", default="0"),
+        night_break_minutes=first_env(
+            "KINTAI_NIGHT_BREAK_MINUTES",
+            "SEIKA_KINTAI_NIGHT_BREAK_MINUTES",
+            default="120",
+        ),
+        shift_schedule_path=first_env(
+            "KINTAI_SHIFT_SCHEDULE_PATH",
+            "SEIKA_KINTAI_SHIFT_SCHEDULE_PATH",
+            default="",
+        ),
+        final_mail_send_enabled=True,
+        debug_hold_seconds=debug_hold_seconds,
+    )
+
+
+async def _execute_kintai_run(
+    kintai_config: KintaiAutomationConfig,
+    request_send_mail: bool,
+    source: str,
+) -> KintaiRunResult:
+    return await run_kintai_automation(
+        kintai_config,
+        source=source,
+        request_send_mail=request_send_mail,
+        logger=logger,
+    )
+
+
+kintai_auto_run_service = KintaiAutoRunService(
+    discord_client=client,
+    config=KintaiAutoRunConfig(
+        enabled=config.kintai_auto_run_enabled,
+        window_start=config.kintai_auto_run_window_start,
+        window_end=config.kintai_auto_run_window_end,
+        timezone=config.kintai_auto_run_timezone,
+        weekdays=config.kintai_auto_run_weekdays,
+        send_mail=config.kintai_auto_run_send_mail,
+        channel_id=config.kintai_auto_run_channel_id,
+        state_path=config.kintai_auto_run_state_path,
+        plan_path=config.kintai_auto_run_plan_path,
+        history_retention_days=config.kintai_auto_run_history_retention_days,
+        poll_seconds=config.kintai_auto_run_poll_seconds,
+    ),
+    build_kintai_config=_build_kintai_config,
+    execute_run=_execute_kintai_run,
+    execution_lock=kintai_execution_lock,
+    audit_recorder=_record_audit,
+    logger=logger,
+)
 
 
 def _resolve_codex_thread_key(*, channel_id: int | None, user_id: int | None) -> str:
@@ -787,6 +897,8 @@ async def _pause_feature(feature: str) -> None:
     runtime_store.set_feature_paused(feature, True)
     if feature == "year_progress":
         await year_progress_service.stop()
+    if feature == "kintai_auto_run":
+        await kintai_auto_run_service.stop()
     if feature == "x_feed":
         await x_feed_service.stop()
     if feature == "pixiv_feed":
@@ -808,6 +920,8 @@ async def _resume_feature(feature: str) -> None:
         return
     if feature == "year_progress":
         await year_progress_service.start()
+    if feature == "kintai_auto_run":
+        await kintai_auto_run_service.start()
     if feature == "x_feed":
         await x_feed_service.start()
     if feature == "pixiv_feed":
@@ -835,82 +949,26 @@ async def _run_kintai_slash(
         return
 
     await interaction.response.defer(ephemeral=False, thinking=True)
-    corp_id = first_env("KINTAI_CORP_ID", "SEIKA_KINTAI_CORP_ID", default="").strip()
-    user_id = first_env("KINTAI_USER_ID", "SEIKA_KINTAI_USER_ID", default="").strip()
-    password = first_env("KINTAI_PASSWORD", "SEIKA_KINTAI_PASSWORD", default="")
-    if not corp_id or not user_id or not password:
+    kintai_config = _build_kintai_config()
+    if not kintai_config.corp_id or not kintai_config.user_id or not kintai_config.password:
         await interaction.followup.send(
             "勤怠コマンドは未設定です。`KINTAI_CORP_ID`/`KINTAI_USER_ID`/`KINTAI_PASSWORD` を設定してください。",
             ephemeral=False,
         )
         return
-
-    def _env_int_fallback(primary: str, secondary: str, default: int, minimum: int) -> int:
-        raw = first_env(primary, secondary, default="")
-        if not raw:
-            return default
-        try:
-            value = int(raw)
-        except ValueError:
-            return default
-        return max(minimum, value)
-
-    headless = (
-        first_env("KINTAI_HEADLESS", "SEIKA_KINTAI_HEADLESS", default="1").lower()
-        in {"1", "true", "yes", "on"}
-    )
-    final_mail_send_enabled = True
-    nav_timeout = max(
-        5,
-        _env_int_fallback(
-            "KINTAI_NAV_TIMEOUT_SECONDS",
-            "SEIKA_KINTAI_NAVIGATION_TIMEOUT_SECONDS",
-            30,
-            1,
-        ),
-    )
-    slow_mo_ms = _env_int_fallback("KINTAI_SLOW_MO_MS", "SEIKA_KINTAI_SLOW_MO_MS", 0, 0)
-    debug_hold_seconds = _env_int_fallback(
-        "KINTAI_DEBUG_HOLD_SECONDS",
-        "SEIKA_KINTAI_DEBUG_HOLD_SECONDS",
-        0,
-        0,
-    )
-    cfg = KintaiAutomationConfig(
-        login_url=first_env(
-            "KINTAI_LOGIN_URL",
-            "SEIKA_KINTAI_LOGIN_URL",
-            default="https://e-timecard.ne.jp/s/EPPLGN01/staff/",
-        ),
-        corp_id=corp_id,
-        user_id=user_id,
-        password=password,
-        headless=headless,
-        slow_mo_ms=slow_mo_ms,
-        navigation_timeout_seconds=nav_timeout,
-        artifacts_dir=first_env("KINTAI_ARTIFACTS_DIR", "SEIKA_KINTAI_ARTIFACTS_DIR", default="data/kintai"),
-        start_time=first_env("KINTAI_START_TIME", "SEIKA_KINTAI_START_TIME", default="2000"),
-        end_time=first_env("KINTAI_END_TIME", "SEIKA_KINTAI_END_TIME", default="3210"),
-        break_minutes=first_env("KINTAI_BREAK_MINUTES", "SEIKA_KINTAI_BREAK_MINUTES", default="0"),
-        night_break_minutes=first_env(
-            "KINTAI_NIGHT_BREAK_MINUTES",
-            "SEIKA_KINTAI_NIGHT_BREAK_MINUTES",
-            default="120",
-        ),
-        shift_schedule_path=first_env(
-            "KINTAI_SHIFT_SCHEDULE_PATH",
-            "SEIKA_KINTAI_SHIFT_SCHEDULE_PATH",
-            default="",
-        ),
-        final_mail_send_enabled=final_mail_send_enabled,
-        debug_hold_seconds=debug_hold_seconds,
-    )
-    result = await run_kintai_automation(
-        cfg,
-        source=source,
-        request_send_mail=request_send_mail,
-        logger=logger,
-    )
+    async with kintai_execution_lock:
+        result = await _execute_kintai_run(
+            kintai_config,
+            request_send_mail,
+            source,
+        )
+        kintai_auto_run_service.record_manual_claim(
+            source=source,
+            request_send_mail=request_send_mail,
+            ok=result.ok,
+            skipped=result.skipped,
+            reason=result.reason,
+        )
     mode_line = "モード: テスト（メール送信直前で停止）" if not request_send_mail else None
     lines = [
         f"結果: ok={result.ok} skipped={result.skipped}",
@@ -942,6 +1000,7 @@ command_handlers = SeikaCommandHandlers(
         codex_exec_locks=codex_exec_locks,
         codex_handlers=codex_handlers,
         year_progress_service=year_progress_service,
+        kintai_auto_run_service=kintai_auto_run_service,
         x_feed_service=x_feed_service,
         pixiv_feed_service=pixiv_feed_service,
         youtube_feed_service=youtube_feed_service,
@@ -1039,6 +1098,14 @@ async def _start_leader_runtime() -> None:
             logger.exception("[boot] year_progress startup failed; shutting down")
             await client.close()
             return
+
+    await start_optional_service(
+        feature_name="kintai_auto_run",
+        paused=state.feature_paused.get("kintai_auto_run", False),
+        pause_reason="paused",
+        service=kintai_auto_run_service,
+        logger=logger,
+    )
 
     await start_optional_service(
         feature_name="x_feed",
@@ -1164,6 +1231,17 @@ def _log_boot_configuration() -> None:
         config.year_progress_check_interval_seconds,
         config.year_progress_state_path,
     )
+    logger.info(
+        "[kintai_auto_run] config enabled=%s tz=%s weekdays=%s window=%s-%s send_mail=%s state_path=%s plan_path=%s",
+        config.kintai_auto_run_enabled,
+        config.kintai_auto_run_timezone,
+        config.kintai_auto_run_weekdays,
+        config.kintai_auto_run_window_start,
+        config.kintai_auto_run_window_end,
+        config.kintai_auto_run_send_mail,
+        config.kintai_auto_run_state_path,
+        config.kintai_auto_run_plan_path,
+    )
     logger.info("[command] operators=%s", sorted(config.operator_user_ids))
     logger.info(
         "[command] codex enabled=%s workspace=%s sandbox=%s timeout=%ss thread_state_path=%s",
@@ -1221,7 +1299,7 @@ async def _handle_standby_ready() -> None:
     if codex_worker_enabled:
         logger.info("[codex_worker] standby instance: worker startup skipped")
     logger.info(
-        "[leader] standby instance: starter/year_progress/x_feed/pixiv_feed/youtube_feed/apple_newsroom_feed/white_house_feed/openai_release_feed startup skipped"
+        "[leader] standby instance: starter/year_progress/kintai_auto_run/x_feed/pixiv_feed/youtube_feed/apple_newsroom_feed/white_house_feed/openai_release_feed startup skipped"
     )
     if not leader_eligible:
         logger.info("[leader] promotion disabled for role=%s", instance_role)
@@ -1291,6 +1369,7 @@ async def shutdown() -> None:
         except asyncio.CancelledError:
             pass
     await year_progress_service.stop()
+    await kintai_auto_run_service.stop()
     await x_feed_service.stop()
     await pixiv_feed_service.stop()
     await youtube_feed_service.stop()
