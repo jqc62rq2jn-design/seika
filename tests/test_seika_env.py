@@ -42,6 +42,16 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.persona_style_notes, "")
         self.assertEqual(config.starter_delay_min_seconds, 10.0)
         self.assertEqual(config.starter_human_active_suppress_seconds, 120)
+        self.assertFalse(config.kintai_auto_run_enabled)
+        self.assertEqual(config.kintai_auto_run_window_start, "08:30")
+        self.assertEqual(config.kintai_auto_run_window_end, "09:00")
+        self.assertEqual(config.kintai_auto_run_timezone, "Asia/Tokyo")
+        self.assertEqual(config.kintai_auto_run_weekdays, (0, 1, 2, 3, 4))
+        self.assertTrue(config.kintai_auto_run_send_mail)
+        self.assertEqual(config.kintai_auto_run_state_path, "data/kintai_auto_run_state.json")
+        self.assertEqual(config.kintai_auto_run_plan_path, "data/kintai_auto_run_plan.json")
+        self.assertEqual(config.kintai_auto_run_history_retention_days, 90)
+        self.assertEqual(config.kintai_auto_run_poll_seconds, 15)
         self.assertTrue(config.pixiv_feed_enabled)
         self.assertFalse(config.youtube_feed_enabled)
         self.assertFalse(config.apple_newsroom_feed_enabled)
@@ -100,6 +110,17 @@ class SeikaEnvTests(unittest.TestCase):
             "APPLE_NEWSROOM_FEED_ENABLED": "true",
             "WHITE_HOUSE_FEED_ENABLED": "true",
             "OPENAI_RELEASE_FEED_ENABLED": "true",
+            "KINTAI_AUTO_RUN_ENABLED": "true",
+            "KINTAI_AUTO_RUN_WINDOW_START": "08:35",
+            "KINTAI_AUTO_RUN_WINDOW_END": "08:55",
+            "KINTAI_AUTO_RUN_TIMEZONE": "UTC",
+            "KINTAI_AUTO_RUN_WEEKDAYS": "mon,wed,fri",
+            "KINTAI_AUTO_RUN_SEND_MAIL": "false",
+            "KINTAI_AUTO_RUN_CHANNEL_ID": "987",
+            "KINTAI_AUTO_RUN_STATE_PATH": "/tmp/kintai_auto_run_state.json",
+            "KINTAI_AUTO_RUN_PLAN_PATH": "/tmp/kintai_auto_run_plan.json",
+            "KINTAI_AUTO_RUN_HISTORY_RETENTION_DAYS": "45",
+            "KINTAI_AUTO_RUN_POLL_SECONDS": "25",
         }
         with patch.dict("os.environ", env, clear=True):
             with patch("seika_env.load_dotenv", return_value=True):
@@ -149,6 +170,17 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.starter_mode_time_based_weight, 0.8)
         self.assertEqual(config.starter_mode_context_weight, 1.7)
         self.assertEqual(config.starter_mode_ambient_weight, 0.4)
+        self.assertTrue(config.kintai_auto_run_enabled)
+        self.assertEqual(config.kintai_auto_run_window_start, "08:35")
+        self.assertEqual(config.kintai_auto_run_window_end, "08:55")
+        self.assertEqual(config.kintai_auto_run_timezone, "UTC")
+        self.assertEqual(config.kintai_auto_run_weekdays, (0, 2, 4))
+        self.assertFalse(config.kintai_auto_run_send_mail)
+        self.assertEqual(config.kintai_auto_run_channel_id, 987)
+        self.assertEqual(config.kintai_auto_run_state_path, "/tmp/kintai_auto_run_state.json")
+        self.assertEqual(config.kintai_auto_run_plan_path, "/tmp/kintai_auto_run_plan.json")
+        self.assertEqual(config.kintai_auto_run_history_retention_days, 45)
+        self.assertEqual(config.kintai_auto_run_poll_seconds, 25)
         self.assertTrue(config.youtube_feed_enabled)
         self.assertTrue(config.apple_newsroom_feed_enabled)
         self.assertTrue(config.white_house_feed_enabled)
