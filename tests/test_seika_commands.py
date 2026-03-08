@@ -49,6 +49,16 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             codex_exec_locks=SimpleNamespace(locked_key_count=AsyncMock(return_value=0)),
             codex_handlers=SimpleNamespace(),
             year_progress_service=SimpleNamespace(started=True),
+            kintai_auto_run_service=SimpleNamespace(
+                started=False,
+                last_status_error=lambda: "",
+                status_line=lambda feature_state=None: (
+                    "kintai_auto_run: "
+                    f"{feature_state or 'running'} "
+                    "(started=False, enabled=False, today=disabled, today_scheduled_for=-, "
+                    "next_scheduled_for=-, last_result=-, last_reason=-)"
+                ),
+            ),
             x_feed_service=SimpleNamespace(
                 started=False,
                 loop_failure_count=lambda: 0,

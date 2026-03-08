@@ -20,6 +20,7 @@ FeatureName = Literal[
     "join",
     "starter",
     "year_progress",
+    "kintai_auto_run",
     "x_feed",
     "pixiv_feed",
     "youtube_feed",
@@ -65,6 +66,7 @@ class SeikaCommandDeps:
     codex_exec_locks: Any
     codex_handlers: Any
     year_progress_service: Any
+    kintai_auto_run_service: Any
     x_feed_service: Any
     pixiv_feed_service: Any
     youtube_feed_service: Any
@@ -103,6 +105,7 @@ class SeikaCommandHandlers:
         if self.deps.state.feature_paused.get(feature, False):
             return False
         service_by_feature = {
+            "kintai_auto_run": self.deps.kintai_auto_run_service,
             "x_feed": self.deps.x_feed_service,
             "pixiv_feed": self.deps.pixiv_feed_service,
             "youtube_feed": self.deps.youtube_feed_service,
@@ -328,6 +331,11 @@ class SeikaCommandHandlers:
             channel_ids=self.deps.config.target_channel_ids,
         )
         status_lines.extend(build_behavior_metric_lines(behavior_metrics, verbose=verbose and not public))
+        status_lines.append(
+            self.deps.kintai_auto_run_service.status_line(
+                feature_state=self.deps.feature_state_text("kintai_auto_run")
+            )
+        )
         self.deps.record_audit(
             user_id=interaction.user.id,
             command="/seika status",

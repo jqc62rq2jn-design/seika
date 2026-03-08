@@ -92,6 +92,21 @@ class KintaiScheduleSelection:
     target_work_dates: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class KintaiPreflightDecision:
+    skipped: bool
+    reason: str
+    run_date: dt.date
+    target_date: dt.date | None
+    start_time: str
+    end_time: str
+    break_minutes: str
+    night_break_minutes: str
+    target_work_dates: tuple[str, ...]
+    fallback_used: bool = False
+    warning: str = ""
+
+
 _TARGET_MONTH_PATTERN = re.compile(r"^\d{4}-\d{2}$")
 _SHIFT_LABEL_PATTERN = re.compile(r"^(\d{2}):(\d{2})-(\d{2}):(\d{2})$")
 
@@ -546,6 +561,143 @@ def select_shift_schedule_for_run_date(
     )
 
 
+def resolve_kintai_preflight(
+    config: KintaiAutomationConfig,
+    *,
+    run_date: dt.date,
+    require_schedule: bool,
+) -> KintaiPreflightDecision:
+    target_date = run_date - dt.timedelta(days=1)
+    target_work_dates: tuple[str, ...] = (target_date.isoformat(),)
+    fallback = KintaiPreflightDecision(
+        skipped=False,
+        reason="",
+        run_date=run_date,
+        target_date=target_date,
+        start_time=config.start_time,
+        end_time=config.end_time,
+        break_minutes=config.break_minutes,
+        night_break_minutes=config.night_break_minutes,
+        target_work_dates=target_work_dates,
+    )
+
+    schedule_path = (config.shift_schedule_path or "").strip()
+    if not schedule_path:
+        if require_schedule:
+            return KintaiPreflightDecision(
+                skipped=True,
+                reason="シフトJSONが未設定です。",
+                run_date=run_date,
+                target_date=None,
+                start_time=config.start_time,
+                end_time=config.end_time,
+                break_minutes=config.break_minutes,
+                night_break_minutes=config.night_break_minutes,
+                target_work_dates=(),
+            )
+        return fallback
+
+    schedule, schedule_error = load_shift_schedule(schedule_path)
+    if schedule_error:
+        if require_schedule:
+            return KintaiPreflightDecision(
+                skipped=True,
+                reason=schedule_error,
+                run_date=run_date,
+                target_date=None,
+                start_time=config.start_time,
+                end_time=config.end_time,
+                break_minutes=config.break_minutes,
+                night_break_minutes=config.night_break_minutes,
+                target_work_dates=(),
+            )
+        return KintaiPreflightDecision(
+            skipped=False,
+            reason="",
+            run_date=run_date,
+            target_date=fallback.target_date,
+            start_time=fallback.start_time,
+            end_time=fallback.end_time,
+            break_minutes=fallback.break_minutes,
+            night_break_minutes=fallback.night_break_minutes,
+            target_work_dates=fallback.target_work_dates,
+            fallback_used=True,
+            warning=schedule_error,
+        )
+
+    if schedule is None:
+        if require_schedule:
+            return KintaiPreflightDecision(
+                skipped=True,
+                reason="シフトJSONを読み込めませんでした。",
+                run_date=run_date,
+                target_date=None,
+                start_time=config.start_time,
+                end_time=config.end_time,
+                break_minutes=config.break_minutes,
+                night_break_minutes=config.night_break_minutes,
+                target_work_dates=(),
+            )
+        return fallback
+
+    current, current_reason = is_shift_schedule_current_for_run_date(
+        schedule,
+        run_date=run_date,
+    )
+    if not current:
+        return KintaiPreflightDecision(
+            skipped=True,
+            reason=(
+                "最新シフト未反映のため自動処理を停止しました。"
+                f" {current_reason} run_date={run_date.isoformat()}"
+            ),
+            run_date=run_date,
+            target_date=None,
+            start_time=config.start_time,
+            end_time=config.end_time,
+            break_minutes=config.break_minutes,
+            night_break_minutes=config.night_break_minutes,
+            target_work_dates=(),
+        )
+
+    selection = select_shift_schedule_for_run_date(
+        schedule,
+        run_date=run_date,
+        default_start_time=config.start_time,
+        default_end_time=config.end_time,
+        default_break_minutes=config.break_minutes,
+        default_night_break_minutes=config.night_break_minutes,
+    )
+    target_work_dates = selection.target_work_dates
+    if selection.skipped or selection.target_date is None:
+        return KintaiPreflightDecision(
+            skipped=True,
+            reason=(
+                selection.skip_reason
+                + f" run_date={run_date.isoformat()} target_work_dates={list(target_work_dates)}"
+            ),
+            run_date=run_date,
+            target_date=None,
+            start_time=config.start_time,
+            end_time=config.end_time,
+            break_minutes=config.break_minutes,
+            night_break_minutes=config.night_break_minutes,
+            target_work_dates=target_work_dates,
+        )
+
+    return KintaiPreflightDecision(
+        skipped=False,
+        reason="",
+        run_date=run_date,
+        target_date=selection.target_date,
+        start_time=selection.start_time,
+        end_time=selection.end_time,
+        break_minutes=selection.break_minutes,
+        night_break_minutes=selection.night_break_minutes,
+        target_work_dates=target_work_dates,
+    )
+
+
 async def run_kintai_automation(
     config: KintaiAutomationConfig,
     *,
@@ -563,72 +715,34 @@ async def run_kintai_automation(
     tz = ZoneInfo(config.timezone)
     now_local = dt.datetime.now(tz)
     run_date = now_local.date()
+    preflight = resolve_kintai_preflight(
+        config,
+        run_date=run_date,
+        require_schedule=False,
+    )
+    if preflight.warning:
+        active_logger.warning(
+            "[kintai] shift schedule load failed; fallback to fixed config detail=%s",
+            preflight.warning,
+        )
+    if preflight.skipped or preflight.target_date is None:
+        return KintaiRunResult(
+            ok=True,
+            skipped=True,
+            sent_mail=False,
+            reason=preflight.reason,
+            final_url="",
+            screenshot_path=str(screenshot_path),
+            dialogs=(),
+            source=source,
+        )
 
-    target_date = run_date - dt.timedelta(days=1)
-    input_start_time = config.start_time
-    input_end_time = config.end_time
-    input_break_minutes = config.break_minutes
-    input_night_break_minutes = config.night_break_minutes
-    target_work_dates: tuple[str, ...] = (target_date.isoformat(),)
-
-    schedule_path = (config.shift_schedule_path or "").strip()
-    if schedule_path:
-        schedule, schedule_error = load_shift_schedule(schedule_path)
-        if schedule_error:
-            active_logger.warning(
-                "[kintai] shift schedule load failed; fallback to fixed config path=%s detail=%s",
-                schedule_path,
-                schedule_error,
-            )
-        elif schedule is not None:
-            current, current_reason = is_shift_schedule_current_for_run_date(
-                schedule,
-                run_date=run_date,
-            )
-            if not current:
-                return KintaiRunResult(
-                    ok=True,
-                    skipped=True,
-                    sent_mail=False,
-                    reason=(
-                        "最新シフト未反映のため自動処理を停止しました。"
-                        f" {current_reason} run_date={run_date.isoformat()}"
-                    ),
-                    final_url="",
-                    screenshot_path=str(screenshot_path),
-                    dialogs=(),
-                    source=source,
-                )
-
-            selection = select_shift_schedule_for_run_date(
-                schedule,
-                run_date=run_date,
-                default_start_time=config.start_time,
-                default_end_time=config.end_time,
-                default_break_minutes=config.break_minutes,
-                default_night_break_minutes=config.night_break_minutes,
-            )
-            target_work_dates = selection.target_work_dates
-            if selection.skipped or selection.target_date is None:
-                return KintaiRunResult(
-                    ok=True,
-                    skipped=True,
-                    sent_mail=False,
-                    reason=(
-                        selection.skip_reason
-                        + f" run_date={run_date.isoformat()} target_work_dates={list(target_work_dates)}"
-                    ),
-                    final_url="",
-                    screenshot_path=str(screenshot_path),
-                    dialogs=(),
-                    source=source,
-                )
-
-            target_date = selection.target_date
-            input_start_time = selection.start_time
-            input_end_time = selection.end_time
-            input_break_minutes = selection.break_minutes
-            input_night_break_minutes = selection.night_break_minutes
+    target_date = preflight.target_date
+    input_start_time = preflight.start_time
+    input_end_time = preflight.end_time
+    input_break_minutes = preflight.break_minutes
+    input_night_break_minutes = preflight.night_break_minutes
+    target_work_dates = preflight.target_work_dates
 
     def _decision_context() -> str:
         joined = ", ".join(target_work_dates) if target_work_dates else "none"

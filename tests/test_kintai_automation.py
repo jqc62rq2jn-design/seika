@@ -12,6 +12,8 @@ from kintai_automation import (
     is_execution_context_destroyed_error,
     is_shift_schedule_current_for_run_date,
     normalize_shift_schedule,
+    KintaiAutomationConfig,
+    resolve_kintai_preflight,
     select_shift_schedule_for_run_date,
     upsert_shift_schedule_month,
 )
@@ -323,3 +325,36 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
             [month["target_month"] for month in updated["months"]],
             ["2026-02", "2026-03", "2026-04"],
         )
+
+    def test_resolve_kintai_preflight_falls_back_without_schedule_when_not_required(self) -> None:
+        decision = resolve_kintai_preflight(
+            KintaiAutomationConfig(
+                login_url="https://example.com",
+                corp_id="corp",
+                user_id="user",
+                password="pw",
+                shift_schedule_path="",
+            ),
+            run_date=dt.date(2026, 3, 3),
+            require_schedule=False,
+        )
+
+        self.assertFalse(decision.skipped)
+        self.assertEqual(decision.target_date, dt.date(2026, 3, 2))
+        self.assertEqual(decision.target_work_dates, ("2026-03-02",))
+
+    def test_resolve_kintai_preflight_requires_schedule_for_auto_run(self) -> None:
+        decision = resolve_kintai_preflight(
+            KintaiAutomationConfig(
+                login_url="https://example.com",
+                corp_id="corp",
+                user_id="user",
+                password="pw",
+                shift_schedule_path="",
+            ),
+            run_date=dt.date(2026, 3, 3),
+            require_schedule=True,
+        )
+
+        self.assertTrue(decision.skipped)
+        self.assertIn("シフトJSONが未設定", decision.reason)
