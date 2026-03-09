@@ -598,6 +598,30 @@ class YouTubeFeedMonitor:
         async with self.semaphore:
             await self._check_channel(source)
 
+    async def _sync_existing_videos_without_notification(
+        self,
+        source: str,
+        channel_id: str,
+        videos: list[YouTubeVideo],
+        *,
+        stream_source: bool,
+    ) -> tuple[int, int]:
+        if not stream_source:
+            for video in videos:
+                self.state_store.add_notified(channel_id, video.video_id)
+            return len(videos), 0
+
+        synced = 0
+        preserved = 0
+        for video in videos:
+            stage = await self._fetch_video_stage_with_retry(source, video.video_id)
+            if stage in {YOUTUBE_VIDEO_STAGE_ARCHIVED, YOUTUBE_VIDEO_STAGE_REGULAR}:
+                self.state_store.add_notified(channel_id, video.video_id)
+                synced += 1
+                continue
+            preserved += 1
+        return synced, preserved
+
     async def _check_channel(self, source: str) -> None:
         channel_id = await self._resolve_channel_id_with_retry(source)
         stream_source = is_stream_target_source(source)
@@ -609,19 +633,45 @@ class YouTubeFeedMonitor:
 
         if not self.state_store.is_bootstrapped(channel_id):
             if self.config.bootstrap_silent:
-                for video in videos:
-                    self.state_store.add_notified(channel_id, video.video_id)
+                synced, preserved = await self._sync_existing_videos_without_notification(
+                    source,
+                    channel_id,
+                    videos,
+                    stream_source=stream_source,
+                )
                 self.state_store.set_bootstrapped(channel_id, True)
                 self.startup_synced_channels.add(channel_id)
-                logging.info("youtube channel=%s を初期同期しました。件数=%d", channel_id, len(videos))
+                if stream_source:
+                    logging.info(
+                        "youtube channel=%s を初期同期しました。件数=%d 既読化=%d 保留=%d",
+                        channel_id,
+                        len(videos),
+                        synced,
+                        preserved,
+                    )
+                else:
+                    logging.info("youtube channel=%s を初期同期しました。件数=%d", channel_id, len(videos))
                 return
             self.state_store.set_bootstrapped(channel_id, True)
 
         if was_bootstrapped and self.config.sync_on_start_only and startup_sync_pending:
-            for video in videos:
-                self.state_store.add_notified(channel_id, video.video_id)
+            synced, preserved = await self._sync_existing_videos_without_notification(
+                source,
+                channel_id,
+                videos,
+                stream_source=stream_source,
+            )
             self.startup_synced_channels.add(channel_id)
-            logging.info("youtube channel=%s を起動時同期しました。件数=%d", channel_id, len(videos))
+            if stream_source:
+                logging.info(
+                    "youtube channel=%s を起動時同期しました。件数=%d 既読化=%d 保留=%d",
+                    channel_id,
+                    len(videos),
+                    synced,
+                    preserved,
+                )
+            else:
+                logging.info("youtube channel=%s を起動時同期しました。件数=%d", channel_id, len(videos))
             return
 
         new_videos = [
