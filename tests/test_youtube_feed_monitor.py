@@ -22,7 +22,14 @@ class _DummyDiscordClient:
 
 
 class YouTubeFeedMonitorStreamTests(unittest.IsolatedAsyncioTestCase):
-    def _build_config(self, *, state_path: Path, source: str) -> MonitorConfig:
+    def _build_config(
+        self,
+        *,
+        state_path: Path,
+        source: str,
+        bootstrap_silent: bool = True,
+        sync_on_start_only: bool = False,
+    ) -> MonitorConfig:
         return MonitorConfig(
             notify_channel_id=123456789,
             target_channels=[source],
@@ -32,8 +39,8 @@ class YouTubeFeedMonitorStreamTests(unittest.IsolatedAsyncioTestCase):
             max_notified_ids=500,
             retry_count=1,
             request_timeout_seconds=10,
-            bootstrap_silent=True,
-            sync_on_start_only=False,
+            bootstrap_silent=bootstrap_silent,
+            sync_on_start_only=sync_on_start_only,
             lock_path=state_path.with_suffix(".lock"),
         )
 
@@ -133,4 +140,82 @@ class YouTubeFeedMonitorStreamTests(unittest.IsolatedAsyncioTestCase):
 
             await monitor._check_channel(source)
             discord_channel.send.assert_not_awaited()
+            self.assertTrue(state_store.has_notified(channel_id, video.video_id))
+
+    async def test_stream_startup_sync_keeps_live_video_unnotified_until_archived(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "youtube_state.json"
+            state_store = JsonStateStore(state_path, max_notified_ids=500)
+            source = "https://www.youtube.com/@example/streams"
+            config = self._build_config(
+                state_path=state_path,
+                source=source,
+                bootstrap_silent=False,
+                sync_on_start_only=True,
+            )
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            channel_id = "UCabcdefghijklmnopqrstuv"
+            state_store.set_bootstrapped(channel_id, True)
+
+            video = YouTubeVideo(
+                channel_id=channel_id,
+                channel_title="Example Channel",
+                video_id="abc123startup",
+                title="Startup Stream",
+                url="https://www.youtube.com/watch?v=abc123startup",
+                published_at=datetime(2026, 2, 27, tzinfo=timezone.utc),
+            )
+            youtube = SimpleNamespace(
+                resolve_channel_id=AsyncMock(return_value=channel_id),
+                fetch_recent_videos=AsyncMock(return_value=[video]),
+                fetch_video_stage=AsyncMock(side_effect=["live", "archived"]),
+            )
+            monitor = YouTubeFeedMonitor(client, config, youtube, state_store)
+
+            await monitor._check_channel(source)
+            discord_channel.send.assert_not_awaited()
+            self.assertFalse(state_store.has_notified(channel_id, video.video_id))
+
+            await monitor._check_channel(source)
+            discord_channel.send.assert_awaited_once_with(monitor._build_notify_message(video))
+            self.assertTrue(state_store.has_notified(channel_id, video.video_id))
+
+    async def test_stream_bootstrap_silent_keeps_upcoming_video_unnotified_until_archived(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "youtube_state.json"
+            state_store = JsonStateStore(state_path, max_notified_ids=500)
+            source = "https://www.youtube.com/@example/streams"
+            config = self._build_config(
+                state_path=state_path,
+                source=source,
+                bootstrap_silent=True,
+                sync_on_start_only=False,
+            )
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            channel_id = "UCabcdefghijklmnopqrstuv"
+
+            video = YouTubeVideo(
+                channel_id=channel_id,
+                channel_title="Example Channel",
+                video_id="abc123bootstrap",
+                title="Bootstrap Stream",
+                url="https://www.youtube.com/watch?v=abc123bootstrap",
+                published_at=datetime(2026, 2, 27, tzinfo=timezone.utc),
+            )
+            youtube = SimpleNamespace(
+                resolve_channel_id=AsyncMock(return_value=channel_id),
+                fetch_recent_videos=AsyncMock(return_value=[video]),
+                fetch_video_stage=AsyncMock(side_effect=["upcoming", "archived"]),
+            )
+            monitor = YouTubeFeedMonitor(client, config, youtube, state_store)
+
+            await monitor._check_channel(source)
+            discord_channel.send.assert_not_awaited()
+            self.assertTrue(state_store.is_bootstrapped(channel_id))
+            self.assertFalse(state_store.has_notified(channel_id, video.video_id))
+
+            await monitor._check_channel(source)
+            discord_channel.send.assert_awaited_once_with(monitor._build_notify_message(video))
             self.assertTrue(state_store.has_notified(channel_id, video.video_id))
