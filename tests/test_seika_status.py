@@ -9,6 +9,7 @@ from features.common import BotBehaviorChannelMetrics, BotBehaviorMetricsSummary
 from seika_status import (
     RuntimeGitState,
     build_behavior_metric_lines,
+    detect_cover_feed_lock_state,
     detect_apple_newsroom_feed_lock_state,
     build_status_lines,
     detect_openai_release_feed_lock_state,
@@ -67,6 +68,7 @@ class SeikaStatusTests(unittest.TestCase):
             lock_path = Path(tmp_dir) / ".x_feed.lock"
             pixiv_lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
             youtube_lock_path = Path(tmp_dir) / ".youtube_feed.lock"
+            cover_lock_path = Path(tmp_dir) / ".cover_feed.lock"
             apple_newsroom_lock_path = Path(tmp_dir) / ".apple_newsroom_feed.lock"
             white_house_lock_path = Path(tmp_dir) / ".white_house_feed.lock"
             openai_release_lock_path = Path(tmp_dir) / ".openai_release_feed.lock"
@@ -97,6 +99,10 @@ class SeikaStatusTests(unittest.TestCase):
                 youtube_feed_started=False,
                 youtube_feed_enabled=True,
                 youtube_feed_last_error="RuntimeError: youtube",
+                cover_feed_state="running",
+                cover_feed_started=False,
+                cover_feed_enabled=True,
+                cover_feed_last_error="RuntimeError: cover",
                 apple_newsroom_feed_state="running",
                 apple_newsroom_feed_started=False,
                 apple_newsroom_feed_enabled=True,
@@ -133,6 +139,7 @@ class SeikaStatusTests(unittest.TestCase):
                 x_feed_lock_path=lock_path,
                 pixiv_feed_lock_path=pixiv_lock_path,
                 youtube_feed_lock_path=youtube_lock_path,
+                cover_feed_lock_path=cover_lock_path,
                 apple_newsroom_feed_lock_path=apple_newsroom_lock_path,
                 white_house_feed_lock_path=white_house_lock_path,
                 openai_release_feed_lock_path=openai_release_lock_path,
@@ -157,6 +164,10 @@ class SeikaStatusTests(unittest.TestCase):
             "pixiv_feed: running (started=False, enabled=True, last_error=RuntimeError: pixiv)",
             text,
         )
+        self.assertIn(
+            "cover_feed: running (started=False, enabled=True, last_error=RuntimeError: cover)",
+            text,
+        )
         self.assertIn("pause_state: restored=True warning=-", text)
         self.assertIn(
             "quiet_hours: tz=Asia/Tokyo active=starter rules=starter=00:00-08:00",
@@ -171,6 +182,7 @@ class SeikaStatusTests(unittest.TestCase):
         self.assertIn("x_feed_lock_path:", text)
         self.assertIn("pixiv_feed_lock_path:", text)
         self.assertIn("youtube_feed_lock_path:", text)
+        self.assertIn("cover_feed_lock_path:", text)
         self.assertIn("apple_newsroom_feed_lock_path:", text)
         self.assertIn("white_house_feed_lock_path:", text)
         self.assertIn("openai_release_feed_lock_path:", text)
@@ -181,6 +193,7 @@ class SeikaStatusTests(unittest.TestCase):
             lock_path = Path(tmp_dir) / ".x_feed.lock"
             pixiv_lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
             youtube_lock_path = Path(tmp_dir) / ".youtube_feed.lock"
+            cover_lock_path = Path(tmp_dir) / ".cover_feed.lock"
             apple_newsroom_lock_path = Path(tmp_dir) / ".apple_newsroom_feed.lock"
             white_house_lock_path = Path(tmp_dir) / ".white_house_feed.lock"
             openai_release_lock_path = Path(tmp_dir) / ".openai_release_feed.lock"
@@ -211,6 +224,10 @@ class SeikaStatusTests(unittest.TestCase):
                 youtube_feed_started=False,
                 youtube_feed_enabled=False,
                 youtube_feed_last_error="",
+                cover_feed_state="running",
+                cover_feed_started=False,
+                cover_feed_enabled=False,
+                cover_feed_last_error="",
                 apple_newsroom_feed_state="running",
                 apple_newsroom_feed_started=False,
                 apple_newsroom_feed_enabled=False,
@@ -247,6 +264,7 @@ class SeikaStatusTests(unittest.TestCase):
                 x_feed_lock_path=lock_path,
                 pixiv_feed_lock_path=pixiv_lock_path,
                 youtube_feed_lock_path=youtube_lock_path,
+                cover_feed_lock_path=cover_lock_path,
                 apple_newsroom_feed_lock_path=apple_newsroom_lock_path,
                 white_house_feed_lock_path=white_house_lock_path,
                 openai_release_feed_lock_path=openai_release_lock_path,
@@ -256,6 +274,7 @@ class SeikaStatusTests(unittest.TestCase):
         text = "\n".join(lines)
         self.assertIn("pixiv_feed_lock: disabled", text)
         self.assertIn("youtube_feed_lock: disabled", text)
+        self.assertIn("cover_feed_lock: disabled", text)
         self.assertIn("apple_newsroom_feed_lock: disabled", text)
         self.assertIn("white_house_feed_lock: disabled", text)
         self.assertIn("openai_release_feed_lock: disabled", text)
@@ -266,6 +285,7 @@ class SeikaStatusTests(unittest.TestCase):
             lock_path = Path(tmp_dir) / ".x_feed.lock"
             pixiv_lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
             youtube_lock_path = Path(tmp_dir) / ".youtube_feed.lock"
+            cover_lock_path = Path(tmp_dir) / ".cover_feed.lock"
             apple_newsroom_lock_path = Path(tmp_dir) / ".apple_newsroom_feed.lock"
             white_house_lock_path = Path(tmp_dir) / ".white_house_feed.lock"
             openai_release_lock_path = Path(tmp_dir) / ".openai_release_feed.lock"
@@ -296,6 +316,10 @@ class SeikaStatusTests(unittest.TestCase):
                 youtube_feed_started=False,
                 youtube_feed_enabled=False,
                 youtube_feed_last_error="",
+                cover_feed_state="running",
+                cover_feed_started=False,
+                cover_feed_enabled=False,
+                cover_feed_last_error="",
                 apple_newsroom_feed_state="running",
                 apple_newsroom_feed_started=False,
                 apple_newsroom_feed_enabled=False,
@@ -332,6 +356,7 @@ class SeikaStatusTests(unittest.TestCase):
                 x_feed_lock_path=lock_path,
                 pixiv_feed_lock_path=pixiv_lock_path,
                 youtube_feed_lock_path=youtube_lock_path,
+                cover_feed_lock_path=cover_lock_path,
                 apple_newsroom_feed_lock_path=apple_newsroom_lock_path,
                 white_house_feed_lock_path=white_house_lock_path,
                 openai_release_feed_lock_path=openai_release_lock_path,
@@ -355,6 +380,11 @@ class SeikaStatusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             lock_path = Path(tmp_dir) / ".apple_newsroom_feed.lock"
             self.assertEqual(detect_apple_newsroom_feed_lock_state(lock_path), "absent")
+
+    def test_detect_cover_feed_lock_state_reports_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lock_path = Path(tmp_dir) / ".cover_feed.lock"
+            self.assertEqual(detect_cover_feed_lock_state(lock_path), "absent")
 
     def test_detect_white_house_feed_lock_state_reports_absent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

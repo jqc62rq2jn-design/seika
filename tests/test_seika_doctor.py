@@ -21,6 +21,7 @@ class SeikaDoctorTests(unittest.TestCase):
             x_feed_enabled=True,
             pixiv_feed_enabled=True,
             youtube_feed_enabled=True,
+            cover_feed_enabled=True,
             apple_newsroom_feed_enabled=True,
             white_house_feed_enabled=True,
             openai_release_feed_enabled=True,
@@ -120,6 +121,7 @@ class SeikaDoctorTests(unittest.TestCase):
                 x_feed_started=False,
                 pixiv_feed_started=False,
                 youtube_feed_started=False,
+                cover_feed_started=False,
                 apple_newsroom_feed_started=False,
                 white_house_feed_started=False,
                 openai_release_feed_started=False,
@@ -130,6 +132,7 @@ class SeikaDoctorTests(unittest.TestCase):
         by_name = {check.name: check for check in checks}
         self.assertEqual(by_name["pixiv_feed.runtime"].level, "WARN")
         self.assertEqual(by_name["youtube_feed.runtime"].level, "WARN")
+        self.assertEqual(by_name["cover_feed.runtime"].level, "WARN")
         self.assertEqual(by_name["apple_newsroom_feed.runtime"].level, "WARN")
         self.assertEqual(by_name["white_house_feed.runtime"].level, "WARN")
         self.assertEqual(by_name["openai_release_feed.runtime"].level, "WARN")
@@ -143,6 +146,7 @@ class SeikaDoctorTests(unittest.TestCase):
                 x_feed_started=True,
                 pixiv_feed_started=True,
                 youtube_feed_started=True,
+                cover_feed_started=True,
                 apple_newsroom_feed_started=True,
                 white_house_feed_started=True,
                 openai_release_feed_started=True,

@@ -46,6 +46,7 @@ from sensitive_masking import mask_sensitive_ids
 from usage_tracker import UsageTracker
 from seika_codex_handlers import SeikaCodexHandlerDeps, SeikaCodexHandlers
 from seika_commands import SeikaCommandDeps, SeikaCommandHandlers
+from cover_feed_service import CoverFeedService
 from apple_newsroom_feed_service import AppleNewsroomFeedService
 from openai_release_feed_service import OpenAIReleaseFeedService
 from white_house_feed_service import WhiteHouseFeedService
@@ -125,6 +126,10 @@ youtube_feed_service = YouTubeFeedService(
     discord_client=client,
     enabled=config.youtube_feed_enabled,
 )
+cover_feed_service = CoverFeedService(
+    discord_client=client,
+    enabled=config.cover_feed_enabled,
+)
 apple_newsroom_feed_service = AppleNewsroomFeedService(
     discord_client=client,
     enabled=config.apple_newsroom_feed_enabled,
@@ -168,6 +173,12 @@ x_feed_lock_path = Path(first_env("X_FEED_LOCK_PATH", default=".x_feed.lock"))
 pixiv_feed_lock_path = Path(first_env("PIXIV_FEED_LOCK_PATH", default="data/.pixiv_feed.lock"))
 youtube_feed_lock_path = Path(
     first_env("YOUTUBE_FEED_LOCK_PATH", default="data/.youtube_feed.lock")
+)
+cover_feed_lock_path = Path(
+    first_env(
+        "COVER_FEED_LOCK_PATH",
+        default="data/.cover_feed.lock",
+    )
 )
 apple_newsroom_feed_lock_path = Path(
     first_env(
@@ -391,6 +402,12 @@ def _feature_state_text(feature: str) -> str:
         feature == "youtube_feed"
         and not youtube_feed_service.started
         and youtube_feed_service.last_status_error()
+    ):
+        return "error"
+    if (
+        feature == "cover_feed"
+        and not cover_feed_service.started
+        and cover_feed_service.last_status_error()
     ):
         return "error"
     if (
@@ -905,6 +922,8 @@ async def _pause_feature(feature: str) -> None:
         await pixiv_feed_service.stop()
     if feature == "youtube_feed":
         await youtube_feed_service.stop()
+    if feature == "cover_feed":
+        await cover_feed_service.stop()
     if feature == "apple_newsroom_feed":
         await apple_newsroom_feed_service.stop()
     if feature == "white_house_feed":
@@ -928,6 +947,8 @@ async def _resume_feature(feature: str) -> None:
         await pixiv_feed_service.start()
     if feature == "youtube_feed":
         await youtube_feed_service.start()
+    if feature == "cover_feed":
+        await cover_feed_service.start()
     if feature == "apple_newsroom_feed":
         await apple_newsroom_feed_service.start()
     if feature == "white_house_feed":
@@ -1004,12 +1025,14 @@ command_handlers = SeikaCommandHandlers(
         x_feed_service=x_feed_service,
         pixiv_feed_service=pixiv_feed_service,
         youtube_feed_service=youtube_feed_service,
+        cover_feed_service=cover_feed_service,
         apple_newsroom_feed_service=apple_newsroom_feed_service,
         white_house_feed_service=white_house_feed_service,
         openai_release_feed_service=openai_release_feed_service,
         x_feed_lock_path=x_feed_lock_path,
         pixiv_feed_lock_path=pixiv_feed_lock_path,
         youtube_feed_lock_path=youtube_feed_lock_path,
+        cover_feed_lock_path=cover_feed_lock_path,
         apple_newsroom_feed_lock_path=apple_newsroom_feed_lock_path,
         white_house_feed_lock_path=white_house_feed_lock_path,
         openai_release_feed_lock_path=openai_release_feed_lock_path,
@@ -1126,6 +1149,13 @@ async def _start_leader_runtime() -> None:
         paused=state.feature_paused.get("youtube_feed", False),
         pause_reason="paused",
         service=youtube_feed_service,
+        logger=logger,
+    )
+    await start_optional_service(
+        feature_name="cover_feed",
+        paused=state.feature_paused.get("cover_feed", False),
+        pause_reason="paused",
+        service=cover_feed_service,
         logger=logger,
     )
     await start_optional_service(
@@ -1299,7 +1329,7 @@ async def _handle_standby_ready() -> None:
     if codex_worker_enabled:
         logger.info("[codex_worker] standby instance: worker startup skipped")
     logger.info(
-        "[leader] standby instance: starter/year_progress/kintai_auto_run/x_feed/pixiv_feed/youtube_feed/apple_newsroom_feed/white_house_feed/openai_release_feed startup skipped"
+        "[leader] standby instance: starter/year_progress/kintai_auto_run/x_feed/pixiv_feed/youtube_feed/cover_feed/apple_newsroom_feed/white_house_feed/openai_release_feed startup skipped"
     )
     if not leader_eligible:
         logger.info("[leader] promotion disabled for role=%s", instance_role)
@@ -1373,6 +1403,7 @@ async def shutdown() -> None:
     await x_feed_service.stop()
     await pixiv_feed_service.stop()
     await youtube_feed_service.stop()
+    await cover_feed_service.stop()
     await apple_newsroom_feed_service.stop()
     await white_house_feed_service.stop()
     await openai_release_feed_service.stop()
