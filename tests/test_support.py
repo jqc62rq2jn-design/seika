@@ -95,6 +95,7 @@ def make_config(**overrides) -> SeikaConfig:
         "x_feed_enabled": False,
         "pixiv_feed_enabled": False,
         "youtube_feed_enabled": False,
+        "cover_feed_enabled": False,
         "apple_newsroom_feed_enabled": False,
         "white_house_feed_enabled": False,
         "openai_release_feed_enabled": False,

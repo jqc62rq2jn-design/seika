@@ -60,6 +60,10 @@ def detect_youtube_feed_lock_state(lock_path: Path) -> str:
     return _detect_lock_state(lock_path)
 
 
+def detect_cover_feed_lock_state(lock_path: Path) -> str:
+    return _detect_lock_state(lock_path)
+
+
 def detect_apple_newsroom_feed_lock_state(lock_path: Path) -> str:
     return _detect_lock_state(lock_path)
 
@@ -176,6 +180,10 @@ def build_status_lines(
     youtube_feed_started: bool,
     youtube_feed_enabled: bool,
     youtube_feed_last_error: str | None,
+    cover_feed_state: str,
+    cover_feed_started: bool,
+    cover_feed_enabled: bool,
+    cover_feed_last_error: str | None,
     apple_newsroom_feed_state: str,
     apple_newsroom_feed_started: bool,
     apple_newsroom_feed_enabled: bool,
@@ -207,6 +215,7 @@ def build_status_lines(
     x_feed_lock_path: Path,
     pixiv_feed_lock_path: Path,
     youtube_feed_lock_path: Path,
+    cover_feed_lock_path: Path,
     apple_newsroom_feed_lock_path: Path,
     white_house_feed_lock_path: Path,
     openai_release_feed_lock_path: Path,
@@ -225,6 +234,9 @@ def build_status_lines(
         "disabled"
         if not youtube_feed_enabled
         else detect_youtube_feed_lock_state(youtube_feed_lock_path)
+    )
+    cover_feed_lock_state = (
+        "disabled" if not cover_feed_enabled else detect_cover_feed_lock_state(cover_feed_lock_path)
     )
     apple_newsroom_feed_lock_state = (
         "disabled"
@@ -283,6 +295,11 @@ def build_status_lines(
             f"last_error={_format_error_text(youtube_feed_last_error)})"
         ),
         (
+            "cover_feed: "
+            f"{cover_feed_state} (started={cover_feed_started}, enabled={cover_feed_enabled}, "
+            f"last_error={_format_error_text(cover_feed_last_error)})"
+        ),
+        (
             "apple_newsroom_feed: "
             f"{apple_newsroom_feed_state} (started={apple_newsroom_feed_started}, "
             f"enabled={apple_newsroom_feed_enabled}, "
@@ -316,6 +333,7 @@ def build_status_lines(
         f"x_feed_lock: {x_feed_lock_state}",
         f"pixiv_feed_lock: {pixiv_feed_lock_state}",
         f"youtube_feed_lock: {youtube_feed_lock_state}",
+        f"cover_feed_lock: {cover_feed_lock_state}",
         f"apple_newsroom_feed_lock: {apple_newsroom_feed_lock_state}",
         f"white_house_feed_lock: {white_house_feed_lock_state}",
         f"openai_release_feed_lock: {openai_release_feed_lock_state}",
@@ -329,6 +347,7 @@ def build_status_lines(
         lines.append(f"x_feed_lock_path: {x_feed_lock_path}")
         lines.append(f"pixiv_feed_lock_path: {pixiv_feed_lock_path}")
         lines.append(f"youtube_feed_lock_path: {youtube_feed_lock_path}")
+        lines.append(f"cover_feed_lock_path: {cover_feed_lock_path}")
         lines.append(f"apple_newsroom_feed_lock_path: {apple_newsroom_feed_lock_path}")
         lines.append(f"white_house_feed_lock_path: {white_house_feed_lock_path}")
         lines.append(f"openai_release_feed_lock_path: {openai_release_feed_lock_path}")
