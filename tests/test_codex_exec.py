@@ -425,7 +425,7 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.progress_message_count, 0)
         self.assertEqual(result.progress_agent_message_count, 0)
 
-    async def test_run_codex_exec_timeout_switches_to_handoff_summary(self) -> None:
+    async def test_run_codex_exec_timeout_does_not_switch_to_handoff_summary_when_disabled(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             thread_state_path = Path(tmp_dir) / "threads.json"
             config = CodexExecConfig(
@@ -450,13 +450,7 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
                 thread_id: str,
                 cfg: CodexExecConfig,
             ) -> list[str]:
-                self.assertEqual(thread_id, "thread-1")
-                self.assertIn("残タスク(優先順)", prompt)
-                code = (
-                    "import json; "
-                    "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'完了事項: - A\\n残タスク(優先順): 1. B'}}))"
-                )
-                return ["python3", "-c", code]
+                raise AssertionError("handoff should stay disabled")
 
             progress_messages: list[str] = []
 
@@ -474,13 +468,12 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
                     on_agent_message=on_progress,
                 )
 
-            self.assertTrue(result.ok)
-            self.assertFalse(result.timed_out)
-            self.assertEqual(result.return_code, 0)
-            self.assertIn("残タスク(優先順)", result.final_message)
-            self.assertGreaterEqual(result.progress_message_count, 1)
-            self.assertGreaterEqual(result.progress_agent_message_count, 1)
-            self.assertIn(
+            self.assertFalse(result.ok)
+            self.assertTrue(result.timed_out)
+            self.assertNotEqual(result.return_code, 0)
+            self.assertEqual(result.progress_message_count, 0)
+            self.assertEqual(result.progress_agent_message_count, 0)
+            self.assertNotIn(
                 "[handoff] 実行時間が上限の2/3に達したため、残タスク整理モードへ移行します。",
                 progress_messages,
             )
