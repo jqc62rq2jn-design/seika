@@ -54,6 +54,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.kintai_auto_run_poll_seconds, 15)
         self.assertTrue(config.pixiv_feed_enabled)
         self.assertFalse(config.youtube_feed_enabled)
+        self.assertFalse(config.cover_feed_enabled)
         self.assertFalse(config.apple_newsroom_feed_enabled)
         self.assertFalse(config.white_house_feed_enabled)
         self.assertFalse(config.openai_release_feed_enabled)
@@ -107,6 +108,7 @@ class SeikaEnvTests(unittest.TestCase):
             "STARTER_MODE_CONTEXT_WEIGHT": "1.7",
             "STARTER_MODE_AMBIENT_WEIGHT": "0.4",
             "YOUTUBE_FEED_ENABLED": "true",
+            "COVER_FEED_ENABLED": "true",
             "APPLE_NEWSROOM_FEED_ENABLED": "true",
             "WHITE_HOUSE_FEED_ENABLED": "true",
             "OPENAI_RELEASE_FEED_ENABLED": "true",
@@ -182,6 +184,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.kintai_auto_run_history_retention_days, 45)
         self.assertEqual(config.kintai_auto_run_poll_seconds, 25)
         self.assertTrue(config.youtube_feed_enabled)
+        self.assertTrue(config.cover_feed_enabled)
         self.assertTrue(config.apple_newsroom_feed_enabled)
         self.assertTrue(config.white_house_feed_enabled)
         self.assertTrue(config.openai_release_feed_enabled)

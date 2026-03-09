@@ -24,6 +24,7 @@ FeatureName = Literal[
     "x_feed",
     "pixiv_feed",
     "youtube_feed",
+    "cover_feed",
     "apple_newsroom_feed",
     "white_house_feed",
     "openai_release_feed",
@@ -70,12 +71,14 @@ class SeikaCommandDeps:
     x_feed_service: Any
     pixiv_feed_service: Any
     youtube_feed_service: Any
+    cover_feed_service: Any
     apple_newsroom_feed_service: Any
     white_house_feed_service: Any
     openai_release_feed_service: Any
     x_feed_lock_path: Path
     pixiv_feed_lock_path: Path
     youtube_feed_lock_path: Path
+    cover_feed_lock_path: Path
     apple_newsroom_feed_lock_path: Path
     white_house_feed_lock_path: Path
     openai_release_feed_lock_path: Path
@@ -109,6 +112,7 @@ class SeikaCommandHandlers:
             "x_feed": self.deps.x_feed_service,
             "pixiv_feed": self.deps.pixiv_feed_service,
             "youtube_feed": self.deps.youtube_feed_service,
+            "cover_feed": self.deps.cover_feed_service,
             "apple_newsroom_feed": self.deps.apple_newsroom_feed_service,
             "white_house_feed": self.deps.white_house_feed_service,
             "openai_release_feed": self.deps.openai_release_feed_service,
@@ -289,6 +293,10 @@ class SeikaCommandHandlers:
             youtube_feed_started=self.deps.youtube_feed_service.started,
             youtube_feed_enabled=self.deps.config.youtube_feed_enabled,
             youtube_feed_last_error=self.deps.youtube_feed_service.last_status_error(),
+            cover_feed_state=self.deps.feature_state_text("cover_feed"),
+            cover_feed_started=self.deps.cover_feed_service.started,
+            cover_feed_enabled=self.deps.config.cover_feed_enabled,
+            cover_feed_last_error=self.deps.cover_feed_service.last_status_error(),
             apple_newsroom_feed_state=self.deps.feature_state_text("apple_newsroom_feed"),
             apple_newsroom_feed_started=self.deps.apple_newsroom_feed_service.started,
             apple_newsroom_feed_enabled=self.deps.config.apple_newsroom_feed_enabled,
@@ -320,6 +328,7 @@ class SeikaCommandHandlers:
             x_feed_lock_path=self.deps.x_feed_lock_path,
             pixiv_feed_lock_path=self.deps.pixiv_feed_lock_path,
             youtube_feed_lock_path=self.deps.youtube_feed_lock_path,
+            cover_feed_lock_path=self.deps.cover_feed_lock_path,
             apple_newsroom_feed_lock_path=self.deps.apple_newsroom_feed_lock_path,
             white_house_feed_lock_path=self.deps.white_house_feed_lock_path,
             openai_release_feed_lock_path=self.deps.openai_release_feed_lock_path,
@@ -626,6 +635,7 @@ class SeikaCommandHandlers:
             x_feed_started=self.deps.x_feed_service.started,
             pixiv_feed_started=self.deps.pixiv_feed_service.started,
             youtube_feed_started=self.deps.youtube_feed_service.started,
+            cover_feed_started=self.deps.cover_feed_service.started,
             apple_newsroom_feed_started=self.deps.apple_newsroom_feed_service.started,
             white_house_feed_started=self.deps.white_house_feed_service.started,
             openai_release_feed_started=self.deps.openai_release_feed_service.started,
