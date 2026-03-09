@@ -10,6 +10,7 @@ from typing import Callable
 from features.common import BOT_REPLY_WINDOW_SECONDS
 from features.common import summarize_bot_behavior_metrics
 from seika_env import first_env
+from seika_status import detect_cover_feed_lock_state
 from seika_status import detect_apple_newsroom_feed_lock_state
 from seika_status import detect_openai_release_feed_lock_state
 from seika_status import detect_pixiv_feed_lock_state
@@ -56,6 +57,7 @@ def generate_doctor_checks(
     x_feed_started: bool,
     pixiv_feed_started: bool = False,
     youtube_feed_started: bool = False,
+    cover_feed_started: bool = False,
     apple_newsroom_feed_started: bool = False,
     white_house_feed_started: bool = False,
     openai_release_feed_started: bool = False,
@@ -188,6 +190,14 @@ def generate_doctor_checks(
             "YOUTUBE_FEED_LOCK_PATH",
             "data/.youtube_feed.lock",
             detect_youtube_feed_lock_state,
+        ),
+        (
+            "cover_feed",
+            bool(getattr(config, "cover_feed_enabled", False)),
+            cover_feed_started,
+            "COVER_FEED_LOCK_PATH",
+            "data/.cover_feed.lock",
+            detect_cover_feed_lock_state,
         ),
         (
             "apple_newsroom_feed",
