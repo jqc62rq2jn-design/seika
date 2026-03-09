@@ -17,6 +17,8 @@ from typing import Awaitable, Callable
 from sensitive_masking import mask_sensitive_ids
 
 VALID_SANDBOX_MODES = {"read-only", "workspace-write", "danger-full-access"}
+# Keep the handoff path dormant until we need it again for shorter/unstable Codex runtimes.
+TASK_HANDOFF_ENABLED = False
 TASK_HANDOFF_RATIO = 2.0 / 3.0
 TASK_HANDOFF_NOTICE = (
     "[handoff] 実行時間が上限の2/3に達したため、残タスク整理モードへ移行します。"
@@ -351,8 +353,12 @@ def _parse_json_event_line(line: str) -> tuple[str, str, list[str], int]:
 def _normalize_exec_config(config: CodexExecConfig) -> tuple[CodexExecConfig, int, int]:
     sandbox = config.sandbox if config.sandbox in VALID_SANDBOX_MODES else "read-only"
     safe_timeout = max(1, config.timeout_seconds)
-    first_phase_timeout = max(1, int(safe_timeout * TASK_HANDOFF_RATIO))
-    second_phase_timeout = max(0, safe_timeout - first_phase_timeout)
+    if TASK_HANDOFF_ENABLED:
+        first_phase_timeout = max(1, int(safe_timeout * TASK_HANDOFF_RATIO))
+        second_phase_timeout = max(0, safe_timeout - first_phase_timeout)
+    else:
+        first_phase_timeout = safe_timeout
+        second_phase_timeout = 0
     thread_state_path = Path(config.thread_state_path).expanduser()
     normalized_config = CodexExecConfig(
         workspace=config.workspace,
