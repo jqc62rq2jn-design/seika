@@ -3,10 +3,13 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 from youtube_feed import (
     JsonStateStore,
+    YouTubeClient,
     extract_channel_id_from_html,
+    is_html_document,
     is_stream_target_source,
     parse_feed_videos,
     parse_video_stage_from_watch_html,
@@ -185,6 +188,35 @@ class YouTubeFeedParsingTests(unittest.TestCase):
         </html>
         """
         self.assertEqual(parse_video_stage_from_watch_html(html), "archived")
+
+    def test_is_html_document_detects_doctype_and_html_root(self) -> None:
+        self.assertTrue(is_html_document("<!DOCTYPE html><html></html>"))
+        self.assertTrue(is_html_document("  <html lang='en'></html>"))
+        self.assertFalse(is_html_document("<?xml version='1.0'?><feed></feed>"))
+
+
+class YouTubeClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fetch_recent_videos_wraps_parse_error_as_runtime_error(self) -> None:
+        client = YouTubeClient(timeout_seconds=10)
+        client._fetch_text = AsyncMock(return_value="<feed>")
+
+        with self.assertRaisesRegex(RuntimeError, "feed parse error"):
+            await client.fetch_recent_videos(
+                channel_id="UCabcdefghijklmnopqrstuv",
+                limit=5,
+            )
+
+    async def test_fetch_recent_videos_rejects_html_payload(self) -> None:
+        client = YouTubeClient(timeout_seconds=10)
+        client._fetch_text = AsyncMock(
+            return_value="<!DOCTYPE html><html><body>temporary upstream error</body></html>"
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "unexpected HTML payload"):
+            await client.fetch_recent_videos(
+                channel_id="UCabcdefghijklmnopqrstuv",
+                limit=5,
+            )
 
 
 class YouTubeFeedStateTests(unittest.TestCase):

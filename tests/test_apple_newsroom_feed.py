@@ -3,8 +3,9 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock
 
-from apple_newsroom_feed import JsonStateStore, parse_feed_articles
+from apple_newsroom_feed import AppleNewsroomClient, JsonStateStore, is_html_document, parse_feed_articles
 
 
 class AppleNewsroomFeedParsingTests(unittest.TestCase):
@@ -68,6 +69,35 @@ class AppleNewsroomFeedParsingTests(unittest.TestCase):
 
         articles = parse_feed_articles(xml_text, limit=2)
         self.assertEqual([article.title for article in articles], ["Newer article", "Older article"])
+
+    def test_is_html_document_detects_doctype_and_html_root(self) -> None:
+        self.assertTrue(is_html_document("<!DOCTYPE html><html></html>"))
+        self.assertTrue(is_html_document(" <html><body></body></html>"))
+        self.assertFalse(is_html_document("<?xml version='1.0'?><feed></feed>"))
+
+
+class AppleNewsroomClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fetch_recent_articles_wraps_parse_error_as_runtime_error(self) -> None:
+        client = AppleNewsroomClient(timeout_seconds=10)
+        client._fetch_text = AsyncMock(return_value="<feed>")
+
+        with self.assertRaisesRegex(RuntimeError, "feed parse error"):
+            await client.fetch_recent_articles(
+                feed_url="https://www.apple.com/jp/newsroom/rss-feed.rss",
+                limit=5,
+            )
+
+    async def test_fetch_recent_articles_rejects_html_payload(self) -> None:
+        client = AppleNewsroomClient(timeout_seconds=10)
+        client._fetch_text = AsyncMock(
+            return_value="<!DOCTYPE html><html><body>temporary upstream error</body></html>"
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "unexpected HTML payload"):
+            await client.fetch_recent_articles(
+                feed_url="https://www.apple.com/jp/newsroom/rss-feed.rss",
+                limit=5,
+            )
 
 
 class AppleNewsroomFeedStateTests(unittest.TestCase):
