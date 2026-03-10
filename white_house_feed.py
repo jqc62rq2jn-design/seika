@@ -76,6 +76,11 @@ def env_bool(name: str, default: bool) -> bool:
     return raw.lower() in {"1", "true", "yes", "on"}
 
 
+def is_html_document(text: str) -> bool:
+    normalized = (text or "").lstrip().lower()
+    return normalized.startswith("<!doctype html") or normalized.startswith("<html")
+
+
 def parse_rss_datetime(raw: str) -> datetime:
     value = (raw or "").strip()
     if not value:
@@ -321,7 +326,14 @@ class WhiteHouseClient:
             feed_url,
             accept="application/rss+xml,application/xml,text/xml,*/*",
         )
-        return parse_feed_articles(xml_text, limit=limit)
+        if is_challenge_response(xml_text):
+            raise RuntimeError(f"challenge response detected: {feed_url}")
+        if is_html_document(xml_text):
+            raise RuntimeError(f"unexpected HTML payload: {feed_url}")
+        try:
+            return parse_feed_articles(xml_text, limit=limit)
+        except ET.ParseError as exc:
+            raise RuntimeError(f"feed parse error: {feed_url}") from exc
 
     async def _fetch_text(self, url: str, *, accept: str) -> str:
         headers = {
