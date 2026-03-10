@@ -90,6 +90,11 @@ def env_bool(name: str, default: bool) -> bool:
     return raw.lower() in {"1", "true", "yes", "on"}
 
 
+def is_html_document(text: str) -> bool:
+    normalized = (text or "").lstrip().lower()
+    return normalized.startswith("<!doctype html") or normalized.startswith("<html")
+
+
 def parse_target_channels(raw: str) -> list[str]:
     parts = [part.strip() for part in raw.replace("\n", ",").split(",")]
     seen: set[str] = set()
@@ -513,7 +518,12 @@ class YouTubeClient:
             feed_url,
             accept="application/atom+xml,application/xml,text/xml,*/*",
         )
-        return parse_feed_videos(xml_text, channel_id=channel_id, limit=limit)
+        if is_html_document(xml_text):
+            raise RuntimeError(f"unexpected HTML payload: {feed_url}")
+        try:
+            return parse_feed_videos(xml_text, channel_id=channel_id, limit=limit)
+        except ET.ParseError as exc:
+            raise RuntimeError(f"feed parse error: {feed_url}") from exc
 
     async def fetch_video_stage(self, *, video_id: str) -> str:
         watch_url = f"https://www.youtube.com/watch?v={video_id}"
