@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -46,6 +47,7 @@ class WhiteHouseFeedService:
                 self.state_store,
             )
             await self.monitor.start_once()
+            self._register_monitor_task()
             self.started = True
             self.last_error = ""
             self.logger.info(
@@ -87,3 +89,25 @@ class WhiteHouseFeedService:
 
     def last_status_error(self) -> str:
         return self.last_error
+
+    def _register_monitor_task(self) -> None:
+        task = getattr(self.monitor, "loop_task", None)
+        if task is not None:
+            task.add_done_callback(self._handle_monitor_task_exit)
+
+    def _handle_monitor_task_exit(self, task: asyncio.Task) -> None:
+        if task.cancelled():
+            return
+        try:
+            exc = task.exception()
+        except asyncio.CancelledError:
+            return
+        self.started = False
+        if exc is None:
+            self.last_error = "monitor loop exited unexpectedly"
+            self.logger.error(
+                "[white_house_feed] monitor loop exited unexpectedly without exception"
+            )
+            return
+        self.last_error = f"{type(exc).__name__}: {exc}"
+        self.logger.error("[white_house_feed] monitor loop exited unexpectedly", exc_info=exc)
