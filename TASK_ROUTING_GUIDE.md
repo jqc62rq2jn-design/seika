@@ -8,37 +8,46 @@
   - パス: `/Users/tamakuwa/seika`
 - `codex/check-existing`
   - 役割: 調査・再現・ログ確認・原因切り分け
-  - 主担当: issue `#176-#180` の横断調査
+  - 主担当: 既存機能チェック、未知不具合の初動調査、issue の横断調査
   - パス: `/Users/tamakuwa/.codex/worktrees/check-existing/seika`
 - `codex/feature-main`
-  - 役割: 本命実装
-  - 主担当: issue `#179`, `#180`
+  - 役割: 本命実装 / 共通基盤 / 横断改善
+  - 主担当: 新機能、共有基盤、複数箇所にまたがる構造改善
   - パス: `/Users/tamakuwa/.codex/worktrees/feature-main/seika`
 - `codex/fix-proposal-1`
-  - 役割: 個別不具合修正 1
-  - 主担当: issue `#176`
+  - 役割: 個別不具合修正レーン 1
+  - 主担当: 固定の issue 番号は持たず、関連 issue 群を並列担当
   - ラベル: `agent:fix-proposal-1`
   - パス: `/Users/tamakuwa/.codex/worktrees/fix-proposal-1/seika`
 - `codex/fix-proposal-2`
-  - 役割: 個別不具合修正 2
-  - 主担当: issue `#177`
+  - 役割: 個別不具合修正レーン 2
+  - 主担当: 固定の issue 番号は持たず、関連 issue 群を並列担当
   - ラベル: `agent:fix-proposal-2`
   - パス: `/Users/tamakuwa/.codex/worktrees/fix-proposal-2/seika`
 - `codex/fix-proposal-3`
-  - 役割: 個別不具合修正 3
-  - 主担当: issue `#178`
+  - 役割: 個別不具合修正レーン 3
+  - 主担当: 固定の issue 番号は持たず、関連 issue 群を並列担当
   - ラベル: `agent:fix-proposal-3`
   - パス: `/Users/tamakuwa/.codex/worktrees/fix-proposal-3/seika`
+
+## fix-proposal 群の所有権ルール
+- `fix-proposal-1` / `2` / `3` は、既存不具合や小から中規模の修正を並列処理するための交換可能な修正レーンとして扱う
+- 1つのレーンは、原則として「強く関連した issue 群」を1まとまりで担当する
+- あるレーンが関連 issue 群を担当すると判断したら、実装に入る前に候補群の全 issue へ自分の `agent:fix-proposal-*` ラベルを先に付ける
+- 自分のラベルを付与できた issue だけを、そのレーンの担当対象として扱う
+- 他の `agent:fix-proposal-*` ラベルが既に付いている issue、またはラベル付与に失敗した issue は、そのレーンの担当対象に含めない
+- 強く結び付いた follow-up issue は、既に担当中のレーンへ寄せて ownership を分断しない
+- 群の対応完了時、停止時、引き継ぎ時には、群全体のラベル状態を見直し、自分がもう所有していない issue からは自分のラベルを外す
+- 1つのレーンで複数の無関係な issue 群を同時に抱え込まない。別系統なら司令塔で再振り分けする
 
 ## ルーティング基準
 - 司令塔だけで完結できるなら、無理に他スレッドへ振らず `master` で処理してよい
 - 調査・再現・ログ確認・原因切り分けだけなら `codex/check-existing`
-- feed 共通の構造改善、共通 health、fixture / smoke test 整備なら `codex/feature-main`
-- issue `#176` に直接関係する修正は `codex/fix-proposal-1`
-- issue `#177` に直接関係する修正は `codex/fix-proposal-2`
-- issue `#178` に直接関係する修正は `codex/fix-proposal-3`
+- 新機能、共有基盤、横断的な構造改善、共通 test harness 整備なら `codex/feature-main`
+- 既存挙動の個別修正、ブロッカー切り出し、関連 issue 群の修正なら `codex/fix-proposal-*`
 - 複数 issue にまたがるが、まず現状把握が必要なら `codex/check-existing`
-- 本命実装の blocker だけを切り出すなら `codex/fix-proposal-*`
+- どの fix レーンへ振るか迷う時は、「既に関連 issue 群を持っているレーン」または「空いている最初のレーン」を優先する
+- fix レーンで抱えきれない規模の共通改善に育ったら `codex/feature-main` へ再振り分けする
 
 ## 司令塔で完結してよいタスク
 - 情報収集
@@ -85,13 +94,13 @@
 例:
 
 ```text
-issue #177 の修正をお願いします。
-一部ターゲットだけ壊れても health に反映されない問題に絞って、関連箇所の修正とテスト追加まで進めてください。
-デプロイや再起動はせず、変更内容・実行コマンド・テスト結果を最後にまとめてください。
+既存不具合の修正をお願いします。
+この不具合と強く関連する issue 群があれば先に洗い出し、自分の `agent:...` ラベルを付けられた issue だけをひとまとまりで担当してください。
+デプロイや再起動はせず、変更内容・実行コマンド・テスト結果・担当した issue 群のラベル整理結果を最後にまとめてください。
 ```
 
 ## 迷った時の優先順
 1. まず「司令塔で完結できるか」を見る
 2. 完結しないなら `check-existing`
-3. 明確に `#176` / `#177` / `#178` に落ちるなら対応する `fix-proposal-*`
-4. `#179` / `#180` のような構造改善・共通化なら `feature-main`
+3. 個別修正や関連 issue 群の修正なら、ownership が一番自然な `fix-proposal-*`
+4. 共有化・共通基盤・大きめの本命実装なら `feature-main`
