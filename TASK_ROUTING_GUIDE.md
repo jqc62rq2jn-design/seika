@@ -22,31 +22,30 @@
   - 主担当: 固定の issue 番号は持たず、関連 issue 群を並列担当
   - ラベル: `agent:fix-proposal-1`
   - パス: `/Users/tamakuwa/.codex/worktrees/fix-proposal-1/seika`
-  - inbox issue: `#190`
 - `codex/fix-proposal-2`
   - 役割: 個別不具合修正レーン 2
   - 主担当: 固定の issue 番号は持たず、関連 issue 群を並列担当
   - ラベル: `agent:fix-proposal-2`
   - パス: `/Users/tamakuwa/.codex/worktrees/fix-proposal-2/seika`
-  - inbox issue: `#191`
 - `codex/fix-proposal-3`
   - 役割: 個別不具合修正レーン 3
   - 主担当: 固定の issue 番号は持たず、関連 issue 群を並列担当
   - ラベル: `agent:fix-proposal-3`
   - パス: `/Users/tamakuwa/.codex/worktrees/fix-proposal-3/seika`
-  - inbox issue: `#192`
 
 ## inbox issue 運用
-- 各 branch / worktree には、固定の「指示受付用 issue」を1本ずつ持つ
-- 司令塔が他レーンへ仕事を渡す時は、原則として対象レーンの inbox issue にコメントを残す
-- handoff 用に毎回新しい issue を起票しない。既存 product issue は product issue のまま維持し、指示は inbox issue のコメントで管理する
+- 固定 inbox issue を持つのは `master` / `check-existing` / `feature-main` の3レーンだけとする
+- 司令塔がこの3レーンへ仕事を渡す時は、原則として対象レーンの inbox issue にコメントを残す
+- handoff 用に毎回新しい issue を起票しない。既存 product issue は product issue のまま維持し、必要な指示だけを inbox issue のコメントで管理する
 - product issue を実装対象として握る時は、必要に応じて `agent:fix-proposal-*` ラベルなどで ownership を表現する
+- `fix-proposal-*` には固定 inbox issue を持たせず、司令塔が見つけた修正対象は生 issue を直接起票または指定して渡す
 - 複数の独立作業が生まれて本当に別チケット化が必要な時だけ、新規 issue を追加で作る
-- レーン側は、自分の inbox issue の最新コメントを優先して読み、進行中 task と矛盾する場合は司令塔へ確認する
+- inbox を持つレーン側は、自分の inbox issue の最新コメントを優先して読み、進行中 task と矛盾する場合は司令塔へ確認する
 
 ## fix-proposal 群の所有権ルール
 - `fix-proposal-1` / `2` / `3` は、既存不具合や小から中規模の修正を並列処理するための交換可能な修正レーンとして扱う
 - 1つのレーンは、原則として「強く関連した issue 群」を1まとまりで担当する
+- 司令塔やユーザーから修正依頼を渡す時は、固定 inbox issue ではなく生 issue を直接指定する
 - あるレーンが関連 issue 群を担当すると判断したら、実装に入る前に候補群の全 issue へ自分の `agent:fix-proposal-*` ラベルを先に付ける
 - 自分のラベルを付与できた issue だけを、そのレーンの担当対象として扱う
 - 他の `agent:fix-proposal-*` ラベルが既に付いている issue、またはラベル付与に失敗した issue は、そのレーンの担当対象に含めない
@@ -81,7 +80,7 @@
 - 調査しつつそのまま修正まで入る作業
 
 ## 司令塔の返答フォーマット
-司令塔スレッドでは、他レーンへ振った時は原則として次の形で返し、同時に対象 inbox issue に同内容をコメントする。
+司令塔スレッドでは、他レーンへ振った時は原則として次の形で返す。inbox を持つレーンへ振る時は、同時に対象 inbox issue に同内容をコメントする。
 
 ```md
 担当先
@@ -98,11 +97,11 @@
 
 残したコメント
 ```text
-ここに inbox issue へ残したコメント
+ここに inbox issue または生 issue へ残したコメント
 ```
 ```
 
-## inbox issue に残すコメントの書き方
+## 記録先 issue に残すコメントの書き方
 - 1文目で「何をしてほしいか」を明確にする
 - 2文目で「どの issue / どの範囲か」を明確にする
 - 3文目で「やらないこと」や副作用禁止を明確にする
@@ -119,5 +118,5 @@
 ## 迷った時の優先順
 1. まず「司令塔で完結できるか」を見る
 2. 完結しないなら `check-existing`
-3. 個別修正や関連 issue 群の修正なら、ownership が一番自然な `fix-proposal-*`
+3. 個別修正や関連 issue 群の修正なら、ownership が一番自然な `fix-proposal-*` と対象の生 issue
 4. 共有化・共通基盤・大きめの本命実装なら `feature-main`
