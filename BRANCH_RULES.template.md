@@ -7,7 +7,7 @@
 - ブランチ名:
 - 担当する作業:
 - 関連 issue / PR:
-- 固定 inbox issue:
+- 固定 inbox issue: 任意
 - 期待する成果物:
 
 ## スコープ
