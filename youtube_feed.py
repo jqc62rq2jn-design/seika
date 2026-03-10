@@ -16,6 +16,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+from feed_target_status import TargetHealth, log_target_exception, summarize_degraded_targets
 from json_state_backup import backup_corrupt_json_file
 
 try:
@@ -575,6 +576,7 @@ class YouTubeFeedMonitor:
         self.started = False
         self.channel_id_by_source: dict[str, str] = {}
         self.startup_synced_channels: set[str] = set()
+        self.target_health: dict[str, TargetHealth] = {}
 
     async def start_once(self) -> None:
         if self.started:
@@ -602,7 +604,24 @@ class YouTubeFeedMonitor:
         results = await asyncio.gather(*tasks, return_exceptions=True)
         for source, result in zip(self.config.target_channels, results):
             if isinstance(result, Exception):
-                logging.exception("source=%s のチェック中に例外が発生しました: %s", source, result)
+                self._record_target_failure(source, result)
+                log_target_exception("source", source, result)
+                continue
+            self._record_target_success(source)
+
+    def degraded_targets_summary(self) -> str:
+        return summarize_degraded_targets(self.target_health)
+
+    def _record_target_success(self, target: str) -> None:
+        health = self.target_health.setdefault(target, TargetHealth())
+        health.mark_success(now=datetime.now(timezone.utc))
+
+    def _record_target_failure(self, target: str, exc: Exception) -> None:
+        health = self.target_health.setdefault(target, TargetHealth())
+        health.mark_failure(
+            f"{type(exc).__name__}: {exc}",
+            now=datetime.now(timezone.utc),
+        )
 
     async def _check_channel_guarded(self, source: str) -> None:
         async with self.semaphore:

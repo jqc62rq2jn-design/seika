@@ -9,6 +9,7 @@ from collections.abc import Callable
 
 import discord
 
+from feed_target_status import TargetHealth, log_target_exception, summarize_degraded_targets
 from x_feed_config import DISCORD_MESSAGE_MAX_LENGTH, MonitorConfig
 from x_feed_parsing import x_to_fxtwitter
 from x_feed_scraper import PlaywrightError, PlaywrightTimeoutError, XScraper
@@ -38,6 +39,7 @@ class XFeedMonitor:
         self.last_loop_error = ""
         self.last_loop_error_at: dt.datetime | None = None
         self.last_success_at: dt.datetime | None = None
+        self.target_health: dict[str, TargetHealth] = {}
 
     async def start_once(self) -> None:
         if self.started:
@@ -96,7 +98,24 @@ class XFeedMonitor:
     def _log_account_check_errors(self, results: list[object]) -> None:
         for account, result in zip(self.config.target_accounts, results):
             if isinstance(result, Exception):
-                logging.exception("account=%s のチェック中に例外が発生しました: %s", account, result)
+                self._record_target_failure(account, result)
+                log_target_exception("account", account, result)
+                continue
+            self._record_target_success(account)
+
+    def degraded_targets_summary(self) -> str:
+        return summarize_degraded_targets(self.target_health)
+
+    def _record_target_success(self, target: str) -> None:
+        health = self.target_health.setdefault(target, TargetHealth())
+        health.mark_success(now=dt.datetime.now(dt.timezone.utc))
+
+    def _record_target_failure(self, target: str, exc: Exception) -> None:
+        health = self.target_health.setdefault(target, TargetHealth())
+        health.mark_failure(
+            f"{type(exc).__name__}: {exc}",
+            now=dt.datetime.now(dt.timezone.utc),
+        )
 
     async def _check_account_guarded(self, handle: str) -> None:
         async with self.semaphore:

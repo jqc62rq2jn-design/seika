@@ -55,8 +55,11 @@ def generate_doctor_checks(
     config,
     *,
     x_feed_started: bool,
+    x_feed_last_error: str = "",
     pixiv_feed_started: bool = False,
+    pixiv_feed_last_error: str = "",
     youtube_feed_started: bool = False,
+    youtube_feed_last_error: str = "",
     cover_feed_started: bool = False,
     apple_newsroom_feed_started: bool = False,
     white_house_feed_started: bool = False,
@@ -170,7 +173,11 @@ def generate_doctor_checks(
         level = "OK"
         if lock_state.startswith("held(") and not x_feed_started:
             level = "WARN"
-        checks.append(DoctorCheck(level, "x_feed.lock", f"{lock_state} path={lock_path}"))
+        detail = f"{lock_state} path={lock_path}"
+        if x_feed_last_error:
+            level = "WARN"
+            detail += f" last_error={x_feed_last_error}"
+        checks.append(DoctorCheck(level, "x_feed.lock", detail))
     else:
         checks.append(DoctorCheck("OK", "x_feed.enabled", "x_feed is disabled"))
 
@@ -182,6 +189,7 @@ def generate_doctor_checks(
             "PIXIV_FEED_LOCK_PATH",
             "data/.pixiv_feed.lock",
             detect_pixiv_feed_lock_state,
+            pixiv_feed_last_error,
         ),
         (
             "youtube_feed",
@@ -190,6 +198,7 @@ def generate_doctor_checks(
             "YOUTUBE_FEED_LOCK_PATH",
             "data/.youtube_feed.lock",
             detect_youtube_feed_lock_state,
+            youtube_feed_last_error,
         ),
         (
             "cover_feed",
@@ -198,6 +207,7 @@ def generate_doctor_checks(
             "COVER_FEED_LOCK_PATH",
             "data/.cover_feed.lock",
             detect_cover_feed_lock_state,
+            "",
         ),
         (
             "apple_newsroom_feed",
@@ -206,6 +216,7 @@ def generate_doctor_checks(
             "APPLE_NEWSROOM_FEED_LOCK_PATH",
             "data/.apple_newsroom_feed.lock",
             detect_apple_newsroom_feed_lock_state,
+            "",
         ),
         (
             "white_house_feed",
@@ -214,6 +225,7 @@ def generate_doctor_checks(
             "WHITE_HOUSE_FEED_LOCK_PATH",
             "data/.white_house_feed.lock",
             detect_white_house_feed_lock_state,
+            "",
         ),
         (
             "openai_release_feed",
@@ -222,22 +234,26 @@ def generate_doctor_checks(
             "OPENAI_RELEASE_FEED_LOCK_PATH",
             "data/.openai_release_feed.lock",
             detect_openai_release_feed_lock_state,
+            "",
         ),
     )
-    for name, enabled, started, env_name, default_path, detector in feed_runtime_specs:
+    for name, enabled, started, env_name, default_path, detector, last_error in feed_runtime_specs:
         if not enabled:
             checks.append(DoctorCheck("OK", f"{name}.enabled", f"{name} is disabled"))
             continue
         lock_path = Path(first_env(env_name, default=default_path))
         lock_state = detector(lock_path)
         level = "OK"
-        if not started or lock_state.startswith("stale("):
+        if not started or lock_state.startswith("stale(") or last_error:
             level = "WARN"
+        detail = f"started={started} lock={lock_state} path={lock_path}"
+        if last_error:
+            detail += f" last_error={last_error}"
         checks.append(
             DoctorCheck(
                 level,
                 f"{name}.runtime",
-                f"started={started} lock={lock_state} path={lock_path}",
+                detail,
             )
         )
 

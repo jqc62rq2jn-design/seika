@@ -80,7 +80,22 @@ class YouTubeFeedService:
         self.started = False
 
     def last_status_error(self) -> str:
-        return self.last_error
+        errors: list[str] = []
+        degraded_targets = self.degraded_targets_summary()
+        if degraded_targets:
+            errors.append(degraded_targets)
+        if self.last_error:
+            errors.append(self.last_error)
+        return " | ".join(dict.fromkeys(error for error in errors if error))
+
+    def degraded_targets_summary(self) -> str:
+        monitor = self.monitor
+        if monitor is None:
+            return ""
+        degraded_targets_summary = getattr(monitor, "degraded_targets_summary", None)
+        if not callable(degraded_targets_summary):
+            return ""
+        return str(degraded_targets_summary() or "")
 
     def _register_monitor_task(self) -> None:
         task = getattr(self.monitor, "loop_task", None)
