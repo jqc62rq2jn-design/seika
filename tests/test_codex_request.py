@@ -220,6 +220,149 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
+    async def test_run_codex_request_suppresses_repeated_plain_progress_matching_final(self) -> None:
+        sent: list[str] = []
+        lock = object()
+
+        async def send_text(text: str) -> None:
+            sent.append(text)
+
+        async def try_acquire(_: str) -> object | None:
+            return lock
+
+        async def release(_: str, __: object) -> None:
+            return
+
+        async def exec_runner(**kwargs: object) -> CodexExecResult:
+            on_agent_message = kwargs["on_agent_message"]
+            await on_agent_message("same")
+            await on_agent_message("same")
+            return CodexExecResult(
+                run_id="run-dup-repeat",
+                ok=True,
+                final_message="same",
+                progress_message_count=2,
+                progress_agent_message_count=2,
+                return_code=0,
+                timed_out=False,
+            )
+
+        await run_codex_request(
+            log_key="test",
+            user_id=1,
+            prompt="hello",
+            thread_key="channel:1",
+            lock_busy_message="busy",
+            send_text=send_text,
+            split_message=lambda text, _: [text],
+            max_reply_chars=1800,
+            output_mode="stream",
+            lock_try_acquire=try_acquire,
+            lock_release=release,
+            exec_config=self.config,
+            logger=self.logger,
+            exec_runner=exec_runner,
+        )
+
+        self.assertEqual(sent, ["[最終報告] same"])
+
+    async def test_run_codex_request_suppresses_handoff_matching_final(self) -> None:
+        sent: list[str] = []
+        lock = object()
+
+        async def send_text(text: str) -> None:
+            sent.append(text)
+
+        async def try_acquire(_: str) -> object | None:
+            return lock
+
+        async def release(_: str, __: object) -> None:
+            return
+
+        async def exec_runner(**kwargs: object) -> CodexExecResult:
+            on_agent_message = kwargs["on_agent_message"]
+            await on_agent_message("[handoff] same")
+            return CodexExecResult(
+                run_id="run-handoff-dup",
+                ok=True,
+                final_message="same",
+                progress_message_count=1,
+                progress_agent_message_count=0,
+                return_code=0,
+                timed_out=False,
+            )
+
+        await run_codex_request(
+            log_key="test",
+            user_id=1,
+            prompt="hello",
+            thread_key="channel:1",
+            lock_busy_message="busy",
+            send_text=send_text,
+            split_message=lambda text, _: [text],
+            max_reply_chars=1800,
+            output_mode="stream",
+            lock_try_acquire=try_acquire,
+            lock_release=release,
+            exec_config=self.config,
+            logger=self.logger,
+            exec_runner=exec_runner,
+        )
+
+        self.assertEqual(sent, ["[最終報告] same"])
+
+    async def test_run_codex_request_keeps_pending_progress_buffered_across_command(self) -> None:
+        sent: list[str] = []
+        lock = object()
+
+        async def send_text(text: str) -> None:
+            sent.append(text)
+
+        async def try_acquire(_: str) -> object | None:
+            return lock
+
+        async def release(_: str, __: object) -> None:
+            return
+
+        async def exec_runner(**kwargs: object) -> CodexExecResult:
+            on_agent_message = kwargs["on_agent_message"]
+            await on_agent_message("same")
+            await on_agent_message("[command] echo hello")
+            return CodexExecResult(
+                run_id="run-buffered-command",
+                ok=True,
+                final_message="same",
+                progress_message_count=2,
+                progress_agent_message_count=1,
+                return_code=0,
+                timed_out=False,
+            )
+
+        await run_codex_request(
+            log_key="test",
+            user_id=1,
+            prompt="hello",
+            thread_key="channel:1",
+            lock_busy_message="busy",
+            send_text=send_text,
+            split_message=lambda text, _: [text],
+            max_reply_chars=1800,
+            output_mode="stream",
+            lock_try_acquire=try_acquire,
+            lock_release=release,
+            exec_config=self.config,
+            logger=self.logger,
+            exec_runner=exec_runner,
+        )
+
+        self.assertEqual(
+            sent,
+            [
+                "[コード実行] echo hello",
+                "[最終報告] same",
+            ],
+        )
+
     async def test_run_codex_request_keeps_intermediate_plain_progress(self) -> None:
         sent: list[str] = []
         lock = object()
