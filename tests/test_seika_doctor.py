@@ -159,3 +159,33 @@ class SeikaDoctorTests(unittest.TestCase):
         by_name = {check.name: check for check in checks}
         self.assertEqual(by_name["codex.worker_queue"].level, "WARN")
         self.assertIn("claim_failures=3", by_name["codex.worker_queue"].detail)
+
+    def test_generate_doctor_checks_includes_degraded_target_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = self._config(tmp_dir)
+
+            checks = generate_doctor_checks(
+                config,
+                x_feed_started=True,
+                x_feed_last_error="degraded_targets=1 [bad(consecutive=1, last_error=RuntimeError: boom)]",
+                pixiv_feed_started=True,
+                pixiv_feed_last_error="degraded_targets=1 [200(consecutive=1, last_error=RuntimeError: boom)]",
+                youtube_feed_started=True,
+                youtube_feed_last_error=(
+                    "degraded_targets=1 [https://www.youtube.com/@bad(consecutive=1, last_error=RuntimeError: boom)]"
+                ),
+                cover_feed_started=True,
+                apple_newsroom_feed_started=True,
+                white_house_feed_started=True,
+                openai_release_feed_started=True,
+                which=lambda _: "/usr/bin/codex",
+                run_command=lambda _cmd, _timeout: (0, "ok", ""),
+            )
+
+        by_name = {check.name: check for check in checks}
+        self.assertEqual(by_name["x_feed.lock"].level, "WARN")
+        self.assertIn("degraded_targets=1", by_name["x_feed.lock"].detail)
+        self.assertEqual(by_name["pixiv_feed.runtime"].level, "WARN")
+        self.assertIn("degraded_targets=1", by_name["pixiv_feed.runtime"].detail)
+        self.assertEqual(by_name["youtube_feed.runtime"].level, "WARN")
+        self.assertIn("degraded_targets=1", by_name["youtube_feed.runtime"].detail)
