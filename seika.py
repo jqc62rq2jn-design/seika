@@ -20,6 +20,7 @@ from codex_typing import maybe_typing
 from kintai_automation import KintaiAutomationConfig, KintaiRunResult, run_kintai_automation
 from kintai_auto_run_service import KintaiAutoRunConfig, KintaiAutoRunService
 from codex_exec import CodexExecConfig, run_codex_exec
+from codex_progress_reporter import CodexProgressReporter
 from seika_leader_controller import SeikaLeaderController
 from seika_leader_lock import SeikaLeaderLock
 from seika_leader_policy import normalize_instance_role, resolve_leader_eligibility
@@ -689,38 +690,16 @@ codex_handlers = SeikaCodexHandlers(
 
 async def _process_captured_codex_job(job: CodexJob) -> None:
     channel = await _resolve_codex_job_channel(job.channel_id)
-
-    pending_plain_progress: str | None = None
-
-    async def flush_plain_progress_if_needed(*, final_text: str | None = None) -> None:
-        nonlocal pending_plain_progress
-        if not pending_plain_progress:
-            return
-
-        pending = pending_plain_progress.strip()
-        pending_plain_progress = None
-        if not pending:
-            return
-        if final_text is not None and pending == final_text.strip():
-            return
-        await _send_tagged_chunks_to_channel(channel, "[途中経過]", pending)
+    progress_reporter = CodexProgressReporter(
+        send_progress=lambda text: _send_tagged_chunks_to_channel(channel, "[途中経過]", text),
+        send_command=lambda text: _send_tagged_chunks_to_channel(channel, "[コード実行]", text),
+    )
 
     async def on_progress(agent_message: str) -> None:
-        nonlocal pending_plain_progress
-        if job.output_mode != "stream":
-            return
-        masked = mask_sensitive_ids(agent_message)
-        if masked.startswith("[command] "):
-            await flush_plain_progress_if_needed()
-            await _send_tagged_chunks_to_channel(channel, "[コード実行]", masked[len("[command] ") :].strip())
-            return
-        if masked.startswith("[handoff] "):
-            await flush_plain_progress_if_needed()
-            await _send_tagged_chunks_to_channel(channel, "[途中経過]", masked[len("[handoff] ") :].strip())
-            return
-        if pending_plain_progress:
-            await flush_plain_progress_if_needed()
-        pending_plain_progress = masked
+        await progress_reporter.handle_agent_message(
+            agent_message,
+            output_mode=job.output_mode,
+        )
 
     codex_task = asyncio.create_task(
         run_codex_exec(
@@ -750,7 +729,7 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
                 if not final_marked:
                     await _mark_codex_worker_finished(job.job_id)
                     return
-                await flush_plain_progress_if_needed()
+                await progress_reporter.flush_pending_progress()
                 await channel.send("[最終報告] codexジョブを強制終了しました。")
                 await _mark_codex_worker_finished(job.job_id)
                 return
@@ -769,11 +748,11 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
         await _mark_codex_worker_finished(job.job_id)
         return
     if result.ok:
-        await flush_plain_progress_if_needed(final_text=mask_sensitive_ids(result.final_message))
+        await progress_reporter.flush_pending_progress(final_text=mask_sensitive_ids(result.final_message))
         await _send_tagged_chunks_to_channel(channel, "[最終報告]", result.final_message)
         await _mark_codex_worker_finished(job.job_id)
         return
-    await flush_plain_progress_if_needed()
+    await progress_reporter.flush_pending_progress()
     if result.timed_out:
         await channel.send(f"[最終報告] codexジョブがタイムアウトしました。run_id={result.run_id}")
         await _mark_codex_worker_finished(job.job_id)
