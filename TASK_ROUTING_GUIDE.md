@@ -1,6 +1,6 @@
 # Task Routing Guide
 
-司令塔スレッド（`master` worktree）で受けたタスクを、既存の branch / worktree に振り分けるためのガイド。
+司令塔スレッド（`master` worktree）で受けたタスクを、司令塔で完結するか、既存の branch / worktree に振り分けるか判断するためのガイド。
 
 ## 現在の担当先
 - `master`
@@ -31,6 +31,7 @@
   - パス: `/Users/tamakuwa/.codex/worktrees/fix-proposal-3/seika`
 
 ## ルーティング基準
+- 司令塔だけで完結できるなら、無理に他スレッドへ振らず `master` で処理してよい
 - 調査・再現・ログ確認・原因切り分けだけなら `codex/check-existing`
 - feed 共通の構造改善、共通 health、fixture / smoke test 整備なら `codex/feature-main`
 - issue `#176` に直接関係する修正は `codex/fix-proposal-1`
@@ -39,8 +40,25 @@
 - 複数 issue にまたがるが、まず現状把握が必要なら `codex/check-existing`
 - 本命実装の blocker だけを切り出すなら `codex/fix-proposal-*`
 
+## 司令塔で完結してよいタスク
+- 情報収集
+- 疑問への回答
+- 方針相談
+- issue の監査や整理
+- Git / worktree 管理
+- 軽い状態確認
+- 「どの担当先に振るべきか」の判定
+
+## 他スレッドへ振る方がよいタスク
+- 実装
+- まとまった修正
+- テスト追加
+- 複数ファイルにまたがる変更
+- 長時間かかる調査
+- 調査しつつそのまま修正まで入る作業
+
 ## 司令塔の返答フォーマット
-司令塔スレッドでは、原則として次の形で返す。
+司令塔スレッドでは、他スレッドへ振る時だけ原則として次の形で返す。
 
 ```md
 担当先
@@ -73,6 +91,7 @@ issue #177 の修正をお願いします。
 ```
 
 ## 迷った時の優先順
-1. まず `check-existing`
-2. 明確に `#176` / `#177` / `#178` に落ちるなら対応する `fix-proposal-*`
-3. `#179` / `#180` のような構造改善・共通化なら `feature-main`
+1. まず「司令塔で完結できるか」を見る
+2. 完結しないなら `check-existing`
+3. 明確に `#176` / `#177` / `#178` に落ちるなら対応する `fix-proposal-*`
+4. `#179` / `#180` のような構造改善・共通化なら `feature-main`
