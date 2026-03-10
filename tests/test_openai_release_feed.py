@@ -3,10 +3,13 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 from openai_release_feed import (
     JsonStateStore,
+    OpenAIReleaseClient,
     is_challenge_response,
+    is_html_document,
     is_release_article_url,
     is_release_index_url,
     parse_sitemap_entries,
@@ -73,6 +76,35 @@ class OpenAIReleaseFeedParsingTests(unittest.TestCase):
         self.assertTrue(is_challenge_response("<title>Checking your browser...</title>"))
         self.assertTrue(is_challenge_response("<title>Just a moment...</title>"))
         self.assertFalse(is_challenge_response("<?xml version='1.0'?><urlset></urlset>"))
+
+    def test_is_html_document_detects_doctype_and_html_root(self) -> None:
+        self.assertTrue(is_html_document("<!DOCTYPE html><html></html>"))
+        self.assertTrue(is_html_document(" <html><body></body></html>"))
+        self.assertFalse(is_html_document("<?xml version='1.0'?><urlset></urlset>"))
+
+
+class OpenAIReleaseClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fetch_recent_entries_wraps_parse_error_as_runtime_error(self) -> None:
+        client = OpenAIReleaseClient(timeout_seconds=10, challenge_cooldown_seconds=31)
+        client._fetch_text = AsyncMock(return_value="<urlset>")
+
+        with self.assertRaisesRegex(RuntimeError, "feed parse error"):
+            await client.fetch_recent_entries(
+                feed_url="https://openai.com/sitemap.xml/release/",
+                limit=5,
+            )
+
+    async def test_fetch_recent_entries_rejects_challenge_html_payload(self) -> None:
+        client = OpenAIReleaseClient(timeout_seconds=10, challenge_cooldown_seconds=31)
+        client._fetch_text = AsyncMock(
+            return_value="<!DOCTYPE html><html><title>Just a moment...</title></html>"
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "challenge response detected"):
+            await client.fetch_recent_entries(
+                feed_url="https://openai.com/sitemap.xml/release/",
+                limit=5,
+            )
 
 
 class OpenAIReleaseFeedStateTests(unittest.TestCase):
