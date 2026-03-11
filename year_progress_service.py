@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from json_state_backup import backup_corrupt_json_file
+
 
 @dataclass(frozen=True)
 class YearProgressSnapshot:
@@ -124,21 +126,51 @@ class YearProgressService:
         if snapshot.milestone_percent < 5:
             return False
 
-        state = self._load_state()
+        state, corrupted_state = self._load_state()
         state_year = int(state.get("year", 0) or 0)
         state_milestone = int(state.get("milestone_percent", 0) or 0)
-        if state_year == snapshot.year and state_milestone >= snapshot.milestone_percent:
+        if corrupted_state:
+            # After backup, suppress the current milestone once to avoid duplicate sends
+            # from an unreadable state file that may already represent a delivered milestone.
+            self._save_state(snapshot, sent_channel_ids=self.channel_ids)
+            return False
+
+        prior_sent_channel_ids = self._extract_sent_channel_ids(state)
+        has_channel_tracking = "sent_channel_ids" in state
+        if (
+            state_year == snapshot.year
+            and state_milestone > snapshot.milestone_percent
+        ):
+            return False
+        if (
+            state_year == snapshot.year
+            and state_milestone == snapshot.milestone_percent
+            and not has_channel_tracking
+        ):
+            return False
+
+        if state_year == snapshot.year and state_milestone == snapshot.milestone_percent:
+            pending_channel_ids = [
+                channel_id
+                for channel_id in self.channel_ids
+                if channel_id not in prior_sent_channel_ids
+            ]
+        else:
+            pending_channel_ids = list(self.channel_ids)
+            prior_sent_channel_ids = set()
+
+        if not pending_channel_ids:
             return False
 
         message = build_year_progress_message(snapshot)
-        sent_count = 0
-        for channel_id in self.channel_ids:
+        sent_channel_ids = set(prior_sent_channel_ids)
+        for channel_id in pending_channel_ids:
             try:
                 channel = self.discord_client.get_channel(channel_id)
                 if channel is None:
                     channel = await self.discord_client.fetch_channel(channel_id)
                 await channel.send(message)
-                sent_count += 1
+                sent_channel_ids.add(channel_id)
             except Exception:
                 self.logger.exception(
                     "[year_progress] notify failed channel_id=%s year=%s milestone=%s",
@@ -147,44 +179,68 @@ class YearProgressService:
                     snapshot.milestone_percent,
                 )
 
-        if sent_count <= 0:
+        if sent_channel_ids == prior_sent_channel_ids:
             return False
 
-        self._save_state(snapshot)
+        self._save_state(snapshot, sent_channel_ids=sent_channel_ids)
         self.logger.info(
-            "[year_progress] notified year=%s milestone=%s channels=%s",
+            "[year_progress] notified year=%s milestone=%s channels=%s/%s",
             snapshot.year,
             snapshot.milestone_percent,
-            sent_count,
+            len(sent_channel_ids),
+            len(self.channel_ids),
         )
         return True
 
     def _local_now(self) -> datetime:
         return datetime.now(ZoneInfo(self.timezone_name))
 
-    def _load_state(self) -> dict[str, int]:
+    def _load_state(self) -> tuple[dict[str, Any], bool]:
         try:
             raw = self.state_path.read_text(encoding="utf-8")
         except FileNotFoundError:
-            return {}
+            return {}, False
         except OSError:
             self.logger.exception("[year_progress] failed to read state path=%s", self.state_path)
-            return {}
+            return {}, False
 
         try:
             data = json.loads(raw)
         except json.JSONDecodeError:
-            self.logger.exception("[year_progress] failed to decode state path=%s", self.state_path)
-            return {}
+            backup = backup_corrupt_json_file(self.state_path)
+            self.logger.warning(
+                "[year_progress] failed to decode state path=%s backup=%s",
+                self.state_path,
+                backup,
+            )
+            return {}, True
 
         if not isinstance(data, dict):
-            return {}
-        return data
+            backup = backup_corrupt_json_file(self.state_path)
+            self.logger.warning(
+                "[year_progress] invalid state root path=%s backup=%s",
+                self.state_path,
+                backup,
+            )
+            return {}, True
+        return dict(data), False
 
-    def _save_state(self, snapshot: YearProgressSnapshot) -> None:
+    def _save_state(
+        self,
+        snapshot: YearProgressSnapshot,
+        *,
+        sent_channel_ids: set[int] | tuple[int, ...] | list[int],
+    ) -> None:
         payload = {
             "year": snapshot.year,
             "milestone_percent": snapshot.milestone_percent,
+            "sent_channel_ids": sorted(
+                {
+                    int(channel_id)
+                    for channel_id in sent_channel_ids
+                    if isinstance(channel_id, int)
+                }
+            ),
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
         try:
@@ -195,3 +251,9 @@ class YearProgressService:
             )
         except OSError:
             self.logger.exception("[year_progress] failed to write state path=%s", self.state_path)
+
+    def _extract_sent_channel_ids(self, state: dict[str, Any]) -> set[int]:
+        raw = state.get("sent_channel_ids")
+        if not isinstance(raw, list):
+            return set()
+        return {item for item in raw if isinstance(item, int)}
