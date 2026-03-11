@@ -221,3 +221,23 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(sent)
         self.channel.send.assert_awaited_once_with("starter text")
+
+    async def test_maybe_start_counts_tokens_even_when_sanitized_text_is_empty(self) -> None:
+        channel_id = 456
+        now = dt.datetime.now(dt.timezone.utc)
+        self.state.last_human_message_at[channel_id] = now - dt.timedelta(seconds=200)
+        self.state.recent_messages[channel_id].append(
+            {"author_id": 1, "author_name": "alice", "text": "hello"}
+        )
+
+        with patch("features.starter_feature.random.random", return_value=0.0):
+            with patch.object(
+                self.feature,
+                "generate_starter",
+                new=AsyncMock(return_value=("   ", 11)),
+            ):
+                sent = await self.feature.maybe_start(channel_id)
+
+        self.assertFalse(sent)
+        self.assertEqual(self.usage.tokens_used_today(), 11)
+        self.channel.send.assert_not_awaited()
