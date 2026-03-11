@@ -181,6 +181,79 @@ class YouTubeFeedMonitorStreamTests(unittest.IsolatedAsyncioTestCase):
             discord_channel.send.assert_awaited_once_with(monitor._build_notify_message(video))
             self.assertTrue(state_store.has_notified(channel_id, video.video_id))
 
+    async def test_notify_video_skips_when_channel_policy_disables_notifications(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "youtube_state.json"
+            source = "https://www.youtube.com/@example"
+            config = self._build_config(state_path=state_path, source=source)
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            monitor = YouTubeFeedMonitor(
+                client,
+                config,
+                SimpleNamespace(),
+                JsonStateStore(state_path, max_notified_ids=500),
+                notify_allowed_resolver=lambda _: False,
+            )
+
+            await monitor._notify_video(
+                YouTubeVideo(
+                    channel_id="UCabcdefghijklmnopqrstuv",
+                    channel_title="Example Channel",
+                    video_id="abc123disabled",
+                    title="Disabled",
+                    url="https://www.youtube.com/watch?v=abc123disabled",
+                    published_at=datetime(2026, 2, 27, tzinfo=timezone.utc),
+                )
+            )
+
+            discord_channel.send.assert_not_awaited()
+
+    async def test_startup_sync_keeps_downtime_videos_notified_after_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "youtube_state.json"
+            state_store = JsonStateStore(state_path, max_notified_ids=500)
+            source = "https://www.youtube.com/@example"
+            config = self._build_config(
+                state_path=state_path,
+                source=source,
+                bootstrap_silent=False,
+                sync_on_start_only=True,
+            )
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            channel_id = "UCabcdefghijklmnopqrstuv"
+            state_store.set_bootstrapped(channel_id, True)
+            state_store.set_latest_seen(channel_id, "old")
+            state_store.add_notified(channel_id, "old")
+            old_video = YouTubeVideo(
+                channel_id=channel_id,
+                channel_title="Example Channel",
+                video_id="old",
+                title="Old",
+                url="https://www.youtube.com/watch?v=old",
+                published_at=datetime(2026, 2, 26, tzinfo=timezone.utc),
+            )
+            new_video = YouTubeVideo(
+                channel_id=channel_id,
+                channel_title="Example Channel",
+                video_id="new",
+                title="New",
+                url="https://www.youtube.com/watch?v=new",
+                published_at=datetime(2026, 2, 27, tzinfo=timezone.utc),
+            )
+            youtube = SimpleNamespace(
+                resolve_channel_id=AsyncMock(return_value=channel_id),
+                fetch_recent_videos=AsyncMock(return_value=[new_video, old_video]),
+                fetch_video_stage=AsyncMock(return_value="regular"),
+            )
+            monitor = YouTubeFeedMonitor(client, config, youtube, state_store)
+
+            await monitor._check_channel(source)
+
+            discord_channel.send.assert_awaited_once_with(monitor._build_notify_message(new_video))
+            self.assertTrue(state_store.has_notified(channel_id, "new"))
+
     async def test_stream_bootstrap_silent_keeps_upcoming_video_unnotified_until_archived(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             state_path = Path(tmp_dir) / "youtube_state.json"

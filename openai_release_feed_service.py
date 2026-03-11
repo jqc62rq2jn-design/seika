@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from openai_release_feed import (
@@ -14,10 +15,17 @@ from openai_release_feed_lock import OpenAIReleaseFeedMonitorLock
 
 
 class OpenAIReleaseFeedService:
-    def __init__(self, *, discord_client: Any, enabled: bool) -> None:
+    def __init__(
+        self,
+        *,
+        discord_client: Any,
+        enabled: bool,
+        notify_allowed_resolver: Callable[[int], bool] | None = None,
+    ) -> None:
         self.logger = logging.getLogger(__name__)
         self.discord_client = discord_client
         self.enabled = enabled
+        self.notify_allowed_resolver = notify_allowed_resolver
         self.started = False
         self.monitor: OpenAIReleaseFeedMonitor | None = None
         self.state_store: JsonStateStore | None = None
@@ -45,6 +53,7 @@ class OpenAIReleaseFeedService:
                 config,
                 openai_release,
                 self.state_store,
+                notify_allowed_resolver=self.notify_allowed_resolver,
             )
             await self.monitor.start_once()
             self._register_monitor_task()

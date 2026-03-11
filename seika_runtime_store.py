@@ -10,7 +10,19 @@ from typing import Any
 from sensitive_masking import mask_sensitive_ids
 
 
-POLICY_FEATURES = ("join", "starter", "x_link_translation", "link_translation", "x_feed")
+POLICY_FEATURES = (
+    "join",
+    "starter",
+    "x_link_translation",
+    "link_translation",
+    "x_feed",
+    "pixiv_feed",
+    "youtube_feed",
+    "cover_feed",
+    "apple_newsroom_feed",
+    "white_house_feed",
+    "openai_release_feed",
+)
 CODEX_OUTPUT_MODES = {"stream", "final-only"}
 
 

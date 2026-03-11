@@ -6,6 +6,7 @@ import logging
 import os
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -15,6 +16,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from json_state_backup import backup_corrupt_json_file
+from feed_sync import split_startup_sync_items
 
 try:
     import discord
@@ -302,6 +304,10 @@ class JsonStateStore:
             self.state["latest_seen_id"] = article_id
             self.dirty = True
 
+    def latest_seen_id(self) -> str | None:
+        latest_seen_id = self.state.get("latest_seen_id")
+        return str(latest_seen_id) if latest_seen_id else None
+
     def save(self, force: bool = False) -> None:
         if not self.dirty and not force:
             return
@@ -364,6 +370,7 @@ class AppleNewsroomFeedMonitor:
         config: MonitorConfig,
         apple_newsroom: AppleNewsroomClient,
         state_store: JsonStateStore,
+        notify_allowed_resolver: Callable[[int], bool] | None = None,
     ) -> None:
         self.client = client
         self.config = config
@@ -372,6 +379,7 @@ class AppleNewsroomFeedMonitor:
         self.loop_task: asyncio.Task | None = None
         self.started = False
         self.startup_synced = False
+        self.notify_allowed_resolver = notify_allowed_resolver
 
     async def start_once(self) -> None:
         if self.started:
@@ -396,6 +404,7 @@ class AppleNewsroomFeedMonitor:
 
     async def check_feed(self) -> None:
         was_bootstrapped = self.state_store.is_bootstrapped()
+        previous_latest_seen_id = self.state_store.latest_seen_id()
         articles = await self._fetch_with_retry()
         if articles:
             self.state_store.set_latest_seen(articles[0].article_id)
@@ -415,15 +424,21 @@ class AppleNewsroomFeedMonitor:
             self.state_store.set_bootstrapped(True)
 
         if was_bootstrapped and self.config.sync_on_start_only and not self.startup_synced:
-            for article in articles:
+            known_articles, pending_articles = split_startup_sync_items(
+                articles,
+                latest_seen_id=previous_latest_seen_id,
+                id_getter=lambda article: article.article_id,
+            )
+            for article in known_articles:
                 self.state_store.add_notified(article.article_id)
             self.startup_synced = True
             logging.info(
-                "apple_newsroom_feed 起動時同期しました。件数=%d feed=%s",
+                "apple_newsroom_feed 起動時同期しました。件数=%d 既知=%d 通知候補=%d feed=%s",
                 len(articles),
+                len(known_articles),
+                len(pending_articles),
                 self.config.feed_url,
             )
-            return
 
         new_articles = [
             article
@@ -470,6 +485,15 @@ class AppleNewsroomFeedMonitor:
         return []
 
     async def _notify_article(self, article: AppleNewsroomArticle) -> None:
+        if self.notify_allowed_resolver is not None and not self.notify_allowed_resolver(
+            self.config.notify_channel_id
+        ):
+            logging.info(
+                "[apple_newsroom_feed] notification skipped by channel policy channel=%s article_id=%s",
+                self.config.notify_channel_id,
+                article.article_id,
+            )
+            return
         channel = self.client.get_channel(self.config.notify_channel_id)
         if channel is None:
             channel = await self.client.fetch_channel(self.config.notify_channel_id)

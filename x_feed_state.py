@@ -82,6 +82,10 @@ class JsonStateStore:
             account["latest_seen_id"] = tweet_id
             self.dirty = True
 
+    def latest_seen_id(self, handle: str) -> str | None:
+        latest_seen_id = self.ensure_account(handle).get("latest_seen_id")
+        return str(latest_seen_id) if latest_seen_id else None
+
     def save(self, force: bool = False) -> None:
         if not self.dirty and not force:
             return

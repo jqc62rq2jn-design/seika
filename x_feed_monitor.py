@@ -9,6 +9,7 @@ from collections.abc import Callable
 
 import discord
 
+from feed_sync import split_startup_sync_items
 from x_feed_config import DISCORD_MESSAGE_MAX_LENGTH, MonitorConfig
 from x_feed_parsing import x_to_fxtwitter
 from x_feed_scraper import PlaywrightError, PlaywrightTimeoutError, XScraper
@@ -105,6 +106,7 @@ class XFeedMonitor:
     async def _check_account(self, handle: str) -> None:
         startup_sync_pending = handle not in self.startup_synced_accounts
         was_bootstrapped = self.state_store.is_bootstrapped(handle)
+        previous_latest_seen_id = self.state_store.latest_seen_id(handle)
         tweets = await self._fetch_with_retry(handle)
         candidates = self._filter_candidates(handle, tweets)
 
@@ -114,8 +116,13 @@ class XFeedMonitor:
         if self._run_bootstrap_sync(handle, candidates):
             return
 
-        if self._run_startup_sync(handle, candidates, was_bootstrapped, startup_sync_pending):
-            return
+        self._run_startup_sync(
+            handle,
+            candidates,
+            was_bootstrapped,
+            startup_sync_pending,
+            previous_latest_seen_id=previous_latest_seen_id,
+        )
 
         await self._notify_new_tweets(handle, candidates)
 
@@ -146,13 +153,25 @@ class XFeedMonitor:
         candidates: list[Tweet],
         was_bootstrapped: bool,
         startup_sync_pending: bool,
-    ) -> bool:
+        *,
+        previous_latest_seen_id: str | None,
+    ) -> None:
         if not (was_bootstrapped and self.config.sync_on_start_only and startup_sync_pending):
-            return False
-        self._mark_notified(handle, candidates)
+            return
+        known_tweets, pending_tweets = split_startup_sync_items(
+            candidates,
+            latest_seen_id=previous_latest_seen_id,
+            id_getter=lambda tweet: tweet.tweet_id,
+        )
+        self._mark_notified(handle, known_tweets)
         self.startup_synced_accounts.add(handle)
-        logging.info("account=%s を起動時同期しました。件数=%d", handle, len(candidates))
-        return True
+        logging.info(
+            "account=%s を起動時同期しました。件数=%d 既知=%d 通知候補=%d",
+            handle,
+            len(candidates),
+            len(known_tweets),
+            len(pending_tweets),
+        )
 
     async def _notify_new_tweets(self, handle: str, candidates: list[Tweet]) -> None:
         new_tweets = [

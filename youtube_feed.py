@@ -7,6 +7,7 @@ import os
 import re
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -17,6 +18,7 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from json_state_backup import backup_corrupt_json_file
+from feed_sync import split_startup_sync_items
 
 try:
     import discord
@@ -479,6 +481,10 @@ class JsonStateStore:
             channel["latest_seen_id"] = video_id
             self.dirty = True
 
+    def latest_seen_id(self, channel_id: str) -> str | None:
+        latest_seen_id = self.ensure_channel(channel_id).get("latest_seen_id")
+        return str(latest_seen_id) if latest_seen_id else None
+
     def save(self, force: bool = False) -> None:
         if not self.dirty and not force:
             return
@@ -565,6 +571,7 @@ class YouTubeFeedMonitor:
         config: MonitorConfig,
         youtube: YouTubeClient,
         state_store: JsonStateStore,
+        notify_allowed_resolver: Callable[[int], bool] | None = None,
     ) -> None:
         self.client = client
         self.config = config
@@ -575,6 +582,7 @@ class YouTubeFeedMonitor:
         self.started = False
         self.channel_id_by_source: dict[str, str] = {}
         self.startup_synced_channels: set[str] = set()
+        self.notify_allowed_resolver = notify_allowed_resolver
 
     async def start_once(self) -> None:
         if self.started:
@@ -637,6 +645,7 @@ class YouTubeFeedMonitor:
         stream_source = is_stream_target_source(source)
         startup_sync_pending = channel_id not in self.startup_synced_channels
         was_bootstrapped = self.state_store.is_bootstrapped(channel_id)
+        previous_latest_seen_id = self.state_store.latest_seen_id(channel_id)
         videos = await self._fetch_with_retry(source, channel_id)
         if videos:
             self.state_store.set_latest_seen(channel_id, videos[0].video_id)
@@ -665,24 +674,36 @@ class YouTubeFeedMonitor:
             self.state_store.set_bootstrapped(channel_id, True)
 
         if was_bootstrapped and self.config.sync_on_start_only and startup_sync_pending:
+            known_videos, pending_videos = split_startup_sync_items(
+                videos,
+                latest_seen_id=previous_latest_seen_id,
+                id_getter=lambda video: video.video_id,
+            )
             synced, preserved = await self._sync_existing_videos_without_notification(
                 source,
                 channel_id,
-                videos,
+                known_videos,
                 stream_source=stream_source,
             )
             self.startup_synced_channels.add(channel_id)
             if stream_source:
                 logging.info(
-                    "youtube channel=%s を起動時同期しました。件数=%d 既読化=%d 保留=%d",
+                    "youtube channel=%s を起動時同期しました。件数=%d 既知=%d 通知候補=%d 既読化=%d 保留=%d",
                     channel_id,
                     len(videos),
+                    len(known_videos),
+                    len(pending_videos),
                     synced,
                     preserved,
                 )
             else:
-                logging.info("youtube channel=%s を起動時同期しました。件数=%d", channel_id, len(videos))
-            return
+                logging.info(
+                    "youtube channel=%s を起動時同期しました。件数=%d 既知=%d 通知候補=%d",
+                    channel_id,
+                    len(videos),
+                    len(known_videos),
+                    len(pending_videos),
+                )
 
         new_videos = [
             video
@@ -822,6 +843,15 @@ class YouTubeFeedMonitor:
         return YOUTUBE_VIDEO_STAGE_UNKNOWN
 
     async def _notify_video(self, video: YouTubeVideo) -> None:
+        if self.notify_allowed_resolver is not None and not self.notify_allowed_resolver(
+            self.config.notify_channel_id
+        ):
+            logging.info(
+                "[youtube_feed] notification skipped by channel policy channel=%s channel_id=%s",
+                self.config.notify_channel_id,
+                video.channel_id,
+            )
+            return
         channel = self.client.get_channel(self.config.notify_channel_id)
         if channel is None:
             channel = await self.client.fetch_channel(self.config.notify_channel_id)

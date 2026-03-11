@@ -122,26 +122,39 @@ x_feed_service = XFeedService(
     enabled=config.x_feed_enabled,
     notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(channel_id, "x_feed"),
 )
-pixiv_feed_service = PixivFeedService(discord_client=client, enabled=config.pixiv_feed_enabled)
+pixiv_feed_service = PixivFeedService(
+    discord_client=client,
+    enabled=config.pixiv_feed_enabled,
+    notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(channel_id, "pixiv_feed"),
+)
 youtube_feed_service = YouTubeFeedService(
     discord_client=client,
     enabled=config.youtube_feed_enabled,
+    notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(channel_id, "youtube_feed"),
 )
 cover_feed_service = CoverFeedService(
     discord_client=client,
     enabled=config.cover_feed_enabled,
+    notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(channel_id, "cover_feed"),
 )
 apple_newsroom_feed_service = AppleNewsroomFeedService(
     discord_client=client,
     enabled=config.apple_newsroom_feed_enabled,
+    notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(
+        channel_id, "apple_newsroom_feed"
+    ),
 )
 white_house_feed_service = WhiteHouseFeedService(
     discord_client=client,
     enabled=config.white_house_feed_enabled,
+    notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(channel_id, "white_house_feed"),
 )
 openai_release_feed_service = OpenAIReleaseFeedService(
     discord_client=client,
     enabled=config.openai_release_feed_enabled,
+    notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(
+        channel_id, "openai_release_feed"
+    ),
 )
 year_progress_service = YearProgressService(
     discord_client=client,
