@@ -618,29 +618,22 @@ class KintaiAutoRunService:
         today = now_local.date()
         desired_end = today + dt.timedelta(days=_PLAN_HORIZON_DAYS)
         today_key = today.isoformat()
-        window_start, _ = compute_window_bounds_for_date(
-            today,
-            timezone_name=self.config.timezone,
-            window_start=self.config.window_start,
-            window_end=self.config.window_end,
-        )
         plan_stale = self._plan_fingerprint(plan) != current_fingerprint
         latest_planned = self._latest_planned_date(plan)
         today_present = today_key in plan.get("days", {})
+        today_expected = today.weekday() in self.config.weekdays
         need_refresh = (
             plan_stale
             or latest_planned is None
             or latest_planned < desired_end
-            or (not today_present and now_local < window_start)
+            or (today_expected and not today_present)
         )
-        freeze_today = now_local >= window_start and (plan_stale or not today_present)
         if not need_refresh:
             return plan
 
         refreshed = self._build_plan_payload(
             start_date=today,
             horizon_days=_PLAN_HORIZON_DAYS,
-            freeze_today=freeze_today,
         )
         self._save_plan_payload(refreshed)
         return refreshed
@@ -650,7 +643,6 @@ class KintaiAutoRunService:
         *,
         start_date: dt.date,
         horizon_days: int,
-        freeze_today: bool,
     ) -> dict[str, Any]:
         kintai_config = self.build_kintai_config()
         fingerprint = json.loads(self._current_plan_fingerprint())
@@ -689,8 +681,6 @@ class KintaiAutoRunService:
                 "target_date": decision.target_date.isoformat(),
                 "target_work_dates": list(decision.target_work_dates),
             }
-        if freeze_today:
-            days.pop(start_date.isoformat(), None)
         payload = self._default_plan_payload()
         payload["fingerprint"] = fingerprint
         payload["days"] = days
