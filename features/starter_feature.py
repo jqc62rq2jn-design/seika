@@ -585,6 +585,8 @@ class StarterFeature:
 
                 safe_starter_text = sanitize_generated_chat_text(starter_text, max_chars=300)
                 if not safe_starter_text:
+                    if used_tokens_total > 0:
+                        self.usage_tracker.add_tokens(used_tokens_total)
                     self._log_starter_decision(
                         channel_id=channel_id,
                         result="cancelled",

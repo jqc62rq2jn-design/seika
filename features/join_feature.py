@@ -675,7 +675,6 @@ class JoinFeature:
                         reason="empty_generation",
                         has_prompt=True,
                     )
-                    used_tokens = 0
                 safe_reply_text = sanitize_generated_chat_text(reply_text, max_chars=300)
                 if not safe_reply_text:
                     safe_reply_text = self._direct_reply_fallback_text(
@@ -814,6 +813,8 @@ class JoinFeature:
                     intent=intent,
                 )
                 if not join_text:
+                    if used_tokens > 0:
+                        self.usage_tracker.add_tokens(used_tokens)
                     self._log_join_decision(
                         channel_id=channel_id,
                         decision=decision,

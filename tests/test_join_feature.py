@@ -329,6 +329,49 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("口数を抑えてる", send_arg)
         self.assertEqual(self.usage.tokens_used_today(), self.config.join_daily_token_budget)
 
+    async def test_handle_direct_mention_reply_counts_tokens_even_when_generation_is_empty(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.content = "<@999> こんにちは"
+
+        with patch.object(
+            self.feature,
+            "generate_direct_reply",
+            new=AsyncMock(return_value=("", 24)),
+        ):
+            handled = await self.feature.handle_direct_mention_reply(
+                message,
+                prompt_text="こんにちは",
+            )
+
+        self.assertTrue(handled)
+        self.assertEqual(self.usage.tokens_used_today(), 24)
+        send_arg = message.channel.send.await_args.args[0]
+        self.assertTrue(bool(send_arg))
+
+    async def test_handle_message_counts_tokens_even_when_join_generation_is_empty(self) -> None:
+        channel_id = 456
+        self.state.messages_since_join[channel_id] = 2
+        self.state.recent_messages[channel_id].extend(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello"},
+                {"author_id": 2, "author_name": "b", "text": "world"},
+            ]
+        )
+        message = self._build_message(channel_id=channel_id)
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            with patch.object(
+                self.feature,
+                "generate_join",
+                new=AsyncMock(return_value=("", 42)),
+            ):
+                sent = await self.feature.handle_message(message, channel_id)
+
+        self.assertFalse(sent)
+        self.assertEqual(self.usage.tokens_used_today(), 42)
+        message.channel.send.assert_not_awaited()
+
     async def test_handle_direct_mention_reply_prompt_injection_like_text_uses_fallback(self) -> None:
         channel_id = 456
         message = self._build_message(channel_id=channel_id)
