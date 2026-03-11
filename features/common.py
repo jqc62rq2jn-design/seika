@@ -323,8 +323,17 @@ def summarize_bot_behavior_metrics(
     ]
 
     total_bot_messages_last_hour = sum(item.bot_messages_last_hour for item in channels)
-    ratio_samples = [item.recent_bot_ratio for item in channels if item.recent_bot_ratio is not None]
-    recent_bot_ratio = (sum(ratio_samples) / len(ratio_samples)) if ratio_samples else None
+    recent_message_total = sum(item.recent_message_count for item in channels)
+    recent_bot_message_total = sum(
+        int(round((item.recent_bot_ratio or 0.0) * item.recent_message_count))
+        for item in channels
+        if item.recent_bot_ratio is not None and item.recent_message_count > 0
+    )
+    recent_bot_ratio = (
+        recent_bot_message_total / recent_message_total
+        if recent_message_total > 0
+        else None
+    )
 
     reply_successes = 0
     reply_samples_total = 0

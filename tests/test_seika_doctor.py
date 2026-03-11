@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+from feed_health import FeedHealthSnapshot
 from seika_state import create_runtime_state
 from seika_doctor import generate_doctor_checks
 from tests.test_support import make_config
@@ -160,20 +161,55 @@ class SeikaDoctorTests(unittest.TestCase):
         self.assertEqual(by_name["codex.worker_queue"].level, "WARN")
         self.assertIn("claim_failures=3", by_name["codex.worker_queue"].detail)
 
-    def test_generate_doctor_checks_includes_degraded_target_errors(self) -> None:
+    def test_generate_doctor_checks_uses_feed_health_snapshot_details(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             config = self._config(tmp_dir)
 
             checks = generate_doctor_checks(
                 config,
                 x_feed_started=True,
-                x_feed_last_error="degraded_targets=1 [bad(consecutive=1, last_error=RuntimeError: boom)]",
+                feed_healths=[
+                    FeedHealthSnapshot(
+                        name="x_feed",
+                        enabled=True,
+                        started=True,
+                        loop_alive=True,
+                        last_success_at=dt.datetime(2026, 3, 11, 9, 0, tzinfo=dt.timezone.utc),
+                        last_error=(
+                            "degraded_targets=1 [bad(consecutive=1, last_error=RuntimeError: boom)]"
+                        ),
+                        last_error_at=dt.datetime(2026, 3, 11, 9, 1, tzinfo=dt.timezone.utc),
+                        consecutive_failures=1,
+                        degraded_targets=("bad",),
+                    ),
+                    FeedHealthSnapshot(
+                        name="pixiv_feed",
+                        enabled=True,
+                        started=True,
+                        loop_alive=True,
+                        last_success_at=dt.datetime(2026, 3, 11, 9, 0, tzinfo=dt.timezone.utc),
+                        last_error="RuntimeError: pixiv boom",
+                        last_error_at=dt.datetime(2026, 3, 11, 9, 1, tzinfo=dt.timezone.utc),
+                        consecutive_failures=2,
+                        degraded_targets=("100", "200"),
+                    ),
+                    FeedHealthSnapshot(
+                        name="youtube_feed",
+                        enabled=True,
+                        started=True,
+                        loop_alive=True,
+                        last_success_at=dt.datetime(2026, 3, 11, 9, 0, tzinfo=dt.timezone.utc),
+                        last_error=(
+                            "degraded_targets=1 "
+                            "[https://www.youtube.com/@bad(consecutive=1, last_error=RuntimeError: boom)]"
+                        ),
+                        last_error_at=dt.datetime(2026, 3, 11, 9, 1, tzinfo=dt.timezone.utc),
+                        consecutive_failures=1,
+                        degraded_targets=("https://www.youtube.com/@bad",),
+                    ),
+                ],
                 pixiv_feed_started=True,
-                pixiv_feed_last_error="degraded_targets=1 [200(consecutive=1, last_error=RuntimeError: boom)]",
                 youtube_feed_started=True,
-                youtube_feed_last_error=(
-                    "degraded_targets=1 [https://www.youtube.com/@bad(consecutive=1, last_error=RuntimeError: boom)]"
-                ),
                 cover_feed_started=True,
                 apple_newsroom_feed_started=True,
                 white_house_feed_started=True,
@@ -183,9 +219,11 @@ class SeikaDoctorTests(unittest.TestCase):
             )
 
         by_name = {check.name: check for check in checks}
+        self.assertEqual(by_name["pixiv_feed.runtime"].level, "WARN")
+        self.assertIn("loop_alive=True", by_name["pixiv_feed.runtime"].detail)
+        self.assertIn("consecutive_failures=2", by_name["pixiv_feed.runtime"].detail)
+        self.assertIn("degraded_targets=100,200", by_name["pixiv_feed.runtime"].detail)
         self.assertEqual(by_name["x_feed.lock"].level, "WARN")
         self.assertIn("degraded_targets=1", by_name["x_feed.lock"].detail)
-        self.assertEqual(by_name["pixiv_feed.runtime"].level, "WARN")
-        self.assertIn("degraded_targets=1", by_name["pixiv_feed.runtime"].detail)
         self.assertEqual(by_name["youtube_feed.runtime"].level, "WARN")
         self.assertIn("degraded_targets=1", by_name["youtube_feed.runtime"].detail)

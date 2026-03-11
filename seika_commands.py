@@ -9,10 +9,11 @@ from uuid import uuid4
 import discord
 from discord import app_commands
 
+from feed_health import FEED_FEATURES, coerce_feed_health_snapshot
 from features.common import summarize_bot_behavior_metrics
 from seika_doctor import generate_doctor_checks
 from seika_runtime_policy import describe_quiet_hours
-from seika_status import build_behavior_metric_lines, build_status_lines
+from seika_status import FeedStatusEntry, build_behavior_metric_lines, build_status_lines
 from seika_restart_scheduler import schedule_service_restart
 from sensitive_masking import mask_sensitive_ids
 
@@ -36,6 +37,12 @@ PolicyFeatureName = Literal[
     "x_link_translation",
     "link_translation",
     "x_feed",
+    "pixiv_feed",
+    "youtube_feed",
+    "cover_feed",
+    "apple_newsroom_feed",
+    "white_house_feed",
+    "openai_release_feed",
     "codex_output_mode",
 ]
 
@@ -122,6 +129,26 @@ class SeikaCommandHandlers:
             return False
         last_status_error = getattr(service, "last_status_error", None)
         return bool(callable(last_status_error) and last_status_error())
+
+    def _feed_status_entries(self) -> list[FeedStatusEntry]:
+        entries: list[FeedStatusEntry] = []
+        for feature in FEED_FEATURES:
+            service = getattr(self.deps, f"{feature}_service")
+            entries.append(
+                FeedStatusEntry(
+                    state=self.deps.feature_state_text(feature),
+                    lock_path=getattr(self.deps, f"{feature}_lock_path"),
+                    health=coerce_feed_health_snapshot(
+                        feature,
+                        service,
+                        enabled=bool(getattr(self.deps.config, f"{feature}_enabled", False)),
+                    ),
+                )
+            )
+        return entries
+
+    def _feed_health_snapshots(self):
+        return [entry.health for entry in self._feed_status_entries()]
 
     def register(self) -> None:
         seika_group = app_commands.Group(name="seika", description="seika operational commands")
@@ -261,6 +288,7 @@ class SeikaCommandHandlers:
             return
 
         runtime_git_state = self.deps.read_runtime_git_state()
+        feed_status_entries = self._feed_status_entries()
         active_quiet_hours_features = tuple(
             feature
             for feature in ("join", "starter", "x_feed")
@@ -325,6 +353,7 @@ class SeikaCommandHandlers:
             policy_channel_count=self.deps.runtime_store.policy_channel_count(),
             runtime_git_state=runtime_git_state,
             starter_check_interval_seconds=self.deps.config.starter_check_interval_seconds,
+            feed_statuses=feed_status_entries,
             x_feed_lock_path=self.deps.x_feed_lock_path,
             pixiv_feed_lock_path=self.deps.pixiv_feed_lock_path,
             youtube_feed_lock_path=self.deps.youtube_feed_lock_path,
@@ -564,6 +593,9 @@ class SeikaCommandHandlers:
             await self.deps.resume_feature(feature)
         except Exception:
             self.deps.state.feature_paused[feature] = True
+            set_feature_paused = getattr(self.deps.runtime_store, "set_feature_paused", None)
+            if callable(set_feature_paused):
+                set_feature_paused(feature, True)
             self.deps.logger.exception(
                 "[command] resume failed feature=%s user_id=%s",
                 feature,
@@ -629,6 +661,7 @@ class SeikaCommandHandlers:
             return
 
         await interaction.response.defer(ephemeral=not public, thinking=True)
+        feed_healths = self._feed_health_snapshots()
         checks = await asyncio.to_thread(
             generate_doctor_checks,
             self.deps.config,
@@ -644,6 +677,7 @@ class SeikaCommandHandlers:
             openai_release_feed_started=self.deps.openai_release_feed_service.started,
             codex_worker_claim_failures=int(self.deps.codex_worker_claim_failures()),
             codex_worker_last_error=str(self.deps.codex_worker_last_error() or ""),
+            feed_healths=feed_healths,
             state=self.deps.state,
         )
         error_count = sum(1 for check in checks if check.level == "ERROR")
@@ -756,7 +790,19 @@ class SeikaCommandHandlers:
     def _build_policy_lines(self, channel_id: int) -> list[str]:
         policy = self.deps.runtime_store.get_channel_policy(channel_id)
         lines = [f"policy: channel={channel_id}"]
-        for feature in ("join", "starter", "x_link_translation", "link_translation", "x_feed"):
+        for feature in (
+            "join",
+            "starter",
+            "x_link_translation",
+            "link_translation",
+            "x_feed",
+            "pixiv_feed",
+            "youtube_feed",
+            "cover_feed",
+            "apple_newsroom_feed",
+            "white_house_feed",
+            "openai_release_feed",
+        ):
             value = policy.get(feature)
             text = "inherit" if not isinstance(value, bool) else ("enabled" if value else "disabled")
             lines.append(f"policy_feature: {feature}={text}")

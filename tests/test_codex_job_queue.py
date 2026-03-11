@@ -220,6 +220,28 @@ class CodexJobQueueTests(unittest.TestCase):
             queue.requeue(job_id=job_id, worker_id="w1", error_text="post-complete error")
             self.assertIsNone(queue.claim_next(worker_id="w2", stale_after_seconds=60))
 
+    def test_requeue_keeps_job_when_final_report_send_failed_before_mark(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            queue = CodexJobQueue(str(Path(tmpdir) / "jobs.sqlite3"))
+            job_id = queue.enqueue(
+                source="mention",
+                user_id=1,
+                channel_id=100,
+                prompt="hello",
+                thread_key="channel:100",
+            )
+            claimed = queue.claim_next(worker_id="w1", stale_after_seconds=60)
+            self.assertIsNotNone(claimed)
+            assert claimed is not None
+
+            queue.requeue(job_id=job_id, worker_id="w1", error_text="discord send failed")
+
+            reclaimed = queue.claim_next(worker_id="w2", stale_after_seconds=60)
+            self.assertIsNotNone(reclaimed)
+            assert reclaimed is not None
+            self.assertEqual(reclaimed.job_id, job_id)
+            self.assertEqual(reclaimed.attempts, 2)
+
     def test_claim_next_cleans_stale_finalized_running_job(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "jobs.sqlite3"

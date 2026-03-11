@@ -4,6 +4,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from feed_health import FeedHealthSnapshot, summarize_degraded_targets
 from features.common import BOT_REPLY_WINDOW_SECONDS
 from features.common import BotBehaviorMetricsSummary
 
@@ -14,6 +15,13 @@ class RuntimeGitState:
     head: str | None
     tracked_dirty: bool | None
     untracked_count: int | None
+
+
+@dataclass(frozen=True)
+class FeedStatusEntry:
+    state: str
+    lock_path: Path
+    health: FeedHealthSnapshot
 
 
 def summarize_ids(ids: set[int], *, max_items: int = 5) -> str:
@@ -48,32 +56,36 @@ def _detect_lock_state(lock_path: Path) -> str:
     return "exists"
 
 
-def detect_x_feed_lock_state(lock_path: Path) -> str:
+def detect_feed_lock_state(lock_path: Path) -> str:
     return _detect_lock_state(lock_path)
+
+
+def detect_x_feed_lock_state(lock_path: Path) -> str:
+    return detect_feed_lock_state(lock_path)
 
 
 def detect_pixiv_feed_lock_state(lock_path: Path) -> str:
-    return _detect_lock_state(lock_path)
+    return detect_feed_lock_state(lock_path)
 
 
 def detect_youtube_feed_lock_state(lock_path: Path) -> str:
-    return _detect_lock_state(lock_path)
+    return detect_feed_lock_state(lock_path)
 
 
 def detect_cover_feed_lock_state(lock_path: Path) -> str:
-    return _detect_lock_state(lock_path)
+    return detect_feed_lock_state(lock_path)
 
 
 def detect_apple_newsroom_feed_lock_state(lock_path: Path) -> str:
-    return _detect_lock_state(lock_path)
+    return detect_feed_lock_state(lock_path)
 
 
 def detect_white_house_feed_lock_state(lock_path: Path) -> str:
-    return _detect_lock_state(lock_path)
+    return detect_feed_lock_state(lock_path)
 
 
 def detect_openai_release_feed_lock_state(lock_path: Path) -> str:
-    return _detect_lock_state(lock_path)
+    return detect_feed_lock_state(lock_path)
 
 
 def _format_ratio(value: float | None) -> str:
@@ -89,6 +101,18 @@ def _format_error_text(text: str | None, *, max_chars: int = 96) -> str:
     if len(normalized) <= max_chars:
         return normalized
     return normalized[: max_chars - 1] + "…"
+
+
+def _display_optional_service_state(state: str, *, enabled: bool) -> str:
+    return "disabled" if not enabled else state
+
+
+def _format_datetime(value) -> str:
+    if value is None:
+        return "-"
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
 
 
 def format_runtime_git_state(runtime_git_state: RuntimeGitState | None) -> str:
@@ -219,40 +243,122 @@ def build_status_lines(
     apple_newsroom_feed_lock_path: Path,
     white_house_feed_lock_path: Path,
     openai_release_feed_lock_path: Path,
+    feed_statuses: tuple[FeedStatusEntry, ...] | list[FeedStatusEntry] | None = None,
     public_view: bool = False,
     verbose: bool = False,
 ) -> list[str]:
     channels_summary = "hidden" if public_view else summarize_ids(target_channel_ids, max_items=5)
     operators_summary = "hidden" if public_view else summarize_ids(operator_user_ids, max_items=8)
-    x_feed_lock_state = (
-        "disabled" if not x_feed_enabled else detect_x_feed_lock_state(x_feed_lock_path)
-    )
-    pixiv_feed_lock_state = (
-        "disabled" if not pixiv_feed_enabled else detect_pixiv_feed_lock_state(pixiv_feed_lock_path)
-    )
-    youtube_feed_lock_state = (
-        "disabled"
-        if not youtube_feed_enabled
-        else detect_youtube_feed_lock_state(youtube_feed_lock_path)
-    )
-    cover_feed_lock_state = (
-        "disabled" if not cover_feed_enabled else detect_cover_feed_lock_state(cover_feed_lock_path)
-    )
-    apple_newsroom_feed_lock_state = (
-        "disabled"
-        if not apple_newsroom_feed_enabled
-        else detect_apple_newsroom_feed_lock_state(apple_newsroom_feed_lock_path)
-    )
-    white_house_feed_lock_state = (
-        "disabled"
-        if not white_house_feed_enabled
-        else detect_white_house_feed_lock_state(white_house_feed_lock_path)
-    )
-    openai_release_feed_lock_state = (
-        "disabled"
-        if not openai_release_feed_enabled
-        else detect_openai_release_feed_lock_state(openai_release_feed_lock_path)
-    )
+    if feed_statuses is None:
+        feed_statuses = [
+            FeedStatusEntry(
+                state=x_feed_state,
+                lock_path=x_feed_lock_path,
+                health=FeedHealthSnapshot(
+                    name="x_feed",
+                    enabled=x_feed_enabled,
+                    started=x_feed_started,
+                    loop_alive=x_feed_started,
+                    last_success_at=None,
+                    last_error=str(x_feed_last_error or ""),
+                    last_error_at=None,
+                    consecutive_failures=x_feed_consecutive_failures,
+                    failure_count=x_feed_failure_count,
+                ),
+            ),
+            FeedStatusEntry(
+                state=pixiv_feed_state,
+                lock_path=pixiv_feed_lock_path,
+                health=FeedHealthSnapshot(
+                    name="pixiv_feed",
+                    enabled=pixiv_feed_enabled,
+                    started=pixiv_feed_started,
+                    loop_alive=pixiv_feed_started,
+                    last_success_at=None,
+                    last_error=str(pixiv_feed_last_error or ""),
+                    last_error_at=None,
+                    consecutive_failures=1 if pixiv_feed_last_error else 0,
+                ),
+            ),
+            FeedStatusEntry(
+                state=youtube_feed_state,
+                lock_path=youtube_feed_lock_path,
+                health=FeedHealthSnapshot(
+                    name="youtube_feed",
+                    enabled=youtube_feed_enabled,
+                    started=youtube_feed_started,
+                    loop_alive=youtube_feed_started,
+                    last_success_at=None,
+                    last_error=str(youtube_feed_last_error or ""),
+                    last_error_at=None,
+                    consecutive_failures=1 if youtube_feed_last_error else 0,
+                ),
+            ),
+            FeedStatusEntry(
+                state=cover_feed_state,
+                lock_path=cover_feed_lock_path,
+                health=FeedHealthSnapshot(
+                    name="cover_feed",
+                    enabled=cover_feed_enabled,
+                    started=cover_feed_started,
+                    loop_alive=cover_feed_started,
+                    last_success_at=None,
+                    last_error=str(cover_feed_last_error or ""),
+                    last_error_at=None,
+                    consecutive_failures=1 if cover_feed_last_error else 0,
+                ),
+            ),
+            FeedStatusEntry(
+                state=apple_newsroom_feed_state,
+                lock_path=apple_newsroom_feed_lock_path,
+                health=FeedHealthSnapshot(
+                    name="apple_newsroom_feed",
+                    enabled=apple_newsroom_feed_enabled,
+                    started=apple_newsroom_feed_started,
+                    loop_alive=apple_newsroom_feed_started,
+                    last_success_at=None,
+                    last_error=str(apple_newsroom_feed_last_error or ""),
+                    last_error_at=None,
+                    consecutive_failures=1 if apple_newsroom_feed_last_error else 0,
+                ),
+            ),
+            FeedStatusEntry(
+                state=white_house_feed_state,
+                lock_path=white_house_feed_lock_path,
+                health=FeedHealthSnapshot(
+                    name="white_house_feed",
+                    enabled=white_house_feed_enabled,
+                    started=white_house_feed_started,
+                    loop_alive=white_house_feed_started,
+                    last_success_at=None,
+                    last_error=str(white_house_feed_last_error or ""),
+                    last_error_at=None,
+                    consecutive_failures=1 if white_house_feed_last_error else 0,
+                ),
+            ),
+            FeedStatusEntry(
+                state=openai_release_feed_state,
+                lock_path=openai_release_feed_lock_path,
+                health=FeedHealthSnapshot(
+                    name="openai_release_feed",
+                    enabled=openai_release_feed_enabled,
+                    started=openai_release_feed_started,
+                    loop_alive=openai_release_feed_started,
+                    last_success_at=None,
+                    last_error=str(openai_release_feed_last_error or ""),
+                    last_error_at=None,
+                    consecutive_failures=1 if openai_release_feed_last_error else 0,
+                ),
+            ),
+        ]
+    feed_lock_states = {
+        entry.health.name: (
+            "disabled"
+            if not entry.health.enabled
+            else detect_feed_lock_state(entry.lock_path)
+        )
+        for entry in feed_statuses
+    }
     active_quiet_hours_text = ",".join(active_quiet_hours_features) if active_quiet_hours_features else "none"
     sandbox_text = codex_sandbox
     if codex_sandbox == "danger-full-access":
@@ -261,6 +367,10 @@ def build_status_lines(
         sandbox_text = "redacted"
     runtime_git_text = format_runtime_git_state(runtime_git_state) if not public_view else "runtime_git: hidden"
     codex_active_keys_text = "hidden" if public_view else str(codex_locked_keys)
+    year_progress_display_state = _display_optional_service_state(
+        year_progress_state,
+        enabled=year_progress_enabled,
+    )
 
     lines = [
         f"join: {join_state}",
@@ -275,47 +385,8 @@ def build_status_lines(
         ),
         (
             "year_progress: "
-            f"{year_progress_state} (started={year_progress_started}, enabled={year_progress_enabled}, "
+            f"{year_progress_display_state} (started={year_progress_started}, enabled={year_progress_enabled}, "
             f"tz={year_progress_timezone}, check={year_progress_check_interval_seconds}s)"
-        ),
-        (
-            "x_feed: "
-            f"{x_feed_state} (started={x_feed_started}, enabled={x_feed_enabled}, "
-            f"failures={x_feed_failure_count}, consecutive_failures={x_feed_consecutive_failures}, "
-            f"last_error={_format_error_text(x_feed_last_error)})"
-        ),
-        (
-            "pixiv_feed: "
-            f"{pixiv_feed_state} (started={pixiv_feed_started}, enabled={pixiv_feed_enabled}, "
-            f"last_error={_format_error_text(pixiv_feed_last_error)})"
-        ),
-        (
-            "youtube_feed: "
-            f"{youtube_feed_state} (started={youtube_feed_started}, enabled={youtube_feed_enabled}, "
-            f"last_error={_format_error_text(youtube_feed_last_error)})"
-        ),
-        (
-            "cover_feed: "
-            f"{cover_feed_state} (started={cover_feed_started}, enabled={cover_feed_enabled}, "
-            f"last_error={_format_error_text(cover_feed_last_error)})"
-        ),
-        (
-            "apple_newsroom_feed: "
-            f"{apple_newsroom_feed_state} (started={apple_newsroom_feed_started}, "
-            f"enabled={apple_newsroom_feed_enabled}, "
-            f"last_error={_format_error_text(apple_newsroom_feed_last_error)})"
-        ),
-        (
-            "white_house_feed: "
-            f"{white_house_feed_state} (started={white_house_feed_started}, "
-            f"enabled={white_house_feed_enabled}, "
-            f"last_error={_format_error_text(white_house_feed_last_error)})"
-        ),
-        (
-            "openai_release_feed: "
-            f"{openai_release_feed_state} (started={openai_release_feed_started}, "
-            f"enabled={openai_release_feed_enabled}, "
-            f"last_error={_format_error_text(openai_release_feed_last_error)})"
         ),
         f"tokens_today: {tokens_today}/{token_budget}",
         f"channels: {len(target_channel_ids)} [{channels_summary}]",
@@ -330,27 +401,33 @@ def build_status_lines(
         ),
         f"channel_policies: {policy_channel_count}",
         f"starter_check_interval: {starter_check_interval_seconds}s",
-        f"x_feed_lock: {x_feed_lock_state}",
-        f"pixiv_feed_lock: {pixiv_feed_lock_state}",
-        f"youtube_feed_lock: {youtube_feed_lock_state}",
-        f"cover_feed_lock: {cover_feed_lock_state}",
-        f"apple_newsroom_feed_lock: {apple_newsroom_feed_lock_state}",
-        f"white_house_feed_lock: {white_house_feed_lock_state}",
-        f"openai_release_feed_lock: {openai_release_feed_lock_state}",
         f"operators: {operators_summary}",
     ]
+    feed_lines: list[str] = []
+    for entry in feed_statuses:
+        display_state = _display_optional_service_state(entry.state, enabled=entry.health.enabled)
+        feed_lines.append(
+            (
+                f"{entry.health.name}: "
+                f"{display_state} (started={entry.health.started}, enabled={entry.health.enabled}, "
+                f"loop_alive={entry.health.loop_alive}, last_success_at={_format_datetime(entry.health.last_success_at)}, "
+                f"failures={entry.health.failure_count}, consecutive_failures={entry.health.consecutive_failures}, "
+                f"degraded_targets={summarize_degraded_targets(entry.health.degraded_targets)}, "
+                f"last_error={_format_error_text(entry.health.last_error)})"
+            ),
+        )
+    lines[5:5] = feed_lines
+    insert_at = len(lines) - 1
+    for entry in feed_statuses:
+        lines.insert(insert_at, f"{entry.health.name}_lock: {feed_lock_states[entry.health.name]}")
+        insert_at += 1
     if verbose and not public_view:
         lines.append(
             "channels_verbose: "
             + (",".join(str(v) for v in sorted(target_channel_ids)) if target_channel_ids else "none")
         )
-        lines.append(f"x_feed_lock_path: {x_feed_lock_path}")
-        lines.append(f"pixiv_feed_lock_path: {pixiv_feed_lock_path}")
-        lines.append(f"youtube_feed_lock_path: {youtube_feed_lock_path}")
-        lines.append(f"cover_feed_lock_path: {cover_feed_lock_path}")
-        lines.append(f"apple_newsroom_feed_lock_path: {apple_newsroom_feed_lock_path}")
-        lines.append(f"white_house_feed_lock_path: {white_house_feed_lock_path}")
-        lines.append(f"openai_release_feed_lock_path: {openai_release_feed_lock_path}")
+        for entry in feed_statuses:
+            lines.append(f"{entry.health.name}_lock_path: {entry.lock_path}")
         lines.append(
             "operators_verbose: "
             + (",".join(str(v) for v in sorted(operator_user_ids)) if operator_user_ids else "none")
