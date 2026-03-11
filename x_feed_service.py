@@ -157,10 +157,25 @@ class XFeedService:
         self.started = False
 
     def last_status_error(self) -> str:
+        errors: list[str] = []
+        degraded_targets = self.degraded_targets_summary()
+        if degraded_targets:
+            errors.append(degraded_targets)
         monitor = self.monitor
         if monitor is not None and getattr(monitor, "last_loop_error", ""):
-            return str(getattr(monitor, "last_loop_error", "") or "")
-        return self.last_error
+            errors.append(str(getattr(monitor, "last_loop_error", "") or ""))
+        if self.last_error:
+            errors.append(self.last_error)
+        return " | ".join(dict.fromkeys(error for error in errors if error))
+
+    def degraded_targets_summary(self) -> str:
+        monitor = self.monitor
+        if monitor is None:
+            return ""
+        degraded_targets_summary = getattr(monitor, "degraded_targets_summary", None)
+        if not callable(degraded_targets_summary):
+            return ""
+        return str(degraded_targets_summary() or "")
 
     def loop_failure_count(self) -> int:
         monitor = self.monitor

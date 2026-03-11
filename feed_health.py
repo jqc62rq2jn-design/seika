@@ -111,6 +111,15 @@ def _coerce_degraded_targets(service: Any, monitor: Any, last_error: str) -> tup
     degraded_targets = tuple(str(value) for value in (getattr(monitor, "degraded_targets", ()) or ()))
     if degraded_targets:
         return degraded_targets
+    target_health = getattr(monitor, "target_health", None)
+    if isinstance(target_health, dict):
+        degraded_from_targets = tuple(
+            str(target)
+            for target, health in target_health.items()
+            if str(getattr(health, "last_error", "") or "")
+        )
+        if degraded_from_targets:
+            return degraded_from_targets
     health_targets = tuple(str(value) for value in (getattr(service, "_health_targets", ()) or ()))
     if last_error and health_targets:
         return health_targets

@@ -17,6 +17,7 @@ from json_state_backup import backup_corrupt_json_file
 from kintai_automation import (
     KintaiAutomationConfig,
     KintaiRunResult,
+    describe_kintai_screenshot,
     load_shift_schedule,
     resolve_kintai_preflight,
 )
@@ -181,19 +182,20 @@ class KintaiAutoRunService:
         today_key = now_local.date().isoformat()
         today_entry = state["days"].get(today_key)
         manual_claim = state["manual_claims"].get(today_key)
+        manual_claim_blocks = self._manual_claim_blocks_auto_run(manual_claim)
         today_status = "disabled" if not self.config.enabled else "missing"
         today_scheduled_for = ""
         if today_entry is not None:
             today_status = str(today_entry.get("status", "") or "unknown")
             today_scheduled_for = str(today_entry.get("scheduled_for", "") or "")
-        elif manual_claim is not None:
+        elif manual_claim_blocks:
             today_status = "skip"
 
         plan_stale = False
         if self.config.enabled:
             plan_stale = self._plan_fingerprint(plan) != self._current_plan_fingerprint()
         today_plan = plan["days"].get(today_key)
-        if self.config.enabled and today_entry is None and manual_claim is None:
+        if self.config.enabled and today_entry is None and not manual_claim_blocks:
             if plan_stale:
                 today_status = "stale"
             elif isinstance(today_plan, dict):
@@ -256,13 +258,15 @@ class KintaiAutoRunService:
             run_date=now_local.date(),
             require_schedule=False,
         )
+        status = self._result_status(ok=ok, skipped=skipped)
         manual_claims = dict(state["manual_claims"])
         manual_claims[now_local.date().isoformat()] = {
             "source": source,
-            "status": self._result_status(ok=ok, skipped=skipped),
+            "status": status,
             "reason": reason,
             "recorded_at": self._utc_now().isoformat(),
             "request_send_mail": bool(request_send_mail),
+            "blocks_auto_run": bool(request_send_mail and status == "success"),
             "target_date": preview.target_date.isoformat() if preview.target_date else "",
             "target_work_dates": list(preview.target_work_dates),
         }
@@ -297,7 +301,7 @@ class KintaiAutoRunService:
 
         plan = self._refresh_plan_if_needed(now_local)
         manual_claim = state["manual_claims"].get(today_key)
-        if isinstance(manual_claim, dict):
+        if self._manual_claim_blocks_auto_run(manual_claim):
             self._record_auto_state(
                 run_date=today,
                 status="skip",
@@ -375,7 +379,7 @@ class KintaiAutoRunService:
             if today_key in state["days"]:
                 return False
             manual_claim = state["manual_claims"].get(today_key)
-            if isinstance(manual_claim, dict):
+            if self._manual_claim_blocks_auto_run(manual_claim):
                 self._record_auto_state(
                     run_date=today,
                     status="skip",
@@ -754,6 +758,14 @@ class KintaiAutoRunService:
             return "skip"
         return "success"
 
+    def _manual_claim_blocks_auto_run(self, manual_claim: object) -> bool:
+        if not isinstance(manual_claim, Mapping):
+            return False
+        if "blocks_auto_run" in manual_claim:
+            return bool(manual_claim.get("blocks_auto_run"))
+        status = str(manual_claim.get("status", "") or "")
+        return bool(manual_claim.get("request_send_mail")) and status == "success"
+
     def _record_auto_state(
         self,
         *,
@@ -834,7 +846,7 @@ class KintaiAutoRunService:
                         f"scheduled_for={scheduled_for or '-'}",
                         f"send_mail={self.config.send_mail}",
                         f"reason={_compact_reason(reason, max_chars=400)}",
-                        f"screenshot={screenshot_path or '-'}",
+                        f"screenshot={describe_kintai_screenshot(screenshot_path)}",
                     ]
                 )
             )

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import asyncio
 import contextlib
 import errno
@@ -17,7 +19,12 @@ from codex_job_queue import CodexJob, CodexJobEnqueueResult, CodexJobQueue
 from codex_restart_notifier import CodexRestartNotifier
 from seika_restart_notifier import SeikaRestartNotifier
 from codex_typing import maybe_typing
-from kintai_automation import KintaiAutomationConfig, KintaiRunResult, run_kintai_automation
+from kintai_automation import (
+    KintaiAutomationConfig,
+    KintaiRunResult,
+    describe_kintai_screenshot,
+    run_kintai_automation,
+)
 from kintai_auto_run_service import KintaiAutoRunConfig, KintaiAutoRunService
 from codex_exec import CodexExecConfig, run_codex_exec
 from codex_progress_reporter import CodexProgressReporter
@@ -1000,7 +1007,7 @@ async def _run_kintai_slash(
         f"結果: ok={result.ok} skipped={result.skipped}",
         f"メール送信: {'実行' if result.sent_mail else '未実行'}",
         f"理由: {mask_sensitive_ids(result.reason)}",
-        f"スクリーンショット: `{result.screenshot_path}`",
+        f"スクリーンショット: {describe_kintai_screenshot(result.screenshot_path)}",
     ]
     if mode_line is not None:
         lines.insert(0, mode_line)
