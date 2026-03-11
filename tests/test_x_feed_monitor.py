@@ -5,9 +5,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from x_feed import Tweet, XFeedMonitor
+from x_feed import PLAYWRIGHT_AVAILABLE, Tweet, XFeedMonitor
 
 
+@unittest.skipUnless(PLAYWRIGHT_AVAILABLE, "playwright is not installed")
 class XFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
     def _build_monitor(self) -> tuple[XFeedMonitor, SimpleNamespace]:
         state_store = SimpleNamespace(save=Mock())

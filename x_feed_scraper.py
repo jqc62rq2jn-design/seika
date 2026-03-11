@@ -3,6 +3,15 @@ from __future__ import annotations
 import logging
 import time
 from contextlib import suppress
+from typing import Any
+
+_PLAYWRIGHT_INSTALL_MESSAGE = (
+    "playwright が見つかりません。"
+    "`pip install playwright && playwright install chromium` を実行してください。"
+)
+
+PLAYWRIGHT_AVAILABLE = True
+_PLAYWRIGHT_IMPORT_ERROR: ModuleNotFoundError | None = None
 
 try:
     from playwright.async_api import BrowserContext
@@ -10,9 +19,25 @@ try:
     from playwright.async_api import TimeoutError as PlaywrightTimeoutError
     from playwright.async_api import async_playwright
 except ModuleNotFoundError as exc:
-    raise SystemExit(
-        "playwright が見つかりません。`pip install playwright && playwright install chromium` を実行してください。"
-    ) from exc
+    PLAYWRIGHT_AVAILABLE = False
+    _PLAYWRIGHT_IMPORT_ERROR = exc
+    BrowserContext = Any
+
+    class PlaywrightError(RuntimeError):
+        pass
+
+    class PlaywrightTimeoutError(PlaywrightError):
+        pass
+
+    class _MissingPlaywrightManager:
+        async def __aenter__(self) -> Any:
+            raise SystemExit(_PLAYWRIGHT_INSTALL_MESSAGE) from _PLAYWRIGHT_IMPORT_ERROR
+
+        async def __aexit__(self, exc_type, exc, tb) -> bool:
+            return False
+
+    def async_playwright() -> _MissingPlaywrightManager:
+        return _MissingPlaywrightManager()
 
 from x_feed_config import clean_env
 from x_feed_parsing import is_pinned_tweet, is_reply_tweet, parse_status_href

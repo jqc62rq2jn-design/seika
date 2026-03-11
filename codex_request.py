@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Optional
 from uuid import uuid4
 
 from codex_exec import CodexExecConfig, CodexExecResult, run_codex_exec
@@ -12,7 +13,7 @@ from sensitive_masking import mask_sensitive_ids
 
 SendFn = Callable[[str], Awaitable[None]]
 SplitFn = Callable[[str, int], list[str]]
-TryAcquireFn = Callable[[str], Awaitable[object | None]]
+TryAcquireFn = Callable[[str], Awaitable[Optional[object]]]
 ReleaseFn = Callable[[str, object], Awaitable[None]]
 ExecRunner = Callable[..., Awaitable[CodexExecResult]]
 LifecycleHook = Callable[[str], Awaitable[None]]
