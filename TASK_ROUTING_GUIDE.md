@@ -9,7 +9,7 @@
   - inbox issue: `#187`
 - `codex/check-existing`
   - 役割: 調査・再現・ログ確認・原因切り分け
-  - 主担当: 既存機能チェック、未知不具合の初動調査、issue の横断調査、security を含む findings 収集
+  - 主担当: 既存機能チェック、未知不具合の初動調査、issue の横断調査、repo 全体の横断監査、security を含む findings 収集
   - パス: `/Users/tamakuwa/.codex/worktrees/check-existing/seika`
   - inbox issue: `#188`
 - `codex/feature-main`
@@ -72,6 +72,8 @@
 ## check-existing の findings 運用
 - `check-existing` は、明示指示がない限り product issue を直接起票・close しない
 - `check-existing` が見つけた内容は、まず `#188` の inbox comment として記録する
+- `check-existing` への「チェック」「監査」「findings 収集」依頼は、明示的な除外指示がない限り常に repo 全体を対象とする
+- 起点 issue や気になる機能があっても、その周辺だけで閉じず、最終的には repo 全体を見た上で findings をまとめる
 - findings の種別は次の6分類で固定する
   - `bug`: 明確な不具合、誤動作、回帰、再現可能な破損
   - `risk`: まだ壊れていないが、運用上かなり危ない設計や状態
@@ -79,6 +81,8 @@
   - `proposal`: あると便利な機能、UX改善、運用改善
   - `design`: 責務分離、依存関係整理、状態管理、構造改善
   - `test-gap`: 再発防止や境界条件を支えるテスト不足
+- 1回の sweep では、上の6分類を並行して拾う。`bug` だけ記録して完了扱いにしない
+- 見つけた findings は種別を問わず全部 `#188` に残してから完了する。必要なら複数コメントに分けてよいが、完了報告時点で見つかった findings を出し切っていること
 - findings comment には最低限次を含める
   - `Type`
   - `Title`
@@ -100,6 +104,8 @@
   - docs / ops / runbook
   - secrets / permissions / untrusted input / destructive path の security 観点
 - すべてを見切れなかった場合は、見た範囲だけで終わらせず、`Unreviewed areas` に未確認範囲を残す
+- repo 全体を見切れていない時は、そのチェック task を完了扱いにしない。やむを得ず中断する場合は incomplete と明記する
+- 最終報告では、findings が無かった分類も `No findings` として明示し、どの分類を確認済みか分かるようにする
 - 司令塔は `#188` の findings を見て、重複を束ねた上で必要な product issue だけを正式起票する
 
 ## fix-proposal 群の所有権ルール
