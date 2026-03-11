@@ -13,8 +13,8 @@
   - パス: `/Users/tamakuwa/.codex/worktrees/check-existing/seika`
   - inbox issue: `#188`
 - `codex/feature-main`
-  - 役割: 本命実装 / 共通基盤 / 横断改善
-  - 主担当: 新機能、共有基盤、複数箇所にまたがる構造改善
+  - 役割: 本命の新機能実装
+  - 主担当: net-new feature、本命機能に直結する基盤追加、本命機能のために不可欠な整合変更
   - パス: `/Users/tamakuwa/.codex/worktrees/feature-main/seika`
   - inbox issue: `#189`
 - `codex/fix-proposal-1`
@@ -49,6 +49,8 @@
 - 司令塔が新しい product issue を起票して `fix-proposal-*` に渡す時は、起票と同時、または直後に担当レーンの `agent:fix-proposal-*` ラベルを付ける
 - 司令塔は、issue 起票時にできるだけ `担当レーン`、`関連 issue 群`、`やらないこと` を本文または初回コメントで明示する
 - `fix-proposal-*` や `feature-main` が実装中に追加 issue 化したくなる論点を見つけた時も、自分で新規 issue を切らず、司令塔へ返して起票判断を仰ぐ
+- `agent:feature-main` ラベルは、本当に新機能そのものを表す product issue にだけ付ける
+- bug 修正、既存機能の proposal、design、test-gap 改善には `agent:feature-main` を付けない
 
 ## 監査モード
 - `check-existing` を使う監査・確認系タスクは、次の3モードのどれかとして扱う
@@ -134,6 +136,7 @@
 
 ## fix-proposal 群の所有権ルール
 - `fix-proposal-1` / `2` / `3` は、既存不具合や小から中規模の修正を並列処理するための交換可能な修正レーンとして扱う
+- bug 修正だけでなく、既存機能に対する proposal / design / test-gap / 小から中規模の改善 issue も fix-proposal 側で扱ってよい
 - 1つのレーンは、原則として「強く関連した issue 群」を1まとまりで担当する
 - 司令塔やユーザーから修正依頼を渡す時は、固定 inbox issue ではなく生 issue を直接指定する
 - 基本の ownership 付与は司令塔が行う。fix レーン側は、明示指示がない限り自分で未担当 issue を claim しにいかない
@@ -154,13 +157,14 @@
 ## ルーティング基準
 - 司令塔だけで完結できるなら、無理に他スレッドへ振らず `master` で処理してよい
 - 調査・再現・ログ確認・原因切り分けだけなら `codex/check-existing`
-- 新機能、共有基盤、横断的な構造改善、共通 test harness 整備なら `codex/feature-main`
-- 既存挙動の個別修正、ブロッカー切り出し、関連 issue 群の修正なら `codex/fix-proposal-*`
+- 本当に新機能そのものを実装する時だけ `codex/feature-main`
+- 既存挙動の個別修正、既存機能の proposal / design / test-gap、ブロッカー切り出し、関連 issue 群の修正なら `codex/fix-proposal-*`
 - 複数 issue にまたがるが、まず現状把握が必要なら `codex/check-existing`
 - 広い監査、提案集め、security を含む横断 review はまず `codex/check-existing`
 - どの fix レーンへ振るか迷う時は、「既に関連 issue 群を持っているレーン」または「空いている最初のレーン」を優先する
 - fix レーンへ雑な依頼を投げる時も、司令塔が先に担当レーンを1つに決めて claim してから handoff する
-- fix レーンで抱えきれない規模の共通改善に育ったら `codex/feature-main` へ再振り分けする
+- fix レーンで抱えきれない規模の issue でも、それが既存機能の改善なら原則 fix-proposal 側で ownership を維持し、必要なら新しい fix レーンや追加 issue 群で分割する
+- `feature-main` へ再振り分けしてよいのは、その作業が明確に net-new feature 実装へ変質した時だけ
 
 ## 司令塔で完結してよいタスク
 - 情報収集
@@ -220,4 +224,4 @@
 1. まず「司令塔で完結できるか」を見る
 2. 完結しないなら `check-existing`
 3. 個別修正や関連 issue 群の修正なら、ownership が一番自然な `fix-proposal-*` と対象の生 issue
-4. 共有化・共通基盤・大きめの本命実装なら `feature-main`
+4. 明確に net-new feature 実装なら `feature-main`
