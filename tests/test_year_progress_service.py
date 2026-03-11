@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,6 +21,18 @@ class _FakeChannel:
 
     async def send(self, text: str) -> None:
         self.messages.append(text)
+
+
+class _FlakyChannel(_FakeChannel):
+    def __init__(self, *, failures_before_success: int) -> None:
+        super().__init__()
+        self.failures_before_success = failures_before_success
+
+    async def send(self, text: str) -> None:
+        if self.failures_before_success > 0:
+            self.failures_before_success -= 1
+            raise RuntimeError("send failed")
+        await super().send(text)
 
 
 class _FakeDiscordClient:
@@ -111,3 +124,68 @@ class YearProgressServiceTests(unittest.IsolatedAsyncioTestCase):
                 "2026年はもう15%終わったのだなも。",
             ],
         )
+
+    async def test_check_and_notify_retries_only_failed_channels_for_same_milestone(self) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        year_start = dt.datetime(2026, 1, 1, tzinfo=tz)
+        next_year_start = dt.datetime(2027, 1, 1, tzinfo=tz)
+        total_seconds = (next_year_start - year_start).total_seconds()
+        healthy_channel = _FakeChannel()
+        flaky_channel = _FlakyChannel(failures_before_success=1)
+        client = _FakeDiscordClient({123: healthy_channel, 456: flaky_channel})
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            service = YearProgressService(
+                discord_client=client,
+                enabled=True,
+                channel_ids={123, 456},
+                timezone_name="Asia/Tokyo",
+                interval_seconds=3600,
+                state_path=str(Path(tmp_dir) / "year_progress_state.json"),
+            )
+            now = year_start + dt.timedelta(seconds=total_seconds * 0.12)
+
+            sent_first = await service.check_and_notify(now=now)
+            sent_second = await service.check_and_notify(now=now)
+
+            saved = json.loads(Path(tmp_dir, "year_progress_state.json").read_text(encoding="utf-8"))
+
+        self.assertTrue(sent_first)
+        self.assertTrue(sent_second)
+        self.assertEqual(healthy_channel.messages, ["2026年はもう10%終わったのだなも。"])
+        self.assertEqual(flaky_channel.messages, ["2026年はもう10%終わったのだなも。"])
+        self.assertEqual(saved["sent_channel_ids"], [123, 456])
+
+    async def test_check_and_notify_backs_up_corrupt_state_and_suppresses_duplicate_send(self) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        year_start = dt.datetime(2026, 1, 1, tzinfo=tz)
+        next_year_start = dt.datetime(2027, 1, 1, tzinfo=tz)
+        total_seconds = (next_year_start - year_start).total_seconds()
+        channel = _FakeChannel()
+        now = year_start + dt.timedelta(seconds=total_seconds * 0.12)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "year_progress_state.json"
+            state_path.write_text("{broken", encoding="utf-8")
+            service = YearProgressService(
+                discord_client=_FakeDiscordClient({123: channel}),
+                enabled=True,
+                channel_ids={123},
+                timezone_name="Asia/Tokyo",
+                interval_seconds=3600,
+                state_path=str(state_path),
+            )
+
+            sent = await service.check_and_notify(now=now)
+
+            saved = json.loads(state_path.read_text(encoding="utf-8"))
+            backups = sorted(Path(tmp_dir).glob("year_progress_state.json.broken.*"))
+            backup_text = backups[0].read_text(encoding="utf-8")
+
+        self.assertFalse(sent)
+        self.assertEqual(channel.messages, [])
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backup_text, "{broken")
+        self.assertEqual(saved["year"], 2026)
+        self.assertEqual(saved["milestone_percent"], 10)
+        self.assertEqual(saved["sent_channel_ids"], [123])
