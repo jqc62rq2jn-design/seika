@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 from dataclasses import dataclass
 
+from json_state_backup import backup_corrupt_json_file
+
 
 def utc_now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
@@ -37,6 +39,7 @@ class UsageTracker:
             loaded = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
                 return loaded
+            self._backup_corrupt_file()
         except FileNotFoundError:
             pass
         except json.JSONDecodeError:
@@ -52,11 +55,9 @@ class UsageTracker:
         tmp_path.replace(self.path)
 
     def _backup_corrupt_file(self) -> None:
-        if not self.path.exists():
+        backup_path = backup_corrupt_json_file(self.path)
+        if backup_path is None:
             return
-        timestamp = utc_now().strftime("%Y%m%dT%H%M%SZ")
-        backup_path = self.path.with_suffix(f"{self.path.suffix}.broken.{timestamp}")
-        self.path.replace(backup_path)
         self.logger.warning(
             "[usage] corrupted usage file moved path=%s backup=%s",
             self.path,

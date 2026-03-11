@@ -10,6 +10,15 @@ from unittest.mock import patch
 from usage_tracker import UsageTracker
 
 
+class _FrozenDateTime(dt.datetime):
+    @classmethod
+    def now(cls, tz=None):  # type: ignore[override]
+        fixed = cls(2026, 3, 11, 9, 35, 0, 123456, tzinfo=dt.timezone.utc)
+        if tz is None:
+            return fixed.replace(tzinfo=None)
+        return fixed.astimezone(tz)
+
+
 class UsageTrackerTests(unittest.TestCase):
     def test_add_tokens_writes_usage_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -54,6 +63,32 @@ class UsageTrackerTests(unittest.TestCase):
             backups = sorted(Path(tmpdir).glob("reply_usage.json.broken.*"))
             self.assertTrue(backups)
             self.assertFalse(usage_path.exists())
+
+    def test_moves_non_dict_root_to_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            usage_path = Path(tmpdir) / "reply_usage.json"
+            usage_path.write_text("[]", encoding="utf-8")
+
+            tracker = UsageTracker(str(usage_path), retention_days=90)
+
+            self.assertEqual(tracker.data, {})
+            backups = sorted(Path(tmpdir).glob("reply_usage.json.broken.*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), "[]")
+            self.assertFalse(usage_path.exists())
+
+    def test_backup_names_remain_unique_when_same_timestamp_repeats(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            usage_path = Path(tmpdir) / "reply_usage.json"
+            with patch("json_state_backup.dt.datetime", _FrozenDateTime):
+                usage_path.write_text("{broken", encoding="utf-8")
+                UsageTracker(str(usage_path), retention_days=90)
+                usage_path.write_text("[]", encoding="utf-8")
+                UsageTracker(str(usage_path), retention_days=90)
+
+            backups = sorted(Path(tmpdir).glob("reply_usage.json.broken.*"))
+            self.assertEqual(len(backups), 2)
+            self.assertNotEqual(backups[0].name, backups[1].name)
 
     def test_summarize_window_includes_zero_days(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

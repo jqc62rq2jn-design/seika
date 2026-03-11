@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from json_state_backup import backup_corrupt_json_file
 from sensitive_masking import mask_sensitive_ids
 
 
@@ -54,11 +55,9 @@ class SeikaRuntimeStore:
         }
 
     def _backup_corrupt_file(self) -> None:
-        if not self.path.exists():
+        backup_path = backup_corrupt_json_file(self.path)
+        if backup_path is None:
             return
-        timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        backup_path = self.path.with_suffix(f"{self.path.suffix}.broken.{timestamp}")
-        self.path.replace(backup_path)
         self.warning = f"corrupted_runtime_state_backup={backup_path.name}"
         self.logger.warning(
             "[runtime_store] corrupted state moved path=%s backup=%s",
