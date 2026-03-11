@@ -42,6 +42,12 @@
 - 複数の独立作業が生まれて本当に別チケット化が必要な時だけ、新規 issue を追加で作る
 - inbox を持つレーン側は、自分の inbox issue の最新コメントを優先して読み、進行中 task と矛盾する場合は司令塔へ確認する
 
+## fix-proposal への依頼方法
+- `fix-proposal-*` へ雑に「対応を始めてほしい」と渡す時は、司令塔が先に担当レーンを1つ選ぶ
+- 司令塔は handoff 前に、対象の生 issue へ担当レーンの `agent:fix-proposal-*` ラベルを付け、必要なら「この issue 群は <lane> が担当」とコメントする
+- `fix-proposal-*` は、司令塔から直接渡された issue か、すでに自分の `agent:fix-proposal-*` ラベルが付いた issue だけを着手対象として扱う
+- 明示指示がない限り、`fix-proposal-*` 側から未担当 issue を広く自動 claim しにいかない
+
 ## check-existing の findings 運用
 - `check-existing` は、明示指示がない限り product issue を直接起票・close しない
 - `check-existing` が見つけた内容は、まず `#188` の inbox comment として記録する
@@ -79,12 +85,17 @@
 - `fix-proposal-1` / `2` / `3` は、既存不具合や小から中規模の修正を並列処理するための交換可能な修正レーンとして扱う
 - 1つのレーンは、原則として「強く関連した issue 群」を1まとまりで担当する
 - 司令塔やユーザーから修正依頼を渡す時は、固定 inbox issue ではなく生 issue を直接指定する
+- 基本の ownership 付与は司令塔が行う。fix レーン側は、明示指示がない限り自分で未担当 issue を claim しにいかない
 - ownership は排他的に扱う。1つの issue に同時に複数の `agent:fix-proposal-*` ラベルを載せない
 - あるレーンが関連 issue 群を担当すると判断したら、実装に入る前に候補群の全 issue を最新状態で確認し、他の `agent:fix-proposal-*` ラベルが1つでも無い issue にだけ自分の `agent:fix-proposal-*` ラベルを付ける
 - 自分のラベルを付与できた issue だけを、そのレーンの担当対象として扱う
 - 他の `agent:fix-proposal-*` ラベルが既に付いている issue、またはラベル付与に失敗した issue は、そのレーンの担当対象に含めない
 - 他担当ラベル付き issue には、自分のラベルを追加しない。調査・実装・レビュー着手もしない
-- 自分がラベルを付けた直後または実装開始前の再確認で、複数の `agent:fix-proposal-*` ラベルが同居していたら競合とみなし、直ちに作業を止め、自分のラベルを外せるなら外して司令塔またはユーザーへ報告する
+- 競合解決の優先順位は `fix-proposal-1` > `fix-proposal-2` > `fix-proposal-3` とする
+- 自分がラベルを付けた直後または実装開始前の再確認で、複数の `agent:fix-proposal-*` ラベルが同居していたら競合とみなす
+- 競合時は、最上位の priority を持つレーンだけが ownership を維持できる
+- 下位 priority のレーンは直ちに作業を止め、自分のラベルを外せるなら外して司令塔またはユーザーへ報告する
+- 最上位 priority のレーンは、競合が起きた事実を報告し、不要な下位ラベルが整理されることを確認した上で継続してよい
 - 強く結び付いた follow-up issue は、既に担当中のレーンへ寄せて ownership を分断しない
 - 群の対応完了時、停止時、引き継ぎ時には、群全体のラベル状態を見直し、自分がもう所有していない issue からは自分のラベルを外す
 - 1つのレーンで複数の無関係な issue 群を同時に抱え込まない。別系統なら司令塔で再振り分けする
@@ -97,6 +108,7 @@
 - 複数 issue にまたがるが、まず現状把握が必要なら `codex/check-existing`
 - 広い監査、提案集め、security を含む横断 review はまず `codex/check-existing`
 - どの fix レーンへ振るか迷う時は、「既に関連 issue 群を持っているレーン」または「空いている最初のレーン」を優先する
+- fix レーンへ雑な依頼を投げる時も、司令塔が先に担当レーンを1つに決めて claim してから handoff する
 - fix レーンで抱えきれない規模の共通改善に育ったら `codex/feature-main` へ再振り分けする
 
 ## 司令塔で完結してよいタスク
