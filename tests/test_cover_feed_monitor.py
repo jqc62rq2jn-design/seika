@@ -93,3 +93,72 @@ class CoverFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
             discord_channel.send.assert_not_awaited()
             self.assertTrue(state_store.is_bootstrapped())
             self.assertTrue(state_store.has_notified(article.article_id))
+
+    async def test_notify_article_skips_when_channel_policy_disables_notifications(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "cover_feed_state.json"
+            state_store = JsonStateStore(state_path, max_notified_ids=500)
+            config = self._build_config(state_path=state_path)
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            monitor = CoverFeedMonitor(
+                client,
+                config,
+                SimpleNamespace(),
+                state_store,
+                notify_allowed_resolver=lambda _: False,
+            )
+
+            await monitor._notify_article(
+                CoverArticle(
+                    article_id="c2026030201",
+                    title="test",
+                    url="https://cover-corp.com/news/detail/c2026030201",
+                    published_at=datetime(2026, 3, 2, tzinfo=timezone.utc),
+                    category="コーポレート",
+                    summary="summary",
+                    image_url="",
+                )
+            )
+
+            discord_channel.send.assert_not_awaited()
+
+    async def test_startup_sync_keeps_downtime_articles_notified_after_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "cover_feed_state.json"
+            state_store = JsonStateStore(state_path, max_notified_ids=500)
+            state_store.set_bootstrapped(True)
+            state_store.set_latest_seen("old")
+            state_store.add_notified("old")
+            config = self._build_config(
+                state_path=state_path,
+                bootstrap_silent=False,
+            )
+            config = MonitorConfig(**{**config.__dict__, "sync_on_start_only": True})
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            old_article = CoverArticle(
+                article_id="old",
+                title="old",
+                url="https://cover-corp.com/news/detail/old",
+                published_at=datetime(2026, 3, 1, tzinfo=timezone.utc),
+                category="コーポレート",
+                summary="old",
+                image_url="",
+            )
+            new_article = CoverArticle(
+                article_id="new",
+                title="new",
+                url="https://cover-corp.com/news/detail/new",
+                published_at=datetime(2026, 3, 2, tzinfo=timezone.utc),
+                category="コーポレート",
+                summary="new",
+                image_url="",
+            )
+            cover = SimpleNamespace(fetch_recent_articles=AsyncMock(return_value=[new_article, old_article]))
+            monitor = CoverFeedMonitor(client, config, cover, state_store)
+
+            await monitor.check_feed()
+
+            discord_channel.send.assert_awaited_once()
+            self.assertTrue(state_store.has_notified("new"))

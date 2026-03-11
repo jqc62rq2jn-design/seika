@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from pixiv_feed import JsonStateStore, MonitorConfig, PixivClient, PixivFeedMonitor
@@ -9,10 +10,17 @@ from pixiv_feed_lock import PixivFeedMonitorLock
 
 
 class PixivFeedService:
-    def __init__(self, *, discord_client: Any, enabled: bool) -> None:
+    def __init__(
+        self,
+        *,
+        discord_client: Any,
+        enabled: bool,
+        notify_allowed_resolver: Callable[[int], bool] | None = None,
+    ) -> None:
         self.logger = logging.getLogger(__name__)
         self.discord_client = discord_client
         self.enabled = enabled
+        self.notify_allowed_resolver = notify_allowed_resolver
         self.started = False
         self.monitor: PixivFeedMonitor | None = None
         self.state_store: JsonStateStore | None = None
@@ -41,6 +49,7 @@ class PixivFeedService:
                 config,
                 pixiv_client,
                 self.state_store,
+                notify_allowed_resolver=self.notify_allowed_resolver,
             )
             await self.monitor.start_once()
             self._register_monitor_task()

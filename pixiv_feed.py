@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from json_state_backup import backup_corrupt_json_file
+from feed_sync import split_startup_sync_items
 
 try:
     import discord
@@ -254,6 +256,10 @@ class JsonStateStore:
             user["latest_seen_id"] = illust_id
             self.dirty = True
 
+    def latest_seen_id(self, user_id: str) -> str | None:
+        latest_seen_id = self.ensure_user(user_id).get("latest_seen_id")
+        return str(latest_seen_id) if latest_seen_id else None
+
     def save(self, force: bool = False) -> None:
         if not self.dirty and not force:
             return
@@ -352,6 +358,7 @@ class PixivFeedMonitor:
         config: MonitorConfig,
         pixiv: PixivClient,
         state_store: JsonStateStore,
+        notify_allowed_resolver: Callable[[int], bool] | None = None,
     ) -> None:
         self.client = client
         self.config = config
@@ -361,6 +368,7 @@ class PixivFeedMonitor:
         self.loop_task: asyncio.Task | None = None
         self.started = False
         self.startup_synced_users: set[str] = set()
+        self.notify_allowed_resolver = notify_allowed_resolver
 
     async def start_once(self) -> None:
         if self.started:
@@ -394,6 +402,7 @@ class PixivFeedMonitor:
     async def _check_user(self, user_id: str) -> None:
         startup_sync_pending = user_id not in self.startup_synced_users
         was_bootstrapped = self.state_store.is_bootstrapped(user_id)
+        previous_latest_seen_id = self.state_store.latest_seen_id(user_id)
         works = await self._fetch_with_retry(user_id)
         if works:
             self.state_store.set_latest_seen(user_id, works[0].illust_id)
@@ -409,11 +418,21 @@ class PixivFeedMonitor:
             self.state_store.set_bootstrapped(user_id, True)
 
         if was_bootstrapped and self.config.sync_on_start_only and startup_sync_pending:
-            for work in works:
+            known_works, pending_works = split_startup_sync_items(
+                works,
+                latest_seen_id=previous_latest_seen_id,
+                id_getter=lambda work: work.illust_id,
+            )
+            for work in known_works:
                 self.state_store.add_notified(user_id, work.illust_id)
             self.startup_synced_users.add(user_id)
-            logging.info("user_id=%s を起動時同期しました。件数=%d", user_id, len(works))
-            return
+            logging.info(
+                "user_id=%s を起動時同期しました。件数=%d 既知=%d 通知候補=%d",
+                user_id,
+                len(works),
+                len(known_works),
+                len(pending_works),
+            )
 
         new_works = [work for work in reversed(works) if not self.state_store.has_notified(user_id, work.illust_id)]
         self.startup_synced_users.add(user_id)
@@ -464,6 +483,15 @@ class PixivFeedMonitor:
         return work_details[: self.config.max_posts_per_user]
 
     async def _notify_work(self, work: PixivWork) -> None:
+        if self.notify_allowed_resolver is not None and not self.notify_allowed_resolver(
+            self.config.notify_channel_id
+        ):
+            logging.info(
+                "[pixiv_feed] notification skipped by channel policy channel=%s user_id=%s",
+                self.config.notify_channel_id,
+                work.user_id,
+            )
+            return
         channel = self.client.get_channel(self.config.notify_channel_id)
         if channel is None:
             channel = await self.client.fetch_channel(self.config.notify_channel_id)
