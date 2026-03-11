@@ -280,6 +280,94 @@ class SeikaStatusTests(unittest.TestCase):
         self.assertIn("openai_release_feed_lock: disabled", text)
         self.assertIn("sandbox=danger-full-access(WARN)", text)
 
+    def test_build_status_lines_marks_disabled_optional_services_as_disabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lock_path = Path(tmp_dir) / ".x_feed.lock"
+            pixiv_lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
+            youtube_lock_path = Path(tmp_dir) / ".youtube_feed.lock"
+            cover_lock_path = Path(tmp_dir) / ".cover_feed.lock"
+            apple_newsroom_lock_path = Path(tmp_dir) / ".apple_newsroom_feed.lock"
+            white_house_lock_path = Path(tmp_dir) / ".white_house_feed.lock"
+            openai_release_lock_path = Path(tmp_dir) / ".openai_release_feed.lock"
+            lines = build_status_lines(
+                join_state="running",
+                starter_state="running",
+                year_progress_state="running",
+                year_progress_started=False,
+                year_progress_enabled=False,
+                year_progress_timezone="Asia/Tokyo",
+                year_progress_check_interval_seconds=3600,
+                pause_state_restored=True,
+                pause_state_warning="",
+                quiet_hours_timezone="Asia/Tokyo",
+                quiet_hours_description="none",
+                active_quiet_hours_features=(),
+                x_feed_state="running",
+                x_feed_started=False,
+                x_feed_enabled=False,
+                x_feed_failure_count=0,
+                x_feed_consecutive_failures=0,
+                x_feed_last_error="",
+                pixiv_feed_state="running",
+                pixiv_feed_started=False,
+                pixiv_feed_enabled=False,
+                pixiv_feed_last_error="",
+                youtube_feed_state="running",
+                youtube_feed_started=False,
+                youtube_feed_enabled=False,
+                youtube_feed_last_error="",
+                cover_feed_state="running",
+                cover_feed_started=False,
+                cover_feed_enabled=False,
+                cover_feed_last_error="",
+                apple_newsroom_feed_state="running",
+                apple_newsroom_feed_started=False,
+                apple_newsroom_feed_enabled=False,
+                apple_newsroom_feed_last_error="",
+                white_house_feed_state="running",
+                white_house_feed_started=False,
+                white_house_feed_enabled=False,
+                white_house_feed_last_error="",
+                openai_release_feed_state="running",
+                openai_release_feed_started=False,
+                openai_release_feed_enabled=False,
+                openai_release_feed_last_error="",
+                tokens_today=0,
+                token_budget=1200,
+                operator_user_ids={1},
+                target_channel_ids={10},
+                codex_enabled=True,
+                codex_public=False,
+                codex_model="gpt-5.4",
+                codex_sandbox="workspace-write",
+                codex_timeout_seconds=120,
+                codex_output_mode="final-only",
+                codex_locked_keys=0,
+                codex_worker_claim_failures=0,
+                codex_worker_last_error="",
+                policy_channel_count=0,
+                runtime_git_state=None,
+                starter_check_interval_seconds=60,
+                x_feed_lock_path=lock_path,
+                pixiv_feed_lock_path=pixiv_lock_path,
+                youtube_feed_lock_path=youtube_lock_path,
+                cover_feed_lock_path=cover_lock_path,
+                apple_newsroom_feed_lock_path=apple_newsroom_lock_path,
+                white_house_feed_lock_path=white_house_lock_path,
+                openai_release_feed_lock_path=openai_release_lock_path,
+                public_view=False,
+                verbose=False,
+            )
+        text = "\n".join(lines)
+        self.assertIn("year_progress: disabled (started=False, enabled=False,", text)
+        self.assertIn("x_feed: disabled (started=False, enabled=False,", text)
+        self.assertIn("pixiv_feed: disabled (started=False, enabled=False,", text)
+        self.assertIn("youtube_feed: disabled (started=False, enabled=False,", text)
+        self.assertIn("cover_feed: disabled (started=False, enabled=False,", text)
+        self.assertIn("apple_newsroom_feed: disabled (started=False, enabled=False,", text)
+        self.assertIn("white_house_feed: disabled (started=False, enabled=False,", text)
+        self.assertIn("openai_release_feed: disabled (started=False, enabled=False,", text)
+
     def test_build_status_lines_redacts_sensitive_fields_in_public_view(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             lock_path = Path(tmp_dir) / ".x_feed.lock"
