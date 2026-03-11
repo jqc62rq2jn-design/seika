@@ -92,6 +92,18 @@ bash ./ssh_seika.command
 
 Finderからは `ssh_seika.command` をダブルクリックでも接続できます。
 
+## Public Feed Fixtures
+
+- `tests/fixtures/public_feeds/` には 2026-03-11 時点の公開 feed 実レスポンス由来 fixture を置いています。
+- 通常の parser 回帰は `python3 -m unittest tests.test_public_feed_fixtures` で確認できます。
+- ネットワーク依存の live smoke は通常 CI に入れず、必要時だけ手動で実行します。
+
+```bash
+python3 scripts/smoke_public_feeds.py
+```
+
+対象は `cover_feed` / `apple_newsroom_feed` / `white_house_feed` / `openai_release_feed` / `youtube_feed` です。失敗時は upstream の markup / XML / challenge 応答 drift を疑ってください。
+
 ## Required Env Vars
 
 - `JOIN_TOKEN` または `TOKEN`

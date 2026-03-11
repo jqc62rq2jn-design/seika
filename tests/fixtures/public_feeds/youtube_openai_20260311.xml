@@ -1,0 +1,29 @@
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+  <entry>
+    <yt:videoId>rhsSqr0jdFw</yt:videoId>
+    <title>Build Hour: API &amp; Codex</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=rhsSqr0jdFw" />
+    <published>2026-03-10T17:42:29+00:00</published>
+    <author>
+      <name>OpenAI</name>
+    </author>
+  </entry>
+  <entry>
+    <yt:videoId>8hNcRChDrNk</yt:videoId>
+    <title>The Codex app is now on Windows</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=8hNcRChDrNk" />
+    <published>2026-03-05T20:55:53+00:00</published>
+    <author>
+      <name>OpenAI</name>
+    </author>
+  </entry>
+  <entry>
+    <yt:videoId>qSHMlduU6Lw</yt:videoId>
+    <title>Interrupting and Adding Details in GPT-5.4 Thinking</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=qSHMlduU6Lw" />
+    <published>2026-03-05T18:20:32+00:00</published>
+    <author>
+      <name>OpenAI</name>
+    </author>
+  </entry>
+</feed>
