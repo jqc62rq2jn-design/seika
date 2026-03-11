@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import datetime as dt
+import tempfile
 import unittest
+from pathlib import Path
 
 from kintai_automation import (
     add_minutes_to_hhmm,
     contains_kintai_trigger,
+    describe_kintai_screenshot,
     derive_effective_apply_offset_days,
     format_unexpected_kintai_error,
     is_allowed_kintai_url,
@@ -20,6 +23,20 @@ from kintai_automation import (
 
 
 class KintaiAutomationHelpersTests(unittest.TestCase):
+    def test_describe_kintai_screenshot_reports_saved_without_exposing_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            screenshot_path = Path(tmp_dir) / "private" / "kintai-20260311.png"
+            screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+            screenshot_path.write_text("ok", encoding="utf-8")
+
+            self.assertEqual(describe_kintai_screenshot(str(screenshot_path)), "取得済み")
+
+    def test_describe_kintai_screenshot_reports_not_saved_for_missing_file(self) -> None:
+        self.assertEqual(
+            describe_kintai_screenshot("/Users/example/private/kintai-20260311.png"),
+            "未保存",
+        )
+
     def test_contains_kintai_trigger_matches_phrase(self) -> None:
         self.assertTrue(contains_kintai_trigger("今日も勤怠つけといてお願いします", ("勤怠つけといて",)))
         self.assertFalse(contains_kintai_trigger("今日はよろしく", ("勤怠つけといて",)))
