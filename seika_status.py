@@ -91,6 +91,10 @@ def _format_error_text(text: str | None, *, max_chars: int = 96) -> str:
     return normalized[: max_chars - 1] + "…"
 
 
+def _display_optional_service_state(state: str, *, enabled: bool) -> str:
+    return "disabled" if not enabled else state
+
+
 def format_runtime_git_state(runtime_git_state: RuntimeGitState | None) -> str:
     if runtime_git_state is None:
         return "runtime_git: unavailable"
@@ -261,6 +265,35 @@ def build_status_lines(
         sandbox_text = "redacted"
     runtime_git_text = format_runtime_git_state(runtime_git_state) if not public_view else "runtime_git: hidden"
     codex_active_keys_text = "hidden" if public_view else str(codex_locked_keys)
+    year_progress_display_state = _display_optional_service_state(
+        year_progress_state,
+        enabled=year_progress_enabled,
+    )
+    x_feed_display_state = _display_optional_service_state(x_feed_state, enabled=x_feed_enabled)
+    pixiv_feed_display_state = _display_optional_service_state(
+        pixiv_feed_state,
+        enabled=pixiv_feed_enabled,
+    )
+    youtube_feed_display_state = _display_optional_service_state(
+        youtube_feed_state,
+        enabled=youtube_feed_enabled,
+    )
+    cover_feed_display_state = _display_optional_service_state(
+        cover_feed_state,
+        enabled=cover_feed_enabled,
+    )
+    apple_newsroom_feed_display_state = _display_optional_service_state(
+        apple_newsroom_feed_state,
+        enabled=apple_newsroom_feed_enabled,
+    )
+    white_house_feed_display_state = _display_optional_service_state(
+        white_house_feed_state,
+        enabled=white_house_feed_enabled,
+    )
+    openai_release_feed_display_state = _display_optional_service_state(
+        openai_release_feed_state,
+        enabled=openai_release_feed_enabled,
+    )
 
     lines = [
         f"join: {join_state}",
@@ -275,45 +308,45 @@ def build_status_lines(
         ),
         (
             "year_progress: "
-            f"{year_progress_state} (started={year_progress_started}, enabled={year_progress_enabled}, "
+            f"{year_progress_display_state} (started={year_progress_started}, enabled={year_progress_enabled}, "
             f"tz={year_progress_timezone}, check={year_progress_check_interval_seconds}s)"
         ),
         (
             "x_feed: "
-            f"{x_feed_state} (started={x_feed_started}, enabled={x_feed_enabled}, "
+            f"{x_feed_display_state} (started={x_feed_started}, enabled={x_feed_enabled}, "
             f"failures={x_feed_failure_count}, consecutive_failures={x_feed_consecutive_failures}, "
             f"last_error={_format_error_text(x_feed_last_error)})"
         ),
         (
             "pixiv_feed: "
-            f"{pixiv_feed_state} (started={pixiv_feed_started}, enabled={pixiv_feed_enabled}, "
+            f"{pixiv_feed_display_state} (started={pixiv_feed_started}, enabled={pixiv_feed_enabled}, "
             f"last_error={_format_error_text(pixiv_feed_last_error)})"
         ),
         (
             "youtube_feed: "
-            f"{youtube_feed_state} (started={youtube_feed_started}, enabled={youtube_feed_enabled}, "
+            f"{youtube_feed_display_state} (started={youtube_feed_started}, enabled={youtube_feed_enabled}, "
             f"last_error={_format_error_text(youtube_feed_last_error)})"
         ),
         (
             "cover_feed: "
-            f"{cover_feed_state} (started={cover_feed_started}, enabled={cover_feed_enabled}, "
+            f"{cover_feed_display_state} (started={cover_feed_started}, enabled={cover_feed_enabled}, "
             f"last_error={_format_error_text(cover_feed_last_error)})"
         ),
         (
             "apple_newsroom_feed: "
-            f"{apple_newsroom_feed_state} (started={apple_newsroom_feed_started}, "
+            f"{apple_newsroom_feed_display_state} (started={apple_newsroom_feed_started}, "
             f"enabled={apple_newsroom_feed_enabled}, "
             f"last_error={_format_error_text(apple_newsroom_feed_last_error)})"
         ),
         (
             "white_house_feed: "
-            f"{white_house_feed_state} (started={white_house_feed_started}, "
+            f"{white_house_feed_display_state} (started={white_house_feed_started}, "
             f"enabled={white_house_feed_enabled}, "
             f"last_error={_format_error_text(white_house_feed_last_error)})"
         ),
         (
             "openai_release_feed: "
-            f"{openai_release_feed_state} (started={openai_release_feed_started}, "
+            f"{openai_release_feed_display_state} (started={openai_release_feed_started}, "
             f"enabled={openai_release_feed_enabled}, "
             f"last_error={_format_error_text(openai_release_feed_last_error)})"
         ),
