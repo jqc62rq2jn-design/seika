@@ -17,6 +17,7 @@ from json_state_backup import backup_corrupt_json_file
 from kintai_automation import (
     KintaiAutomationConfig,
     KintaiRunResult,
+    describe_kintai_screenshot,
     load_shift_schedule,
     resolve_kintai_preflight,
 )
@@ -845,7 +846,7 @@ class KintaiAutoRunService:
                         f"scheduled_for={scheduled_for or '-'}",
                         f"send_mail={self.config.send_mail}",
                         f"reason={_compact_reason(reason, max_chars=400)}",
-                        f"screenshot={screenshot_path or '-'}",
+                        f"screenshot={describe_kintai_screenshot(screenshot_path)}",
                     ]
                 )
             )
