@@ -499,11 +499,11 @@ def _load_feature_flags() -> dict[str, object]:
     return {
         "x_feed_enabled": env_bool("X_FEED_ENABLED", True),
         "pixiv_feed_enabled": env_bool("PIXIV_FEED_ENABLED", True),
-        "youtube_feed_enabled": env_bool("YOUTUBE_FEED_ENABLED", False),
-        "cover_feed_enabled": env_bool("COVER_FEED_ENABLED", False),
-        "apple_newsroom_feed_enabled": env_bool("APPLE_NEWSROOM_FEED_ENABLED", False),
-        "white_house_feed_enabled": env_bool("WHITE_HOUSE_FEED_ENABLED", False),
-        "openai_release_feed_enabled": env_bool("OPENAI_RELEASE_FEED_ENABLED", False),
+        "youtube_feed_enabled": env_bool("YOUTUBE_FEED_ENABLED", True),
+        "cover_feed_enabled": env_bool("COVER_FEED_ENABLED", True),
+        "apple_newsroom_feed_enabled": env_bool("APPLE_NEWSROOM_FEED_ENABLED", True),
+        "white_house_feed_enabled": env_bool("WHITE_HOUSE_FEED_ENABLED", True),
+        "openai_release_feed_enabled": env_bool("OPENAI_RELEASE_FEED_ENABLED", True),
     }
 
 

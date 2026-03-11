@@ -245,7 +245,7 @@ python3 x_feed.py --prepare-login
 
 ## youtube_feed Env Vars
 
-- `YOUTUBE_FEED_ENABLED` (`true`/`false`, default: `false`)
+- `YOUTUBE_FEED_ENABLED` (`true`/`false`, default: `true`)
 - `YOUTUBE_TARGET_CHANNELS`（カンマ区切り）
   - `https://www.youtube.com/@...` / `https://www.youtube.com/channel/...`
   - `@handle`
@@ -266,7 +266,7 @@ python3 x_feed.py --prepare-login
 
 ## apple_newsroom_feed Env Vars
 
-- `APPLE_NEWSROOM_FEED_ENABLED` (`true`/`false`, default: `false`)
+- `APPLE_NEWSROOM_FEED_ENABLED` (`true`/`false`, default: `true`)
 - `APPLE_NEWSROOM_FEED_URL` (default: `https://www.apple.com/jp/newsroom/rss-feed.rss`)
 - `APPLE_NEWSROOM_FEED_CHANNEL_ID`（未指定時は `JOIN_TARGET_CHANNEL_ID`）
 - `APPLE_NEWSROOM_CHECK_INTERVAL_SECONDS` (default: `900`, min: `60`)
@@ -281,7 +281,7 @@ python3 x_feed.py --prepare-login
 
 ## white_house_feed Env Vars
 
-- `WHITE_HOUSE_FEED_ENABLED` (`true`/`false`, default: `false`)
+- `WHITE_HOUSE_FEED_ENABLED` (`true`/`false`, default: `true`)
 - `WHITE_HOUSE_FEED_URL` (default: `https://www.whitehouse.gov/news/feed/`)
 - `WHITE_HOUSE_FEED_CHANNEL_ID`（未指定時は `JOIN_TARGET_CHANNEL_ID`）
 - `WHITE_HOUSE_CHECK_INTERVAL_SECONDS` (default: `1800`, min: `60`)
@@ -298,7 +298,7 @@ python3 x_feed.py --prepare-login
 
 ## openai_release_feed Env Vars
 
-- `OPENAI_RELEASE_FEED_ENABLED` (`true`/`false`, default: `false`)
+- `OPENAI_RELEASE_FEED_ENABLED` (`true`/`false`, default: `true`)
 - `OPENAI_RELEASE_FEED_URL` (default: `https://openai.com/sitemap.xml/release/`)
 - `OPENAI_RELEASE_FEED_CHANNEL_ID`（未指定時は `JOIN_TARGET_CHANNEL_ID`）
 - `OPENAI_RELEASE_CHECK_INTERVAL_SECONDS` (default: `1800`, min: `60`)

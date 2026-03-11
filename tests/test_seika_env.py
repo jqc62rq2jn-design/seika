@@ -53,11 +53,11 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.kintai_auto_run_history_retention_days, 90)
         self.assertEqual(config.kintai_auto_run_poll_seconds, 15)
         self.assertTrue(config.pixiv_feed_enabled)
-        self.assertFalse(config.youtube_feed_enabled)
-        self.assertFalse(config.cover_feed_enabled)
-        self.assertFalse(config.apple_newsroom_feed_enabled)
-        self.assertFalse(config.white_house_feed_enabled)
-        self.assertFalse(config.openai_release_feed_enabled)
+        self.assertTrue(config.youtube_feed_enabled)
+        self.assertTrue(config.cover_feed_enabled)
+        self.assertTrue(config.apple_newsroom_feed_enabled)
+        self.assertTrue(config.white_house_feed_enabled)
+        self.assertTrue(config.openai_release_feed_enabled)
 
     def test_load_config_parses_openai_retry_and_operator_ids(self) -> None:
         env = {
