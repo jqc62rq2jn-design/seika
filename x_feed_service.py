@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from x_feed_lock import XFeedMonitorLock
+from feed_health import FeedHealthSnapshot, coerce_feed_health_snapshot
 
 
 STOP_TIMEOUT_SECONDS = 20
@@ -33,6 +34,7 @@ class XFeedService:
         self.monitor_lock: XFeedMonitorLock | None = None
         self.last_error = ""
         self.last_error_at: dt.datetime | None = None
+        self._health_targets: tuple[str, ...] = ()
 
     async def start(self) -> None:
         if not self.enabled:
@@ -44,6 +46,7 @@ class XFeedService:
         try:
             x_feed_module = importlib.import_module("x_feed")
             config = x_feed_module.MonitorConfig.from_env()
+            self._health_targets = tuple(getattr(config, "target_accounts", ()) or ())
             self.monitor_lock = XFeedMonitorLock(config.lock_path)
             self.monitor_lock.acquire()
             self.state_store = x_feed_module.JsonStateStore(
@@ -170,3 +173,6 @@ class XFeedService:
         if monitor is None:
             return 0
         return int(getattr(monitor, "consecutive_loop_failures", 0) or 0)
+
+    def health_snapshot(self) -> FeedHealthSnapshot:
+        return coerce_feed_health_snapshot("x_feed", self)

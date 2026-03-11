@@ -7,16 +7,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from feed_health import FEED_FEATURES, FeedHealthSnapshot
 from features.common import BOT_REPLY_WINDOW_SECONDS
 from features.common import summarize_bot_behavior_metrics
 from seika_env import first_env
-from seika_status import detect_cover_feed_lock_state
-from seika_status import detect_apple_newsroom_feed_lock_state
-from seika_status import detect_openai_release_feed_lock_state
-from seika_status import detect_pixiv_feed_lock_state
-from seika_status import detect_white_house_feed_lock_state
-from seika_status import detect_x_feed_lock_state
-from seika_status import detect_youtube_feed_lock_state
+from seika_status import detect_feed_lock_state
 
 
 DoctorLevel = str
@@ -51,6 +46,14 @@ def _ensure_dir_writable(path: Path) -> bool:
         return False
 
 
+def _format_datetime(value) -> str:
+    if value is None:
+        return "-"
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
+
+
 def generate_doctor_checks(
     config,
     *,
@@ -63,6 +66,7 @@ def generate_doctor_checks(
     openai_release_feed_started: bool = False,
     codex_worker_claim_failures: int = 0,
     codex_worker_last_error: str = "",
+    feed_healths: tuple[FeedHealthSnapshot, ...] | list[FeedHealthSnapshot] | None = None,
     state=None,
     which: Callable[[str], str | None] = shutil.which,
     run_command: Callable[[list[str], int], tuple[int, str, str]] = _run_command,
@@ -164,80 +168,125 @@ def generate_doctor_checks(
                     "playwright import failed; run `pip install playwright && playwright install chromium`",
                 )
             )
-
-        lock_path = Path(first_env("X_FEED_LOCK_PATH", default=".x_feed.lock"))
-        lock_state = detect_x_feed_lock_state(lock_path)
-        level = "OK"
-        if lock_state.startswith("held(") and not x_feed_started:
-            level = "WARN"
-        checks.append(DoctorCheck(level, "x_feed.lock", f"{lock_state} path={lock_path}"))
     else:
         checks.append(DoctorCheck("OK", "x_feed.enabled", "x_feed is disabled"))
 
-    feed_runtime_specs = (
-        (
-            "pixiv_feed",
-            bool(getattr(config, "pixiv_feed_enabled", False)),
-            pixiv_feed_started,
-            "PIXIV_FEED_LOCK_PATH",
-            "data/.pixiv_feed.lock",
-            detect_pixiv_feed_lock_state,
-        ),
-        (
-            "youtube_feed",
-            bool(getattr(config, "youtube_feed_enabled", False)),
-            youtube_feed_started,
-            "YOUTUBE_FEED_LOCK_PATH",
-            "data/.youtube_feed.lock",
-            detect_youtube_feed_lock_state,
-        ),
-        (
-            "cover_feed",
-            bool(getattr(config, "cover_feed_enabled", False)),
-            cover_feed_started,
-            "COVER_FEED_LOCK_PATH",
-            "data/.cover_feed.lock",
-            detect_cover_feed_lock_state,
-        ),
-        (
-            "apple_newsroom_feed",
-            bool(getattr(config, "apple_newsroom_feed_enabled", False)),
-            apple_newsroom_feed_started,
-            "APPLE_NEWSROOM_FEED_LOCK_PATH",
-            "data/.apple_newsroom_feed.lock",
-            detect_apple_newsroom_feed_lock_state,
-        ),
-        (
-            "white_house_feed",
-            bool(getattr(config, "white_house_feed_enabled", False)),
-            white_house_feed_started,
-            "WHITE_HOUSE_FEED_LOCK_PATH",
-            "data/.white_house_feed.lock",
-            detect_white_house_feed_lock_state,
-        ),
-        (
-            "openai_release_feed",
-            bool(getattr(config, "openai_release_feed_enabled", False)),
-            openai_release_feed_started,
-            "OPENAI_RELEASE_FEED_LOCK_PATH",
-            "data/.openai_release_feed.lock",
-            detect_openai_release_feed_lock_state,
-        ),
-    )
-    for name, enabled, started, env_name, default_path, detector in feed_runtime_specs:
+    if feed_healths is None:
+        feed_healths = [
+            FeedHealthSnapshot(
+                name="x_feed",
+                enabled=bool(getattr(config, "x_feed_enabled", False)),
+                started=x_feed_started,
+                loop_alive=x_feed_started,
+                last_success_at=None,
+                last_error="",
+                last_error_at=None,
+                consecutive_failures=0,
+            ),
+            FeedHealthSnapshot(
+                name="pixiv_feed",
+                enabled=bool(getattr(config, "pixiv_feed_enabled", False)),
+                started=pixiv_feed_started,
+                loop_alive=pixiv_feed_started,
+                last_success_at=None,
+                last_error="",
+                last_error_at=None,
+                consecutive_failures=0,
+            ),
+            FeedHealthSnapshot(
+                name="youtube_feed",
+                enabled=bool(getattr(config, "youtube_feed_enabled", False)),
+                started=youtube_feed_started,
+                loop_alive=youtube_feed_started,
+                last_success_at=None,
+                last_error="",
+                last_error_at=None,
+                consecutive_failures=0,
+            ),
+            FeedHealthSnapshot(
+                name="cover_feed",
+                enabled=bool(getattr(config, "cover_feed_enabled", False)),
+                started=cover_feed_started,
+                loop_alive=cover_feed_started,
+                last_success_at=None,
+                last_error="",
+                last_error_at=None,
+                consecutive_failures=0,
+            ),
+            FeedHealthSnapshot(
+                name="apple_newsroom_feed",
+                enabled=bool(getattr(config, "apple_newsroom_feed_enabled", False)),
+                started=apple_newsroom_feed_started,
+                loop_alive=apple_newsroom_feed_started,
+                last_success_at=None,
+                last_error="",
+                last_error_at=None,
+                consecutive_failures=0,
+            ),
+            FeedHealthSnapshot(
+                name="white_house_feed",
+                enabled=bool(getattr(config, "white_house_feed_enabled", False)),
+                started=white_house_feed_started,
+                loop_alive=white_house_feed_started,
+                last_success_at=None,
+                last_error="",
+                last_error_at=None,
+                consecutive_failures=0,
+            ),
+            FeedHealthSnapshot(
+                name="openai_release_feed",
+                enabled=bool(getattr(config, "openai_release_feed_enabled", False)),
+                started=openai_release_feed_started,
+                loop_alive=openai_release_feed_started,
+                last_success_at=None,
+                last_error="",
+                last_error_at=None,
+                consecutive_failures=0,
+            ),
+        ]
+    feed_health_by_name = {snapshot.name: snapshot for snapshot in feed_healths}
+    for name in FEED_FEATURES:
+        enabled = bool(getattr(config, f"{name}_enabled", False))
         if not enabled:
             checks.append(DoctorCheck("OK", f"{name}.enabled", f"{name} is disabled"))
             continue
-        lock_path = Path(first_env(env_name, default=default_path))
-        lock_state = detector(lock_path)
+        env_name = f"{name.upper()}_LOCK_PATH"
+        lock_path = Path(first_env(env_name, default=f"data/.{name}.lock"))
+        lock_state = detect_feed_lock_state(lock_path)
+        snapshot = feed_health_by_name.get(
+            name,
+            FeedHealthSnapshot(
+                name=name,
+                enabled=enabled,
+                started=False,
+                loop_alive=False,
+                last_success_at=None,
+                last_error="",
+                last_error_at=None,
+                consecutive_failures=0,
+            ),
+        )
         level = "OK"
-        if not started or lock_state.startswith("stale("):
+        if (
+            not snapshot.started
+            or not snapshot.loop_alive
+            or lock_state.startswith("stale(")
+            or snapshot.consecutive_failures > 0
+            or snapshot.degraded_targets
+        ):
             level = "WARN"
         checks.append(
             DoctorCheck(
                 level,
                 f"{name}.runtime",
-                f"started={started} lock={lock_state} path={lock_path}",
+                (
+                    f"started={snapshot.started} loop_alive={snapshot.loop_alive} "
+                    f"last_success_at={_format_datetime(snapshot.last_success_at)} "
+                    f"consecutive_failures={snapshot.consecutive_failures} "
+                    f"degraded_targets={','.join(snapshot.degraded_targets) or 'none'} "
+                    f"last_error={snapshot.last_error or '-'} "
+                    f"lock={lock_state} path={lock_path}"
+                ),
             )
         )
 

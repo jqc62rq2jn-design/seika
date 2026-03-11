@@ -157,15 +157,15 @@ class SeikaStatusTests(unittest.TestCase):
             text,
         )
         self.assertIn(
-            "x_feed: running (started=True, enabled=True, failures=2, consecutive_failures=1, last_error=RuntimeError: boom)",
+            "x_feed: running (started=True, enabled=True, loop_alive=True, last_success_at=-, failures=2, consecutive_failures=1, degraded_targets=none, last_error=RuntimeError: boom)",
             text,
         )
         self.assertIn(
-            "pixiv_feed: running (started=False, enabled=True, last_error=RuntimeError: pixiv)",
+            "pixiv_feed: running (started=False, enabled=True, loop_alive=False, last_success_at=-, failures=0, consecutive_failures=1, degraded_targets=none, last_error=RuntimeError: pixiv)",
             text,
         )
         self.assertIn(
-            "cover_feed: running (started=False, enabled=True, last_error=RuntimeError: cover)",
+            "cover_feed: running (started=False, enabled=True, loop_alive=False, last_success_at=-, failures=0, consecutive_failures=1, degraded_targets=none, last_error=RuntimeError: cover)",
             text,
         )
         self.assertIn("pause_state: restored=True warning=-", text)

@@ -395,6 +395,12 @@ class WhiteHouseFeedMonitor:
         self.started = False
         self.startup_synced = False
         self.notify_allowed_resolver = notify_allowed_resolver
+        self.last_success_at: datetime | None = None
+        self.last_error = ""
+        self.last_error_at: datetime | None = None
+        self.consecutive_failures = 0
+        self.degraded_targets: tuple[str, ...] = ()
+        self.failure_count = 0
 
     async def start_once(self) -> None:
         if self.started:
@@ -413,9 +419,22 @@ class WhiteHouseFeedMonitor:
 
     async def _run_loop(self) -> None:
         while True:
-            await self.check_feed()
-            self.state_store.save()
-            await self._sleep_until_next_tick()
+            try:
+                await self.check_feed()
+                self.state_store.save()
+                self.consecutive_failures = 0
+                self.degraded_targets = ()
+                self.last_success_at = datetime.now(timezone.utc)
+                await self._sleep_until_next_tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.failure_count += 1
+                self.consecutive_failures += 1
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                self.last_error_at = datetime.now(timezone.utc)
+                self.degraded_targets = (self.config.feed_url,)
+                raise
 
     async def check_feed(self) -> None:
         was_bootstrapped = self.state_store.is_bootstrapped()

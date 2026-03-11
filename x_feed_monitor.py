@@ -39,6 +39,10 @@ class XFeedMonitor:
         self.last_loop_error = ""
         self.last_loop_error_at: dt.datetime | None = None
         self.last_success_at: dt.datetime | None = None
+        self.last_error = ""
+        self.last_error_at: dt.datetime | None = None
+        self.degraded_targets: tuple[str, ...] = ()
+        self.failure_count = 0
 
     async def start_once(self) -> None:
         if self.started:
@@ -57,8 +61,9 @@ class XFeedMonitor:
             try:
                 await self.check_all_accounts()
                 self.state_store.save()
-                self.consecutive_loop_failures = 0
-                self.last_success_at = dt.datetime.now(dt.timezone.utc)
+                if not self.degraded_targets:
+                    self.consecutive_loop_failures = 0
+                    self.last_success_at = dt.datetime.now(dt.timezone.utc)
                 await self._sleep_until_next_tick()
             except asyncio.CancelledError:
                 raise
@@ -67,9 +72,13 @@ class XFeedMonitor:
 
     async def _handle_loop_failure(self, exc: Exception) -> None:
         self.loop_failure_count += 1
+        self.failure_count += 1
         self.consecutive_loop_failures += 1
         self.last_loop_error = f"{type(exc).__name__}: {exc}"
         self.last_loop_error_at = dt.datetime.now(dt.timezone.utc)
+        self.last_error = self.last_loop_error
+        self.last_error_at = self.last_loop_error_at
+        self.degraded_targets = tuple(self.config.target_accounts)
         backoff = min(
             max(10, self.config.interval_seconds),
             300,
@@ -86,7 +95,18 @@ class XFeedMonitor:
     async def check_all_accounts(self) -> None:
         tasks = self._build_account_tasks()
         results = await asyncio.gather(*tasks, return_exceptions=True)
-        self._log_account_check_errors(results)
+        failed_accounts = self._log_account_check_errors(results)
+        if failed_accounts:
+            first_error = next(result for result in results if isinstance(result, Exception))
+            self.failure_count += 1
+            self.consecutive_loop_failures += 1
+            self.last_error = f"{type(first_error).__name__}: {first_error}"
+            self.last_error_at = dt.datetime.now(dt.timezone.utc)
+            self.degraded_targets = tuple(failed_accounts)
+            return
+        self.consecutive_loop_failures = 0
+        self.degraded_targets = ()
+        self.last_success_at = dt.datetime.now(dt.timezone.utc)
 
     def _build_account_tasks(self) -> list[asyncio.Task]:
         return [
@@ -94,10 +114,13 @@ class XFeedMonitor:
             for account in self.config.target_accounts
         ]
 
-    def _log_account_check_errors(self, results: list[object]) -> None:
+    def _log_account_check_errors(self, results: list[object]) -> list[str]:
+        failed_accounts: list[str] = []
         for account, result in zip(self.config.target_accounts, results):
             if isinstance(result, Exception):
+                failed_accounts.append(account)
                 logging.exception("account=%s のチェック中に例外が発生しました: %s", account, result)
+        return failed_accounts
 
     async def _check_account_guarded(self, handle: str) -> None:
         async with self.semaphore:

@@ -583,6 +583,12 @@ class YouTubeFeedMonitor:
         self.channel_id_by_source: dict[str, str] = {}
         self.startup_synced_channels: set[str] = set()
         self.notify_allowed_resolver = notify_allowed_resolver
+        self.last_success_at: datetime | None = None
+        self.last_error = ""
+        self.last_error_at: datetime | None = None
+        self.consecutive_failures = 0
+        self.degraded_targets: tuple[str, ...] = ()
+        self.failure_count = 0
 
     async def start_once(self) -> None:
         if self.started:
@@ -598,9 +604,19 @@ class YouTubeFeedMonitor:
 
     async def _run_loop(self) -> None:
         while True:
-            await self.check_all_channels()
-            self.state_store.save()
-            await self._sleep_until_next_tick()
+            try:
+                await self.check_all_channels()
+                self.state_store.save()
+                await self._sleep_until_next_tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.failure_count += 1
+                self.consecutive_failures += 1
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                self.last_error_at = datetime.now(timezone.utc)
+                self.degraded_targets = tuple(self.config.target_channels)
+                raise
 
     async def check_all_channels(self) -> None:
         tasks = [
@@ -608,9 +624,22 @@ class YouTubeFeedMonitor:
             for source in self.config.target_channels
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
+        failed_sources: list[str] = []
         for source, result in zip(self.config.target_channels, results):
             if isinstance(result, Exception):
+                failed_sources.append(source)
                 logging.exception("source=%s のチェック中に例外が発生しました: %s", source, result)
+        if failed_sources:
+            first_error = next(result for result in results if isinstance(result, Exception))
+            self.failure_count += 1
+            self.consecutive_failures += 1
+            self.last_error = f"{type(first_error).__name__}: {first_error}"
+            self.last_error_at = datetime.now(timezone.utc)
+            self.degraded_targets = tuple(failed_sources)
+            return
+        self.consecutive_failures = 0
+        self.degraded_targets = ()
+        self.last_success_at = datetime.now(timezone.utc)
 
     async def _check_channel_guarded(self, source: str) -> None:
         async with self.semaphore:

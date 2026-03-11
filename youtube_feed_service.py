@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import logging
 from collections.abc import Callable
 from typing import Any
 
+from feed_health import FeedHealthSnapshot, coerce_feed_health_snapshot
 from youtube_feed import JsonStateStore, MonitorConfig, YouTubeClient, YouTubeFeedMonitor
 from youtube_feed_lock import YouTubeFeedMonitorLock
 
@@ -26,6 +28,8 @@ class YouTubeFeedService:
         self.state_store: JsonStateStore | None = None
         self.monitor_lock: YouTubeFeedMonitorLock | None = None
         self.last_error = ""
+        self.last_error_at: dt.datetime | None = None
+        self._health_targets: tuple[str, ...] = ()
 
     async def start(self) -> None:
         if not self.enabled:
@@ -36,6 +40,7 @@ class YouTubeFeedService:
 
         try:
             config = MonitorConfig.from_env()
+            self._health_targets = tuple(getattr(config, "target_channels", ()) or ())
             self.monitor_lock = YouTubeFeedMonitorLock(config.lock_path)
             self.monitor_lock.acquire()
             self.state_store = JsonStateStore(config.state_path, config.max_notified_ids)
@@ -58,6 +63,7 @@ class YouTubeFeedService:
             )
         except (Exception, SystemExit) as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"
+            self.last_error_at = dt.datetime.now(dt.timezone.utc)
             self.logger.exception("[youtube_feed] failed to start")
             await self.stop()
             raise
@@ -91,6 +97,9 @@ class YouTubeFeedService:
     def last_status_error(self) -> str:
         return self.last_error
 
+    def health_snapshot(self) -> FeedHealthSnapshot:
+        return coerce_feed_health_snapshot("youtube_feed", self)
+
     def _register_monitor_task(self) -> None:
         task = getattr(self.monitor, "loop_task", None)
         if task is not None:
@@ -106,7 +115,9 @@ class YouTubeFeedService:
         self.started = False
         if exc is None:
             self.last_error = "monitor loop exited unexpectedly"
+            self.last_error_at = dt.datetime.now(dt.timezone.utc)
             self.logger.error("[youtube_feed] monitor loop exited unexpectedly without exception")
             return
         self.last_error = f"{type(exc).__name__}: {exc}"
+        self.last_error_at = dt.datetime.now(dt.timezone.utc)
         self.logger.error("[youtube_feed] monitor loop exited unexpectedly", exc_info=exc)
