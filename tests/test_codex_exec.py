@@ -186,6 +186,51 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
                 {"channel:123": "thread-1"},
             )
 
+    async def test_run_codex_exec_falls_back_when_ignore_cleanup_errors_is_unsupported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+            config = CodexExecConfig(
+                workspace="/tmp/workspace",
+                sandbox="read-only",
+                model="",
+                timeout_seconds=30,
+                max_reply_chars=1800,
+                thread_state_path=str(thread_state_path),
+            )
+
+            def fake_build_exec_command(prompt: str, cfg: CodexExecConfig) -> list[str]:
+                code = (
+                    "import json; "
+                    "print(json.dumps({'type':'thread.started','thread_id':'thread-1'})); "
+                    "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'done'}}))"
+                )
+                return ["python3", "-c", code]
+
+            original_temporary_directory = tempfile.TemporaryDirectory
+
+            def compat_temporary_directory(*args, **kwargs):
+                if "ignore_cleanup_errors" in kwargs:
+                    raise TypeError("unexpected keyword argument 'ignore_cleanup_errors'")
+                return original_temporary_directory(*args, **kwargs)
+
+            with patch(
+                "codex_exec.tempfile.TemporaryDirectory",
+                side_effect=compat_temporary_directory,
+            ):
+                with patch("codex_exec._build_exec_command", side_effect=fake_build_exec_command):
+                    result = await run_codex_exec(
+                        prompt="anything",
+                        config=config,
+                        thread_key="channel:123",
+                        on_agent_message=AsyncMock(),
+                    )
+
+            self.assertTrue(result.ok)
+            self.assertEqual(
+                json.loads(thread_state_path.read_text(encoding="utf-8")),
+                {"channel:123": "thread-1"},
+            )
+
     async def test_run_codex_exec_success_reads_all_agent_messages(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             thread_state_path = Path(tmp_dir) / "threads.json"

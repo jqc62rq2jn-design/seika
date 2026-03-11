@@ -12,6 +12,7 @@ from x_feed_monitor import XFeedMonitor
 from x_feed_runtime import build_parser, main, prepare_login, run_bot
 from x_feed_scraper import (
     BrowserContext,
+    PLAYWRIGHT_AVAILABLE,
     PlaywrightError,
     PlaywrightTimeoutError,
     XScraper,

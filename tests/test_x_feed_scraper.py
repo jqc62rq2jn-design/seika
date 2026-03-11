@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from x_feed import XScraper
+from x_feed import PLAYWRIGHT_AVAILABLE, XScraper
 
 
 class _FakePage:
@@ -63,6 +63,7 @@ class _FakeLocatorPage:
         return self._mapping.get(selector, _FakeLocator([]))
 
 
+@unittest.skipUnless(PLAYWRIGHT_AVAILABLE, "playwright is not installed")
 class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
     async def test_fetch_recent_tweets_retries_with_auto_login(self) -> None:
         page = _FakePage(
