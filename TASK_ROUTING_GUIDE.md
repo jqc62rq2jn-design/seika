@@ -9,7 +9,7 @@
   - inbox issue: `#187`
 - `codex/check-existing`
   - 役割: 調査・再現・ログ確認・原因切り分け
-  - 主担当: 既存機能チェック、未知不具合の初動調査、issue の横断調査
+  - 主担当: 既存機能チェック、未知不具合の初動調査、issue の横断調査、security を含む findings 収集
   - パス: `/Users/tamakuwa/.codex/worktrees/check-existing/seika`
   - inbox issue: `#188`
 - `codex/feature-main`
@@ -42,6 +42,39 @@
 - 複数の独立作業が生まれて本当に別チケット化が必要な時だけ、新規 issue を追加で作る
 - inbox を持つレーン側は、自分の inbox issue の最新コメントを優先して読み、進行中 task と矛盾する場合は司令塔へ確認する
 
+## check-existing の findings 運用
+- `check-existing` は、明示指示がない限り product issue を直接起票・close しない
+- `check-existing` が見つけた内容は、まず `#188` の inbox comment として記録する
+- findings の種別は次の6分類で固定する
+  - `bug`: 明確な不具合、誤動作、回帰、再現可能な破損
+  - `risk`: まだ壊れていないが、運用上かなり危ない設計や状態
+  - `security`: 秘密情報露出、権限過多、入力検証不足、危険なコマンド実行経路、ログ漏えいなどの安全上の懸念
+  - `proposal`: あると便利な機能、UX改善、運用改善
+  - `design`: 責務分離、依存関係整理、状態管理、構造改善
+  - `test-gap`: 再発防止や境界条件を支えるテスト不足
+- findings comment には最低限次を含める
+  - `Type`
+  - `Title`
+  - `Fingerprint`
+  - `Impact`
+  - `Evidence`
+  - `Suggested next owner`
+  - `Files reviewed`
+  - `Unreviewed areas`
+- `Fingerprint` は、同種の findings が重複しても司令塔側でまとめやすい短い一意キーにする
+- 広い監査や不具合探索では、少なくとも次の観点を毎回見る
+  - entrypoint / command / slash command
+  - config / env / feature flag
+  - state / lock / queue / scheduler
+  - error handling / retry / fallback
+  - external integration / feed / webhook / API client
+  - status / doctor / observability / logging
+  - tests / fixtures / coverage gap
+  - docs / ops / runbook
+  - secrets / permissions / untrusted input / destructive path の security 観点
+- すべてを見切れなかった場合は、見た範囲だけで終わらせず、`Unreviewed areas` に未確認範囲を残す
+- 司令塔は `#188` の findings を見て、重複を束ねた上で必要な product issue だけを正式起票する
+
 ## fix-proposal 群の所有権ルール
 - `fix-proposal-1` / `2` / `3` は、既存不具合や小から中規模の修正を並列処理するための交換可能な修正レーンとして扱う
 - 1つのレーンは、原則として「強く関連した issue 群」を1まとまりで担当する
@@ -62,6 +95,7 @@
 - 新機能、共有基盤、横断的な構造改善、共通 test harness 整備なら `codex/feature-main`
 - 既存挙動の個別修正、ブロッカー切り出し、関連 issue 群の修正なら `codex/fix-proposal-*`
 - 複数 issue にまたがるが、まず現状把握が必要なら `codex/check-existing`
+- 広い監査、提案集め、security を含む横断 review はまず `codex/check-existing`
 - どの fix レーンへ振るか迷う時は、「既に関連 issue 群を持っているレーン」または「空いている最初のレーン」を優先する
 - fix レーンで抱えきれない規模の共通改善に育ったら `codex/feature-main` へ再振り分けする
 
@@ -73,6 +107,7 @@
 - Git / worktree 管理
 - 軽い状態確認
 - 「どの担当先に振るべきか」の判定
+- `check-existing` inbox に残った findings から正式 issue を切る判断
 
 ## 他スレッドへ振る方がよいタスク
 - 実装

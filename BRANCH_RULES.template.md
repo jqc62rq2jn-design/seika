@@ -39,6 +39,20 @@
 - 対応完了時の扱い:
   - 例: 群全体のラベルを整理する / 完了コメントを残す / ownership を明示的に解放する
 
+## findings 運用（調査レーン向け）
+- findings の記録先:
+  - 例: 固定 inbox issue / ローカルメモのみ / 生 issue を直接起票
+- findings を直接 issue 化してよいか:
+  - 例: 明示指示がある時だけ / 司令塔だけ許可 / 常に可
+- findings の種別:
+  - 例: `bug` / `risk` / `security` / `proposal` / `design` / `test-gap`
+- findings 1件ごとの必須項目:
+  - 例: `Type` / `Title` / `Fingerprint` / `Impact` / `Evidence` / `Suggested next owner` / `Files reviewed` / `Unreviewed areas`
+- 必ず見る観点:
+  - 例: entrypoint / config / state / lock / queue / error handling / external integration / observability / tests / docs / ops / security
+- 見切れなかった範囲の扱い:
+  - 例: `Unreviewed areas` に残す / 次レーンへ handoff する
+
 ## 検証ルール
 - 必ず実行する確認:
   - 例: `python3 -m unittest ...`
