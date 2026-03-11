@@ -28,10 +28,14 @@
   - 例: 原則として司令塔だけ / 明示指示がある時だけ自分も可
 - 自分が担当する issue 群の定義:
   - 例: 単独 issue / 強く関連する issue 群 / 新機能に付随する task 群
+- feature 専用レーンかどうか:
+  - 例: 新機能専用 / 既存機能改善も可
 - 自分が着手した issue には次を付ける:
   - 例: `agent:fix-proposal-1`
 - ownership を誰が付けるか:
   - 例: 原則として司令塔が先に付ける / 明示指示がある時だけ自分で付ける
+- feature 専用レーンで ownership を付けてよい条件:
+  - 例: 真に net-new feature の product issue に限る
 - ownership ラベルを広げてよい条件:
   - 例: 同じユーザーフロー / 同じ根本原因 / 同じ state や config / 同じテスト観点を共有する時だけ
 - ownership ラベルを広げてはいけない例:
