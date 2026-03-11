@@ -90,6 +90,19 @@ def _read_tail(path: Path, max_chars: int = 1200) -> str:
     return text[-max_chars:]
 
 
+@contextmanager
+def _temporary_directory(*, prefix: str):
+    try:
+        manager = tempfile.TemporaryDirectory(
+            prefix=prefix,
+            ignore_cleanup_errors=True,
+        )
+    except TypeError:
+        manager = tempfile.TemporaryDirectory(prefix=prefix)
+    with manager as tmp_dir:
+        yield tmp_dir
+
+
 def _is_fd_exhaustion_error(exc: BaseException) -> bool:
     current: BaseException | None = exc
     seen: set[int] = set()
@@ -725,10 +738,7 @@ async def run_codex_exec(
     safe_timeout = normalized_config.timeout_seconds
     thread_state_path = Path(normalized_config.thread_state_path).expanduser()
 
-    with tempfile.TemporaryDirectory(
-        prefix=f"seika-codex-{run_id}-",
-        ignore_cleanup_errors=True,
-    ) as tmp_dir:
+    with _temporary_directory(prefix=f"seika-codex-{run_id}-") as tmp_dir:
         tmp_path = Path(tmp_dir)
         stderr_path = tmp_path / "stderr.log"
         command, known_thread_id = _select_initial_command(

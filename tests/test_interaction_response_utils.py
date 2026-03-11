@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import unittest
 
 from interaction_response_utils import (

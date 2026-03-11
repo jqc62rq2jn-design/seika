@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import unittest
 
@@ -510,6 +511,43 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
                 "[最終報告] codexジョブがタイムアウトしました。run_id=run-timeout",
             ],
         )
+
+    async def test_run_codex_request_sends_cancel_message_and_releases_lock(self) -> None:
+        sent: list[str] = []
+        released: list[tuple[str, object]] = []
+        lock = object()
+
+        async def send_text(text: str) -> None:
+            sent.append(text)
+
+        async def try_acquire(_: str) -> object | None:
+            return lock
+
+        async def release(key: str, acquired_lock: object) -> None:
+            released.append((key, acquired_lock))
+
+        async def exec_runner(**_: object) -> CodexExecResult:
+            raise asyncio.CancelledError()
+
+        await run_codex_request(
+            log_key="test",
+            user_id=1,
+            prompt="hello",
+            thread_key="channel:1",
+            lock_busy_message="busy",
+            send_text=send_text,
+            split_message=lambda text, _: [text],
+            max_reply_chars=1800,
+            output_mode="stream",
+            lock_try_acquire=try_acquire,
+            lock_release=release,
+            exec_config=self.config,
+            logger=self.logger,
+            exec_runner=exec_runner,
+        )
+
+        self.assertEqual(sent, ["[最終報告] codexジョブを中断しました。"])
+        self.assertEqual(released, [("channel:1", lock)])
 
     async def test_run_codex_request_tags_command_progress(self) -> None:
         sent: list[str] = []
