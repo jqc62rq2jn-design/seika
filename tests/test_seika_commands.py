@@ -44,6 +44,7 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
                 warning="",
                 policy_channel_count=lambda: 0,
                 recent_audit_entries=lambda _limit: [],
+                set_feature_paused=Mock(),
             ),
             usage_tracker=SimpleNamespace(tokens_used_today=lambda: 0),
             codex_exec_locks=SimpleNamespace(locked_key_count=AsyncMock(return_value=0)),
@@ -176,6 +177,21 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
         deps.resume_feature.assert_awaited_once_with("openai_release_feed")
         interaction.followup.send.assert_awaited_once_with(
             "openai_release_feed の起動を再試行しました。",
+            ephemeral=False,
+        )
+
+    async def test_resume_restores_persisted_pause_when_restart_fails(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+        deps.state.feature_paused["openai_release_feed"] = True
+        object.__setattr__(deps, "resume_feature", AsyncMock(side_effect=RuntimeError("boom")))
+
+        await handler.resume(interaction, feature="openai_release_feed")
+
+        self.assertTrue(deps.state.feature_paused["openai_release_feed"])
+        deps.runtime_store.set_feature_paused.assert_called_once_with("openai_release_feed", True)
+        interaction.followup.send.assert_awaited_once_with(
+            "openai_release_feed の再開に失敗しました。ログを確認してください。",
             ephemeral=False,
         )
 

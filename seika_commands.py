@@ -564,6 +564,9 @@ class SeikaCommandHandlers:
             await self.deps.resume_feature(feature)
         except Exception:
             self.deps.state.feature_paused[feature] = True
+            set_feature_paused = getattr(self.deps.runtime_store, "set_feature_paused", None)
+            if callable(set_feature_paused):
+                set_feature_paused(feature, True)
             self.deps.logger.exception(
                 "[command] resume failed feature=%s user_id=%s",
                 feature,
