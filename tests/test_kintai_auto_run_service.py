@@ -6,7 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 from kintai_automation import KintaiAutomationConfig, KintaiRunResult
@@ -269,18 +269,48 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
             snapshot = service.status_snapshot(now=dt.datetime(2026, 3, 3, 8, 46, tzinfo=tz))
             self.assertEqual(snapshot.today_status, "failure")
 
-    async def test_refresh_freezes_today_when_fingerprint_changes_after_window_start(self) -> None:
+    async def test_maybe_tick_builds_today_plan_after_window_start_when_plan_is_missing(self) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            service, execute_run, _channel = self._build_service(tmp_dir=tmp_dir, send_mail=True)
+            scheduled = dt.datetime(2026, 3, 3, 8, 30, tzinfo=tz)
+
+            with patch(
+                "kintai_auto_run_service.choose_random_run_datetime",
+                return_value=scheduled,
+            ):
+                ran = await service.maybe_tick(now=dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz))
+
+            self.assertTrue(ran)
+            execute_run.assert_awaited_once()
+            plan = service._load_plan_payload()
+            self.assertIn("2026-03-03", plan["days"])
+            self.assertEqual(plan["days"]["2026-03-03"]["decision"], "ready")
+
+    async def test_refresh_preserves_today_when_fingerprint_changes_after_window_start(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         with tempfile.TemporaryDirectory() as tmp_dir:
             service1, _execute_run1, _channel1 = self._build_service(tmp_dir=tmp_dir, send_mail=True)
-            service1._refresh_plan_if_needed(dt.datetime(2026, 3, 3, 8, 0, tzinfo=tz))
+            scheduled = dt.datetime(2026, 3, 3, 8, 30, tzinfo=tz)
+            with patch(
+                "kintai_auto_run_service.choose_random_run_datetime",
+                return_value=scheduled,
+            ):
+                service1._refresh_plan_if_needed(dt.datetime(2026, 3, 3, 8, 0, tzinfo=tz))
 
             service2, execute_run2, _channel2 = self._build_service(tmp_dir=tmp_dir, send_mail=False)
-            await service2.maybe_tick(now=dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz))
+            with patch(
+                "kintai_auto_run_service.choose_random_run_datetime",
+                return_value=scheduled,
+            ):
+                ran = await service2.maybe_tick(now=dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz))
 
-            execute_run2.assert_not_awaited()
+            self.assertTrue(ran)
+            execute_run2.assert_awaited_once()
+            plan = service2._load_plan_payload()
+            self.assertIn("2026-03-03", plan["days"])
             snapshot = service2.status_snapshot(now=dt.datetime(2026, 3, 3, 8, 41, tzinfo=tz))
-            self.assertEqual(snapshot.today_status, "skip")
+            self.assertIn(snapshot.today_status, {"success", "done"})
 
 
 if __name__ == "__main__":
