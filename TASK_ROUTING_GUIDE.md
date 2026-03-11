@@ -42,6 +42,14 @@
 - 複数の独立作業が生まれて本当に別チケット化が必要な時だけ、新規 issue を追加で作る
 - inbox を持つレーン側は、自分の inbox issue の最新コメントを優先して読み、進行中 task と矛盾する場合は司令塔へ確認する
 
+## product issue 起票ルール
+- product issue の正式起票と close / reopen 判断は、原則として司令塔が行う
+- `check-existing` / `feature-main` / `fix-proposal-*` は、明示指示がない限り product issue を直接起票しない
+- 各レーンが新しい不具合、提案、follow-up task を見つけた時は、まず既存 issue または inbox issue に evidence と提案を残し、正式 issue 化は司令塔へ返す
+- 司令塔が新しい product issue を起票して `fix-proposal-*` に渡す時は、起票と同時、または直後に担当レーンの `agent:fix-proposal-*` ラベルを付ける
+- 司令塔は、issue 起票時にできるだけ `担当レーン`、`関連 issue 群`、`やらないこと` を本文または初回コメントで明示する
+- `fix-proposal-*` や `feature-main` が実装中に追加 issue 化したくなる論点を見つけた時も、自分で新規 issue を切らず、司令塔へ返して起票判断を仰ぐ
+
 ## fix-proposal への依頼方法
 - `fix-proposal-*` へ雑に「対応を始めてほしい」と渡す時は、司令塔が先に担当レーンを1つ選ぶ
 - 司令塔は handoff 前に、対象の生 issue へ担当レーンの `agent:fix-proposal-*` ラベルを付け、必要なら「この issue 群は <lane> が担当」とコメントする
