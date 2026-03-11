@@ -13,6 +13,7 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from feed_target_status import TargetHealth, log_target_exception, summarize_degraded_targets
 from json_state_backup import backup_corrupt_json_file
 
 try:
@@ -361,6 +362,7 @@ class PixivFeedMonitor:
         self.loop_task: asyncio.Task | None = None
         self.started = False
         self.startup_synced_users: set[str] = set()
+        self.target_health: dict[str, TargetHealth] = {}
 
     async def start_once(self) -> None:
         if self.started:
@@ -385,7 +387,24 @@ class PixivFeedMonitor:
         results = await asyncio.gather(*tasks, return_exceptions=True)
         for user_id, result in zip(self.config.target_user_ids, results):
             if isinstance(result, Exception):
-                logging.exception("user_id=%s のチェック中に例外が発生しました: %s", user_id, result)
+                self._record_target_failure(user_id, result)
+                log_target_exception("user_id", user_id, result)
+                continue
+            self._record_target_success(user_id)
+
+    def degraded_targets_summary(self) -> str:
+        return summarize_degraded_targets(self.target_health)
+
+    def _record_target_success(self, target: str) -> None:
+        health = self.target_health.setdefault(target, TargetHealth())
+        health.mark_success(now=datetime.now(timezone.utc))
+
+    def _record_target_failure(self, target: str, exc: Exception) -> None:
+        health = self.target_health.setdefault(target, TargetHealth())
+        health.mark_failure(
+            f"{type(exc).__name__}: {exc}",
+            now=datetime.now(timezone.utc),
+        )
 
     async def _check_user_guarded(self, user_id: str) -> None:
         async with self.semaphore:

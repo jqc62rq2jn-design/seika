@@ -131,3 +131,15 @@ class XFeedServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(fake_manager.exited)
         release.assert_called_once_with()
         self.assertFalse(service.started)
+
+    async def test_last_status_error_includes_degraded_targets_summary(self) -> None:
+        service = XFeedService(discord_client=SimpleNamespace(), enabled=True)
+        service.monitor = SimpleNamespace(
+            last_loop_error="",
+            degraded_targets_summary=lambda: "degraded_targets=1 [bad(consecutive=1, last_error=RuntimeError: boom)]",
+        )
+
+        self.assertEqual(
+            service.last_status_error(),
+            "degraded_targets=1 [bad(consecutive=1, last_error=RuntimeError: boom)]",
+        )
