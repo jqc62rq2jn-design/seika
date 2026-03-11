@@ -111,6 +111,17 @@ _TARGET_MONTH_PATTERN = re.compile(r"^\d{4}-\d{2}$")
 _SHIFT_LABEL_PATTERN = re.compile(r"^(\d{2}):(\d{2})-(\d{2}):(\d{2})$")
 
 
+def describe_kintai_screenshot(screenshot_path: str) -> str:
+    if not screenshot_path:
+        return "未保存"
+    try:
+        if Path(screenshot_path).is_file():
+            return "取得済み"
+    except OSError:
+        return "未保存"
+    return "未保存"
+
+
 def contains_kintai_trigger(text: str, trigger_phrases: Iterable[str]) -> bool:
     normalized = (text or "").strip()
     if not normalized:

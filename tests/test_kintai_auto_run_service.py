@@ -236,6 +236,9 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_maybe_tick_executes_and_notifies_on_failure(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         with tempfile.TemporaryDirectory() as tmp_dir:
+            screenshot_path = Path(tmp_dir) / "private" / "failure.png"
+            screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+            screenshot_path.write_text("png", encoding="utf-8")
             service, execute_run, channel = self._build_service(
                 tmp_dir=tmp_dir,
                 execute_result=KintaiRunResult(
@@ -244,7 +247,7 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
                     sent_mail=False,
                     reason="login failed",
                     final_url="",
-                    screenshot_path="data/kintai/failure.png",
+                    screenshot_path=str(screenshot_path),
                     dialogs=(),
                     source="auto_run",
                 ),
@@ -266,6 +269,8 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
             execute_run.assert_awaited_once()
             self.assertEqual(len(channel.messages), 1)
             self.assertIn("[kintai_auto_run failure]", channel.messages[0])
+            self.assertIn("screenshot=取得済み", channel.messages[0])
+            self.assertNotIn(str(screenshot_path), channel.messages[0])
             snapshot = service.status_snapshot(now=dt.datetime(2026, 3, 3, 8, 46, tzinfo=tz))
             self.assertEqual(snapshot.today_status, "failure")
 
