@@ -129,26 +129,39 @@ x_feed_service = XFeedService(
     enabled=config.x_feed_enabled,
     notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(channel_id, "x_feed"),
 )
-pixiv_feed_service = PixivFeedService(discord_client=client, enabled=config.pixiv_feed_enabled)
+pixiv_feed_service = PixivFeedService(
+    discord_client=client,
+    enabled=config.pixiv_feed_enabled,
+    notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(channel_id, "pixiv_feed"),
+)
 youtube_feed_service = YouTubeFeedService(
     discord_client=client,
     enabled=config.youtube_feed_enabled,
+    notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(channel_id, "youtube_feed"),
 )
 cover_feed_service = CoverFeedService(
     discord_client=client,
     enabled=config.cover_feed_enabled,
+    notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(channel_id, "cover_feed"),
 )
 apple_newsroom_feed_service = AppleNewsroomFeedService(
     discord_client=client,
     enabled=config.apple_newsroom_feed_enabled,
+    notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(
+        channel_id, "apple_newsroom_feed"
+    ),
 )
 white_house_feed_service = WhiteHouseFeedService(
     discord_client=client,
     enabled=config.white_house_feed_enabled,
+    notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(channel_id, "white_house_feed"),
 )
 openai_release_feed_service = OpenAIReleaseFeedService(
     discord_client=client,
     enabled=config.openai_release_feed_enabled,
+    notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(
+        channel_id, "openai_release_feed"
+    ),
 )
 year_progress_service = YearProgressService(
     discord_client=client,
@@ -656,14 +669,14 @@ async def _fail_captured_codex_job(job: CodexJob, *, error_text: str) -> None:
         mask_sensitive_ids(error_text),
     )
     try:
-        final_marked = await asyncio.to_thread(
-            codex_job_queue.try_mark_final_report_sent,
-            job_id=job.job_id,
-        )
-        if final_marked:
+        if not await asyncio.to_thread(codex_job_queue.has_final_report_sent, job_id=job.job_id):
             channel = await _resolve_codex_job_channel(job.channel_id)
             await channel.send(
                 "[最終報告] codexジョブの実行に複数回失敗したため、自動再試行を停止しました。"
+            )
+            await asyncio.to_thread(
+                codex_job_queue.try_mark_final_report_sent,
+                job_id=job.job_id,
             )
     except Exception:
         logger.exception("[codex_worker] failed to send terminal failure job_id=%s", job.job_id)
@@ -729,24 +742,20 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
                     job.job_id,
                     mask_sensitive_ids(job.thread_key),
                 )
-                final_marked = await asyncio.to_thread(
-                    codex_job_queue.try_mark_final_report_sent,
-                    job_id=job.job_id,
-                )
-                if not final_marked:
+                if await asyncio.to_thread(codex_job_queue.has_final_report_sent, job_id=job.job_id):
                     await _mark_codex_worker_finished(job.job_id)
                     return
                 await progress_reporter.flush_pending_progress()
                 await channel.send("[最終報告] codexジョブを強制終了しました。")
+                await asyncio.to_thread(
+                    codex_job_queue.try_mark_final_report_sent,
+                    job_id=job.job_id,
+                )
                 await _mark_codex_worker_finished(job.job_id)
                 return
     finally:
         await _codex_inflight_clear(thread_key=job.thread_key, task=codex_task)
-    final_marked = await asyncio.to_thread(
-        codex_job_queue.try_mark_final_report_sent,
-        job_id=job.job_id,
-    )
-    if not final_marked:
+    if await asyncio.to_thread(codex_job_queue.has_final_report_sent, job_id=job.job_id):
         logger.info(
             "[codex_worker] skip duplicate final report job_id=%s attempts=%s",
             job.job_id,
@@ -757,14 +766,26 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
     if result.ok:
         await progress_reporter.flush_pending_progress(final_text=mask_sensitive_ids(result.final_message))
         await _send_tagged_chunks_to_channel(channel, "[最終報告]", result.final_message)
+        await asyncio.to_thread(
+            codex_job_queue.try_mark_final_report_sent,
+            job_id=job.job_id,
+        )
         await _mark_codex_worker_finished(job.job_id)
         return
     await progress_reporter.flush_pending_progress()
     if result.timed_out:
         await channel.send(f"[最終報告] codexジョブがタイムアウトしました。run_id={result.run_id}")
+        await asyncio.to_thread(
+            codex_job_queue.try_mark_final_report_sent,
+            job_id=job.job_id,
+        )
         await _mark_codex_worker_finished(job.job_id)
         return
     await channel.send(f"[最終報告] codexジョブが失敗しました。run_id={result.run_id}")
+    await asyncio.to_thread(
+        codex_job_queue.try_mark_final_report_sent,
+        job_id=job.job_id,
+    )
     await _mark_codex_worker_finished(job.job_id)
 
 
@@ -921,26 +942,31 @@ async def _pause_feature(feature: str) -> None:
 async def _resume_feature(feature: str) -> None:
     state.feature_paused[feature] = False
     runtime_store.set_feature_paused(feature, False)
-    if _feature_in_quiet_hours(feature):
-        return
-    if feature == "year_progress":
-        await year_progress_service.start()
-    if feature == "kintai_auto_run":
-        await kintai_auto_run_service.start()
-    if feature == "x_feed":
-        await x_feed_service.start()
-    if feature == "pixiv_feed":
-        await pixiv_feed_service.start()
-    if feature == "youtube_feed":
-        await youtube_feed_service.start()
-    if feature == "cover_feed":
-        await cover_feed_service.start()
-    if feature == "apple_newsroom_feed":
-        await apple_newsroom_feed_service.start()
-    if feature == "white_house_feed":
-        await white_house_feed_service.start()
-    if feature == "openai_release_feed":
-        await openai_release_feed_service.start()
+    try:
+        if _feature_in_quiet_hours(feature):
+            return
+        if feature == "year_progress":
+            await year_progress_service.start()
+        if feature == "kintai_auto_run":
+            await kintai_auto_run_service.start()
+        if feature == "x_feed":
+            await x_feed_service.start()
+        if feature == "pixiv_feed":
+            await pixiv_feed_service.start()
+        if feature == "youtube_feed":
+            await youtube_feed_service.start()
+        if feature == "cover_feed":
+            await cover_feed_service.start()
+        if feature == "apple_newsroom_feed":
+            await apple_newsroom_feed_service.start()
+        if feature == "white_house_feed":
+            await white_house_feed_service.start()
+        if feature == "openai_release_feed":
+            await openai_release_feed_service.start()
+    except Exception:
+        state.feature_paused[feature] = True
+        runtime_store.set_feature_paused(feature, True)
+        raise
 
 
 async def _run_kintai_slash(

@@ -44,6 +44,11 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
                 warning="",
                 policy_channel_count=lambda: 0,
                 recent_audit_entries=lambda _limit: [],
+                set_feature_paused=Mock(),
+                get_channel_policy=lambda _channel_id: {},
+                codex_output_mode=lambda _channel_id: None,
+                set_channel_policy=Mock(),
+                clear_channel_policy=Mock(),
             ),
             usage_tracker=SimpleNamespace(tokens_used_today=lambda: 0),
             codex_exec_locks=SimpleNamespace(locked_key_count=AsyncMock(return_value=0)),
@@ -178,6 +183,52 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             "openai_release_feed の起動を再試行しました。",
             ephemeral=False,
         )
+
+    async def test_resume_restores_persisted_pause_when_restart_fails(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+        deps.state.feature_paused["openai_release_feed"] = True
+        object.__setattr__(deps, "resume_feature", AsyncMock(side_effect=RuntimeError("boom")))
+
+        await handler.resume(interaction, feature="openai_release_feed")
+
+        self.assertTrue(deps.state.feature_paused["openai_release_feed"])
+        deps.runtime_store.set_feature_paused.assert_called_once_with("openai_release_feed", True)
+        interaction.followup.send.assert_awaited_once_with(
+            "openai_release_feed の再開に失敗しました。ログを確認してください。",
+            ephemeral=False,
+        )
+
+    def test_build_policy_lines_lists_new_feed_features(self) -> None:
+        handler, _deps = self._build_handler()
+
+        lines = handler._build_policy_lines(10)
+        text = "\n".join(lines)
+
+        self.assertIn("policy_feature: pixiv_feed=inherit", text)
+        self.assertIn("policy_feature: youtube_feed=inherit", text)
+        self.assertIn("policy_feature: cover_feed=inherit", text)
+        self.assertIn("policy_feature: apple_newsroom_feed=inherit", text)
+        self.assertIn("policy_feature: white_house_feed=inherit", text)
+        self.assertIn("policy_feature: openai_release_feed=inherit", text)
+
+    async def test_policy_set_accepts_new_feed_feature(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+
+        await handler.policy_set(
+            interaction,
+            feature="pixiv_feed",
+            enabled=False,
+            channel_id=10,
+        )
+
+        deps.runtime_store.set_channel_policy.assert_called_once_with(
+            channel_id=10,
+            feature="pixiv_feed",
+            enabled=False,
+        )
+        interaction.response.send_message.assert_awaited_once()
 
 
 if __name__ == "__main__":

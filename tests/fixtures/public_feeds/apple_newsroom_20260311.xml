@@ -1,0 +1,22 @@
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <updated>2026-03-04T15:16:57.036Z</updated>
+    <title>MacBook Neoが新登場
+</title>
+    <id>https://www.apple.com/jp/newsroom/2026/03/say-hello-to-macbook-neo/</id>
+    <content>Appleは本日、Macの魔法を画期的な価格でお届けする、まったく新しいノートブック、MacBook Neoを発表しました。</content>
+    <category term="プレスリリース" />
+    <link href="https://www.apple.com/jp/newsroom/2026/03/say-hello-to-macbook-neo/" />
+    <link href="https://www.apple.com/newsroom/images/2026/03/say-hello-to-macbook-neo/tile/Apple-MacBook-Neo-hero-260304-lp.jpg.og.jpg" rel="enclosure" title="MacBook Neoが新登場" type="image/jpeg" />
+  </entry>
+  <entry>
+    <updated>2026-03-03T14:29:45.999Z</updated>
+    <title>Apple、M5を搭載した新しいMacBook Airを発表
+</title>
+    <id>https://www.apple.com/jp/newsroom/2026/03/apple-introduces-the-new-macbook-air-with-m5/</id>
+    <content>Appleは本日、世界で最も人気のあるノートブックに、並外れたパフォーマンスと拡張されたAI機能をもたらす、M5を搭載した新しいMacBook Airを発表しました。</content>
+    <category term="プレスリリース" />
+    <link href="https://www.apple.com/jp/newsroom/2026/03/apple-introduces-the-new-macbook-air-with-m5/" />
+    <link href="https://www.apple.com/newsroom/images/2026/03/apple-introduces-the-new-macbook-air-with-m5/tile/Apple-MacBook-Air-hero-260303-lp.jpg.og.jpg" rel="enclosure" title="Apple、M5を搭載した新しいMacBook Airを発表" type="image/jpeg" />
+  </entry>
+</feed>

@@ -80,6 +80,21 @@ class FeaturesCommonMetricsTests(unittest.TestCase):
         self.assertEqual(summary.reply_rate, 0.0)
         self.assertEqual(summary.pending_reply_channels, 0)
 
+    def test_summarize_bot_behavior_metrics_weights_recent_bot_ratio_by_message_count(self) -> None:
+        first_channel = 456
+        second_channel = 789
+        self.state.recent_channel_speakers_are_bot[first_channel].extend(
+            [True, False, False, False, False, False, False, False, False, False]
+        )
+        self.state.recent_channel_speakers_are_bot[second_channel].extend([True])
+
+        summary = summarize_bot_behavior_metrics(
+            state=self.state,
+            channel_ids={first_channel, second_channel},
+        )
+
+        self.assertAlmostEqual(summary.recent_bot_ratio or 0.0, 2 / 11)
+
 
 class FeaturesCommonPromptSafetyTests(unittest.TestCase):
     def test_prompt_injection_risk_reason_detects_override_phrase(self) -> None:

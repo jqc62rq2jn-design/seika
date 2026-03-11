@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from x_feed import PLAYWRIGHT_AVAILABLE, Tweet, XFeedMonitor
+from x_feed_state import JsonStateStore
 
 
 @unittest.skipUnless(PLAYWRIGHT_AVAILABLE, "playwright is not installed")
@@ -120,3 +123,58 @@ class XFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
         )
 
         channel.send.assert_not_awaited()
+
+    async def test_startup_sync_keeps_downtime_tweets_notified_after_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_store = JsonStateStore(Path(tmp_dir) / "x_feed_state.json", max_notified_ids=20)
+            state_store.set_bootstrapped("openai", True)
+            state_store.set_latest_seen("openai", "old")
+            state_store.add_notified("openai", "old")
+            channel = SimpleNamespace(send=AsyncMock())
+            monitor = XFeedMonitor(
+                client=SimpleNamespace(
+                    get_channel=lambda _: channel,
+                    fetch_channel=AsyncMock(return_value=channel),
+                ),
+                config=SimpleNamespace(
+                    parallelism=1,
+                    target_accounts=["openai"],
+                    interval_seconds=60,
+                    notify_channel_id=123,
+                    use_fxtwitter=False,
+                    include_replies=True,
+                    include_pinned=True,
+                    sync_on_start_only=True,
+                    bootstrap_silent=False,
+                    retry_count=1,
+                    max_posts_per_account=10,
+                ),
+                scraper=SimpleNamespace(
+                    fetch_recent_tweets=AsyncMock(
+                        return_value=[
+                            Tweet(
+                                account="openai",
+                                tweet_id="new",
+                                url="https://x.com/openai/status/new",
+                                text="new",
+                                is_reply=False,
+                                is_pinned=False,
+                            ),
+                            Tweet(
+                                account="openai",
+                                tweet_id="old",
+                                url="https://x.com/openai/status/old",
+                                text="old",
+                                is_reply=False,
+                                is_pinned=False,
+                            ),
+                        ]
+                    )
+                ),
+                state_store=state_store,
+            )
+
+            await monitor._check_account("openai")
+
+            channel.send.assert_awaited_once()
+            self.assertTrue(state_store.has_notified("openai", "new"))

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from apple_newsroom_feed import (
@@ -11,18 +13,28 @@ from apple_newsroom_feed import (
     MonitorConfig,
 )
 from apple_newsroom_feed_lock import AppleNewsroomFeedMonitorLock
+from feed_health import FeedHealthSnapshot, coerce_feed_health_snapshot
 
 
 class AppleNewsroomFeedService:
-    def __init__(self, *, discord_client: Any, enabled: bool) -> None:
+    def __init__(
+        self,
+        *,
+        discord_client: Any,
+        enabled: bool,
+        notify_allowed_resolver: Callable[[int], bool] | None = None,
+    ) -> None:
         self.logger = logging.getLogger(__name__)
         self.discord_client = discord_client
         self.enabled = enabled
+        self.notify_allowed_resolver = notify_allowed_resolver
         self.started = False
         self.monitor: AppleNewsroomFeedMonitor | None = None
         self.state_store: JsonStateStore | None = None
         self.monitor_lock: AppleNewsroomFeedMonitorLock | None = None
         self.last_error = ""
+        self.last_error_at: dt.datetime | None = None
+        self._health_targets: tuple[str, ...] = ()
 
     async def start(self) -> None:
         if not self.enabled:
@@ -33,6 +45,9 @@ class AppleNewsroomFeedService:
 
         try:
             config = MonitorConfig.from_env()
+            self._health_targets = tuple(
+                value for value in (getattr(config, "feed_url", None),) if value
+            )
             self.monitor_lock = AppleNewsroomFeedMonitorLock(config.lock_path)
             self.monitor_lock.acquire()
             self.state_store = JsonStateStore(config.state_path, config.max_notified_ids)
@@ -42,6 +57,7 @@ class AppleNewsroomFeedService:
                 config,
                 apple_newsroom,
                 self.state_store,
+                notify_allowed_resolver=self.notify_allowed_resolver,
             )
             await self.monitor.start_once()
             self._register_monitor_task()
@@ -54,6 +70,7 @@ class AppleNewsroomFeedService:
             )
         except (Exception, SystemExit) as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"
+            self.last_error_at = dt.datetime.now(dt.timezone.utc)
             self.logger.exception("[apple_newsroom_feed] failed to start")
             await self.stop()
             raise
@@ -87,6 +104,9 @@ class AppleNewsroomFeedService:
     def last_status_error(self) -> str:
         return self.last_error
 
+    def health_snapshot(self) -> FeedHealthSnapshot:
+        return coerce_feed_health_snapshot("apple_newsroom_feed", self)
+
     def _register_monitor_task(self) -> None:
         task = getattr(self.monitor, "loop_task", None)
         if task is not None:
@@ -102,9 +122,11 @@ class AppleNewsroomFeedService:
         self.started = False
         if exc is None:
             self.last_error = "monitor loop exited unexpectedly"
+            self.last_error_at = dt.datetime.now(dt.timezone.utc)
             self.logger.error(
                 "[apple_newsroom_feed] monitor loop exited unexpectedly without exception"
             )
             return
         self.last_error = f"{type(exc).__name__}: {exc}"
+        self.last_error_at = dt.datetime.now(dt.timezone.utc)
         self.logger.error("[apple_newsroom_feed] monitor loop exited unexpectedly", exc_info=exc)
