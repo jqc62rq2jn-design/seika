@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from codex_exec import (
     CodexExecConfig,
@@ -131,6 +131,60 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(removed, "")
             self.assertEqual(saved, "")
             self.assertGreaterEqual(flock_mock.call_count, 4)
+
+    def test_read_saved_thread_id_moves_corrupt_thread_state_to_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+            thread_state_path.write_text("{broken", encoding="utf-8")
+
+            saved = read_saved_thread_id(
+                thread_state_path=str(thread_state_path),
+                thread_key="channel:123",
+            )
+
+            self.assertEqual(saved, "")
+            backups = sorted(Path(tmp_dir).glob("threads.json.broken.*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), "{broken")
+            self.assertEqual(json.loads(thread_state_path.read_text(encoding="utf-8")), {})
+
+    async def test_run_codex_exec_preserves_corrupt_thread_state_in_backup_before_rewrite(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+            thread_state_path.write_text("{broken", encoding="utf-8")
+            config = CodexExecConfig(
+                workspace="/tmp/workspace",
+                sandbox="read-only",
+                model="",
+                timeout_seconds=30,
+                max_reply_chars=1800,
+                thread_state_path=str(thread_state_path),
+            )
+
+            def fake_build_exec_command(prompt: str, cfg: CodexExecConfig) -> list[str]:
+                code = (
+                    "import json; "
+                    "print(json.dumps({'type':'thread.started','thread_id':'thread-1'})); "
+                    "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'done'}}))"
+                )
+                return ["python3", "-c", code]
+
+            with patch("codex_exec._build_exec_command", side_effect=fake_build_exec_command):
+                result = await run_codex_exec(
+                    prompt="anything",
+                    config=config,
+                    thread_key="channel:123",
+                    on_agent_message=AsyncMock(),
+                )
+
+            self.assertTrue(result.ok)
+            backups = sorted(Path(tmp_dir).glob("threads.json.broken.*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), "{broken")
+            self.assertEqual(
+                json.loads(thread_state_path.read_text(encoding="utf-8")),
+                {"channel:123": "thread-1"},
+            )
 
     async def test_run_codex_exec_success_reads_all_agent_messages(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

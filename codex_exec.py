@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime as dt
 import errno
 import fcntl
 import json
@@ -148,16 +149,16 @@ def _build_task_handoff_prompt() -> str:
     )
 
 
-def _parse_thread_state_text(raw: str) -> dict[str, str]:
+def _parse_thread_state_text(raw: str) -> tuple[dict[str, str], bool]:
     raw = (raw or "").strip()
     if not raw:
-        return {}
+        return {}, False
     try:
         payload = json.loads(raw)
     except json.JSONDecodeError:
-        return {}
+        return {}, True
     if not isinstance(payload, dict):
-        return {}
+        return {}, True
     state: dict[str, str] = {}
     for key, value in payload.items():
         if not isinstance(key, str) or not isinstance(value, str):
@@ -167,7 +168,23 @@ def _parse_thread_state_text(raw: str) -> dict[str, str]:
         if not key or not value:
             continue
         state[key] = value
-    return state
+    return state, False
+
+
+def _backup_corrupt_thread_state(path: Path, raw: str) -> Path:
+    timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    backup_path = path.with_suffix(f"{path.suffix}.broken.{timestamp}")
+    counter = 1
+    while backup_path.exists():
+        backup_path = path.with_suffix(f"{path.suffix}.broken.{timestamp}.{counter}")
+        counter += 1
+    backup_path.write_text(raw, encoding="utf-8")
+    logging.warning(
+        "[codex] corrupted thread state moved path=%s backup=%s",
+        path,
+        backup_path,
+    )
+    return backup_path
 
 
 @contextmanager
@@ -185,7 +202,7 @@ def _locked_thread_state_file(path: Path):
 
 def _load_thread_state(path: Path) -> dict[str, str]:
     with _locked_thread_state_file(path) as state_file:
-        return _parse_thread_state_text(state_file.read())
+        return _load_thread_state_from_file(path, state_file)
 
 
 def _save_thread_state(state_file, state: dict[str, str]) -> None:
@@ -195,18 +212,28 @@ def _save_thread_state(state_file, state: dict[str, str]) -> None:
     state_file.flush()
 
 
+def _load_thread_state_from_file(path: Path, state_file) -> dict[str, str]:
+    raw = state_file.read()
+    state, corrupted = _parse_thread_state_text(raw)
+    if not corrupted:
+        return state
+    _backup_corrupt_thread_state(path, raw)
+    _save_thread_state(state_file, {})
+    return {}
+
+
 def _read_thread_id(path: Path, thread_key: str) -> str:
     if not thread_key:
         return ""
     with _locked_thread_state_file(path) as state_file:
-        return _parse_thread_state_text(state_file.read()).get(thread_key, "")
+        return _load_thread_state_from_file(path, state_file).get(thread_key, "")
 
 
 def _write_thread_id(path: Path, thread_key: str, thread_id: str) -> None:
     if not thread_key or not thread_id:
         return
     with _locked_thread_state_file(path) as state_file:
-        state = _parse_thread_state_text(state_file.read())
+        state = _load_thread_state_from_file(path, state_file)
         state[thread_key] = thread_id
         _save_thread_state(state_file, state)
 
@@ -216,7 +243,7 @@ def _delete_thread_id(path: Path, thread_key: str) -> str:
     if not normalized_key:
         return ""
     with _locked_thread_state_file(path) as state_file:
-        state = _parse_thread_state_text(state_file.read())
+        state = _load_thread_state_from_file(path, state_file)
         removed = state.pop(normalized_key, "")
         if not removed:
             return ""
