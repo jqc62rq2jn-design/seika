@@ -82,6 +82,9 @@
 - `fix-proposal-*` へ雑に「対応を始めてほしい」と渡す時は、司令塔が先に担当レーンを1つ選ぶ
 - 司令塔は handoff 前に、対象の生 issue へ担当レーンの `agent:fix-proposal-*` ラベルを付け、必要なら「この issue 群は <lane> が担当」とコメントする
 - `fix-proposal-*` は、司令塔から直接渡された issue か、すでに自分の `agent:fix-proposal-*` ラベルが付いた issue だけを着手対象として扱う
+- `fix-proposal-*` に「対応して」「対応を始めてほしい」などの着手指示が入った時は、その時点で open かつ自分の `agent:fix-proposal-*` ラベルが付いた issue を全件確認する
+- 明示的に除外された issue がない限り、そのレーンは自分のラベル付き open issue をすべて今回の対応対象として扱う
+- 全件確認の結果、blocked、他レーンへ戻すべきもの、後続待ちのものがあっても、1件だけ進めて残りを放置せず、対象 issue 群全体の状態を整理して報告する
 - 明示指示がない限り、`fix-proposal-*` 側から未担当 issue を広く自動 claim しにいかない
 
 ## check-existing の findings 運用
@@ -140,6 +143,8 @@
 - 1つのレーンは、原則として「強く関連した issue 群」を1まとまりで担当する
 - 司令塔やユーザーから修正依頼を渡す時は、固定 inbox issue ではなく生 issue を直接指定する
 - 基本の ownership 付与は司令塔が行う。fix レーン側は、明示指示がない限り自分で未担当 issue を claim しにいかない
+- `fix-proposal-*` が着手指示を受けた時は、その時点で open かつ自分の `agent:fix-proposal-*` ラベルが付いた issue を全件確認し、明示的に除外されたものを除いてまとめて担当する
+- 1件だけ着手して他の自ラベル issue を見ない、という運用にしない。各実装サイクルで、自分の担当 issue 群全体について「対応する / blocked / handoff / 完了」を整理する
 - ownership は排他的に扱う。1つの issue に同時に複数の `agent:fix-proposal-*` ラベルを載せない
 - あるレーンが関連 issue 群を担当すると判断したら、実装に入る前に候補群の全 issue を最新状態で確認し、他の `agent:fix-proposal-*` ラベルが1つでも無い issue にだけ自分の `agent:fix-proposal-*` ラベルを付ける
 - 自分のラベルを付与できた issue だけを、そのレーンの担当対象として扱う
