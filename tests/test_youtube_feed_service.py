@@ -61,3 +61,16 @@ class YouTubeFeedServiceTests(unittest.IsolatedAsyncioTestCase):
                     await service.start()
 
         self.assertFalse(service.started)
+
+    async def test_last_status_error_includes_degraded_targets_summary(self) -> None:
+        service = YouTubeFeedService(discord_client=SimpleNamespace(), enabled=True)
+        service.monitor = SimpleNamespace(
+            degraded_targets_summary=lambda: (
+                "degraded_targets=1 [https://www.youtube.com/@bad(consecutive=1, last_error=RuntimeError: boom)]"
+            )
+        )
+
+        self.assertEqual(
+            service.last_status_error(),
+            "degraded_targets=1 [https://www.youtube.com/@bad(consecutive=1, last_error=RuntimeError: boom)]",
+        )
