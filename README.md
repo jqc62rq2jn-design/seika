@@ -315,8 +315,24 @@ python3 x_feed.py --prepare-login
 
 ## Tests
 
+基本テスト（`x_feed` の Playwright 依存がない環境でも実行可能。`test_x_feed_monitor` / `test_x_feed_scraper` は skip）:
+
 ```bash
 python3 -m unittest discover -s tests -p 'test_*.py'
+```
+
+`x_feed` を含むフル確認:
+
+```bash
+pip install -r requirements-x-feed.txt
+playwright install chromium
+python3 -m unittest \
+  tests.test_x_feed_config \
+  tests.test_x_feed_lock \
+  tests.test_x_feed_monitor \
+  tests.test_x_feed_parsing \
+  tests.test_x_feed_scraper \
+  tests.test_x_feed_service
 ```
 
 ## Kintai (Local Headful Debug)

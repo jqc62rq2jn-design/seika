@@ -17,6 +17,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+from feed_target_status import TargetHealth, log_target_exception, summarize_degraded_targets
 from json_state_backup import backup_corrupt_json_file
 from feed_sync import split_startup_sync_items
 
@@ -589,6 +590,7 @@ class YouTubeFeedMonitor:
         self.consecutive_failures = 0
         self.degraded_targets: tuple[str, ...] = ()
         self.failure_count = 0
+        self.target_health: dict[str, TargetHealth] = {}
 
     async def start_once(self) -> None:
         if self.started:
@@ -628,7 +630,10 @@ class YouTubeFeedMonitor:
         for source, result in zip(self.config.target_channels, results):
             if isinstance(result, Exception):
                 failed_sources.append(source)
-                logging.exception("source=%s のチェック中に例外が発生しました: %s", source, result)
+                self._record_target_failure(source, result)
+                log_target_exception("source", source, result)
+                continue
+            self._record_target_success(source)
         if failed_sources:
             first_error = next(result for result in results if isinstance(result, Exception))
             self.failure_count += 1
@@ -640,6 +645,20 @@ class YouTubeFeedMonitor:
         self.consecutive_failures = 0
         self.degraded_targets = ()
         self.last_success_at = datetime.now(timezone.utc)
+
+    def degraded_targets_summary(self) -> str:
+        return summarize_degraded_targets(self.target_health)
+
+    def _record_target_success(self, target: str) -> None:
+        health = self.target_health.setdefault(target, TargetHealth())
+        health.mark_success(now=datetime.now(timezone.utc))
+
+    def _record_target_failure(self, target: str, exc: Exception) -> None:
+        health = self.target_health.setdefault(target, TargetHealth())
+        health.mark_failure(
+            f"{type(exc).__name__}: {exc}",
+            now=datetime.now(timezone.utc),
+        )
 
     async def _check_channel_guarded(self, source: str) -> None:
         async with self.semaphore:

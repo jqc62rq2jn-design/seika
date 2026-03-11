@@ -254,6 +254,46 @@ class YouTubeFeedMonitorStreamTests(unittest.IsolatedAsyncioTestCase):
             discord_channel.send.assert_awaited_once_with(monitor._build_notify_message(new_video))
             self.assertTrue(state_store.has_notified(channel_id, "new"))
 
+    async def test_check_all_channels_tracks_target_health_for_partial_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "youtube_state.json"
+            state_store = JsonStateStore(state_path, max_notified_ids=500)
+            sources = [
+                "https://www.youtube.com/@good/streams",
+                "https://www.youtube.com/@bad/streams",
+            ]
+            config = MonitorConfig(
+                notify_channel_id=123456789,
+                target_channels=sources,
+                state_path=state_path,
+                interval_seconds=300,
+                max_videos_per_channel=20,
+                max_notified_ids=500,
+                retry_count=1,
+                request_timeout_seconds=10,
+                bootstrap_silent=True,
+                sync_on_start_only=False,
+                lock_path=state_path.with_suffix(".lock"),
+            )
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            monitor = YouTubeFeedMonitor(client, config, SimpleNamespace(), state_store)
+
+            async def fake_check(source: str) -> None:
+                if source.endswith("@bad/streams"):
+                    raise RuntimeError("boom")
+
+            monitor._check_channel_guarded = AsyncMock(side_effect=fake_check)
+
+            await monitor.check_all_channels()
+
+            self.assertEqual(monitor.target_health[sources[0]].consecutive_failures, 0)
+            self.assertIsNotNone(monitor.target_health[sources[0]].last_success_at)
+            self.assertEqual(monitor.target_health[sources[1]].consecutive_failures, 1)
+            self.assertEqual(monitor.target_health[sources[1]].last_error, "RuntimeError: boom")
+            self.assertIn("degraded_targets=1", monitor.degraded_targets_summary())
+            self.assertIn(sources[1], monitor.degraded_targets_summary())
+
     async def test_stream_bootstrap_silent_keeps_upcoming_video_unnotified_until_archived(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             state_path = Path(tmp_dir) / "youtube_state.json"

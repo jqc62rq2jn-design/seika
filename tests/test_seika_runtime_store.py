@@ -3,9 +3,20 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+import datetime as dt
 from pathlib import Path
+from unittest.mock import patch
 
 from seika_runtime_store import SeikaRuntimeStore
+
+
+class _FrozenDateTime(dt.datetime):
+    @classmethod
+    def now(cls, tz=None):  # type: ignore[override]
+        fixed = dt.datetime(2026, 3, 11, 9, 35, 0, 123456, tzinfo=dt.timezone.utc)
+        if tz is None:
+            return fixed.replace(tzinfo=None)
+        return fixed.astimezone(tz)
 
 
 class SeikaRuntimeStoreTests(unittest.TestCase):
@@ -45,6 +56,20 @@ class SeikaRuntimeStoreTests(unittest.TestCase):
         self.assertEqual(restored["starter"], True)
         self.assertEqual(restored["x_feed"], True)
         self.assertTrue(store.warning)
+
+    def test_restore_feature_paused_creates_unique_backups_when_timestamp_collides(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "runtime.json"
+            with patch("json_state_backup.dt.datetime", _FrozenDateTime):
+                path.write_text("{not json", encoding="utf-8")
+                self._store(tmp_dir)
+                path.write_text("[]", encoding="utf-8")
+                self._store(tmp_dir)
+
+            backups = sorted(Path(tmp_dir).glob("runtime.json.broken.*"))
+            self.assertEqual(len(backups), 2)
+            self.assertNotEqual(backups[0].name, backups[1].name)
+            self.assertEqual(backups[1].read_text(encoding="utf-8"), "[]")
 
     def test_channel_policy_and_codex_output_mode_persist(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

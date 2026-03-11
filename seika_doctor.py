@@ -58,8 +58,11 @@ def generate_doctor_checks(
     config,
     *,
     x_feed_started: bool,
+    x_feed_last_error: str = "",
     pixiv_feed_started: bool = False,
+    pixiv_feed_last_error: str = "",
     youtube_feed_started: bool = False,
+    youtube_feed_last_error: str = "",
     cover_feed_started: bool = False,
     apple_newsroom_feed_started: bool = False,
     white_house_feed_started: bool = False,
@@ -168,6 +171,60 @@ def generate_doctor_checks(
                     "playwright import failed; run `pip install playwright && playwright install chromium`",
                 )
             )
+        x_feed_lock_path = Path(first_env("X_FEED_LOCK_PATH", default=".x_feed.lock"))
+        x_feed_lock_state = detect_feed_lock_state(x_feed_lock_path)
+        x_feed_level = "OK"
+        x_feed_last_error_text = x_feed_last_error
+        if feed_healths is None:
+            x_feed_snapshot = FeedHealthSnapshot(
+                name="x_feed",
+                enabled=bool(getattr(config, "x_feed_enabled", False)),
+                started=x_feed_started,
+                loop_alive=x_feed_started,
+                last_success_at=None,
+                last_error=x_feed_last_error,
+                last_error_at=None,
+                consecutive_failures=1 if x_feed_last_error else 0,
+            )
+        else:
+            x_feed_snapshot = next(
+                (snapshot for snapshot in feed_healths if snapshot.name == "x_feed"),
+                FeedHealthSnapshot(
+                    name="x_feed",
+                    enabled=bool(getattr(config, "x_feed_enabled", False)),
+                    started=x_feed_started,
+                    loop_alive=x_feed_started,
+                    last_success_at=None,
+                    last_error=x_feed_last_error,
+                    last_error_at=None,
+                    consecutive_failures=1 if x_feed_last_error else 0,
+                ),
+            )
+            if not x_feed_last_error_text:
+                x_feed_last_error_text = x_feed_snapshot.last_error
+        if (
+            x_feed_lock_state.startswith("held(") and not x_feed_started
+        ) or x_feed_lock_state.startswith("stale("):
+            x_feed_level = "WARN"
+        if (
+            not x_feed_snapshot.started
+            or not x_feed_snapshot.loop_alive
+            or x_feed_snapshot.consecutive_failures > 0
+            or x_feed_snapshot.degraded_targets
+            or x_feed_last_error_text
+        ):
+            x_feed_level = "WARN"
+        x_feed_detail = (
+            f"started={x_feed_snapshot.started} "
+            f"loop_alive={x_feed_snapshot.loop_alive} "
+            f"last_success_at={_format_datetime(x_feed_snapshot.last_success_at)} "
+            f"consecutive_failures={x_feed_snapshot.consecutive_failures} "
+            f"degraded_targets={','.join(x_feed_snapshot.degraded_targets) or 'none'} "
+            f"lock={x_feed_lock_state} path={x_feed_lock_path}"
+        )
+        if x_feed_last_error_text:
+            x_feed_detail += f" last_error={x_feed_last_error_text}"
+        checks.append(DoctorCheck(x_feed_level, "x_feed.lock", x_feed_detail))
     else:
         checks.append(DoctorCheck("OK", "x_feed.enabled", "x_feed is disabled"))
 
@@ -179,9 +236,9 @@ def generate_doctor_checks(
                 started=x_feed_started,
                 loop_alive=x_feed_started,
                 last_success_at=None,
-                last_error="",
+                last_error=x_feed_last_error,
                 last_error_at=None,
-                consecutive_failures=0,
+                consecutive_failures=1 if x_feed_last_error else 0,
             ),
             FeedHealthSnapshot(
                 name="pixiv_feed",
@@ -189,9 +246,9 @@ def generate_doctor_checks(
                 started=pixiv_feed_started,
                 loop_alive=pixiv_feed_started,
                 last_success_at=None,
-                last_error="",
+                last_error=pixiv_feed_last_error,
                 last_error_at=None,
-                consecutive_failures=0,
+                consecutive_failures=1 if pixiv_feed_last_error else 0,
             ),
             FeedHealthSnapshot(
                 name="youtube_feed",
@@ -199,9 +256,9 @@ def generate_doctor_checks(
                 started=youtube_feed_started,
                 loop_alive=youtube_feed_started,
                 last_success_at=None,
-                last_error="",
+                last_error=youtube_feed_last_error,
                 last_error_at=None,
-                consecutive_failures=0,
+                consecutive_failures=1 if youtube_feed_last_error else 0,
             ),
             FeedHealthSnapshot(
                 name="cover_feed",
@@ -245,7 +302,7 @@ def generate_doctor_checks(
             ),
         ]
     feed_health_by_name = {snapshot.name: snapshot for snapshot in feed_healths}
-    for name in FEED_FEATURES:
+    for name in tuple(feature for feature in FEED_FEATURES if feature != "x_feed"):
         enabled = bool(getattr(config, f"{name}_enabled", False))
         if not enabled:
             checks.append(DoctorCheck("OK", f"{name}.enabled", f"{name} is disabled"))

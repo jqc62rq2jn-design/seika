@@ -7,10 +7,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from x_feed import Tweet, XFeedMonitor
+from x_feed import PLAYWRIGHT_AVAILABLE, Tweet, XFeedMonitor
 from x_feed_state import JsonStateStore
 
 
+@unittest.skipUnless(PLAYWRIGHT_AVAILABLE, "playwright is not installed")
 class XFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
     def _build_monitor(self) -> tuple[XFeedMonitor, SimpleNamespace]:
         state_store = SimpleNamespace(save=Mock())
@@ -57,6 +58,39 @@ class XFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(monitor.consecutive_loop_failures, 0)
         self.assertIsNotNone(monitor.last_success_at)
         state_store.save.assert_called_once_with()
+
+    async def test_check_all_accounts_tracks_target_health_for_partial_failures(self) -> None:
+        state_store = SimpleNamespace(save=Mock())
+        monitor = XFeedMonitor(
+            client=SimpleNamespace(),
+            config=SimpleNamespace(
+                parallelism=2,
+                target_accounts=["good", "bad"],
+                interval_seconds=60,
+            ),
+            scraper=SimpleNamespace(),
+            state_store=state_store,
+        )
+
+        async def fake_check(account: str) -> None:
+            if account == "bad":
+                raise RuntimeError("boom")
+
+        monitor._check_account_guarded = AsyncMock(side_effect=fake_check)
+
+        with patch("feed_target_status.logging.error") as error_mock:
+            await monitor.check_all_accounts()
+
+        self.assertEqual(monitor.target_health["good"].consecutive_failures, 0)
+        self.assertIsNotNone(monitor.target_health["good"].last_success_at)
+        self.assertEqual(monitor.target_health["bad"].consecutive_failures, 1)
+        self.assertEqual(monitor.target_health["bad"].failure_count, 1)
+        self.assertEqual(monitor.target_health["bad"].last_error, "RuntimeError: boom")
+        self.assertIn("degraded_targets=1", monitor.degraded_targets_summary())
+        self.assertIn("bad(", monitor.degraded_targets_summary())
+        self.assertIn("RuntimeError: boom", monitor.degraded_targets_summary())
+        error_mock.assert_called_once()
+        self.assertIsInstance(error_mock.call_args.kwargs["exc_info"], tuple)
 
     async def test_notify_tweet_skips_when_channel_policy_disables_notifications(self) -> None:
         channel = SimpleNamespace(send=AsyncMock())

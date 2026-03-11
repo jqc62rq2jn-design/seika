@@ -175,9 +175,12 @@ class SeikaDoctorTests(unittest.TestCase):
                         started=True,
                         loop_alive=True,
                         last_success_at=dt.datetime(2026, 3, 11, 9, 0, tzinfo=dt.timezone.utc),
-                        last_error="",
-                        last_error_at=None,
-                        consecutive_failures=0,
+                        last_error=(
+                            "degraded_targets=1 [bad(consecutive=1, last_error=RuntimeError: boom)]"
+                        ),
+                        last_error_at=dt.datetime(2026, 3, 11, 9, 1, tzinfo=dt.timezone.utc),
+                        consecutive_failures=1,
+                        degraded_targets=("bad",),
                     ),
                     FeedHealthSnapshot(
                         name="pixiv_feed",
@@ -190,7 +193,27 @@ class SeikaDoctorTests(unittest.TestCase):
                         consecutive_failures=2,
                         degraded_targets=("100", "200"),
                     ),
+                    FeedHealthSnapshot(
+                        name="youtube_feed",
+                        enabled=True,
+                        started=True,
+                        loop_alive=True,
+                        last_success_at=dt.datetime(2026, 3, 11, 9, 0, tzinfo=dt.timezone.utc),
+                        last_error=(
+                            "degraded_targets=1 "
+                            "[https://www.youtube.com/@bad(consecutive=1, last_error=RuntimeError: boom)]"
+                        ),
+                        last_error_at=dt.datetime(2026, 3, 11, 9, 1, tzinfo=dt.timezone.utc),
+                        consecutive_failures=1,
+                        degraded_targets=("https://www.youtube.com/@bad",),
+                    ),
                 ],
+                pixiv_feed_started=True,
+                youtube_feed_started=True,
+                cover_feed_started=True,
+                apple_newsroom_feed_started=True,
+                white_house_feed_started=True,
+                openai_release_feed_started=True,
                 which=lambda _: "/usr/bin/codex",
                 run_command=lambda _cmd, _timeout: (0, "ok", ""),
             )
@@ -200,3 +223,7 @@ class SeikaDoctorTests(unittest.TestCase):
         self.assertIn("loop_alive=True", by_name["pixiv_feed.runtime"].detail)
         self.assertIn("consecutive_failures=2", by_name["pixiv_feed.runtime"].detail)
         self.assertIn("degraded_targets=100,200", by_name["pixiv_feed.runtime"].detail)
+        self.assertEqual(by_name["x_feed.lock"].level, "WARN")
+        self.assertIn("degraded_targets=1", by_name["x_feed.lock"].detail)
+        self.assertEqual(by_name["youtube_feed.runtime"].level, "WARN")
+        self.assertIn("degraded_targets=1", by_name["youtube_feed.runtime"].detail)

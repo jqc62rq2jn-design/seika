@@ -120,6 +120,18 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         return service, execute_run, channel
 
+    def _pin_today_schedule(self, service: KintaiAutoRunService, *, now: dt.datetime) -> None:
+        refresh_at = now.replace(hour=8, minute=0, second=0, microsecond=0)
+        service._refresh_plan_if_needed(refresh_at)
+        plan = service._load_plan_payload()
+        plan["days"][now.date().isoformat()]["scheduled_for"] = now.replace(
+            hour=8,
+            minute=30,
+            second=0,
+            microsecond=0,
+        ).isoformat()
+        service._save_plan_payload(plan)
+
     def test_choose_random_run_datetime_stays_within_window(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         run_date = dt.date(2026, 3, 3)
@@ -147,24 +159,68 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
             snapshot = service.status_snapshot(now=dt.datetime(2026, 3, 3, 8, 41, tzinfo=tz))
             self.assertEqual(snapshot.today_status, "skip")
 
-    async def test_manual_claim_prevents_auto_run(self) -> None:
+    async def test_dry_run_manual_claim_does_not_prevent_auto_run(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         with tempfile.TemporaryDirectory() as tmp_dir:
             service, execute_run, _channel = self._build_service(tmp_dir=tmp_dir)
+            now = dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz)
+            self._pin_today_schedule(service, now=now)
+            service.record_manual_claim(
+                source="slash_test",
+                request_send_mail=False,
+                ok=True,
+                skipped=False,
+                reason="manual dry run",
+                now=dt.datetime(2026, 3, 3, 7, 0, tzinfo=tz),
+            )
+
+            await service.maybe_tick(now=now)
+
+            execute_run.assert_awaited_once()
+            snapshot = service.status_snapshot(now=dt.datetime(2026, 3, 3, 8, 41, tzinfo=tz))
+            self.assertEqual(snapshot.today_status, "success")
+
+    async def test_successful_manual_claim_prevents_auto_run(self) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            service, execute_run, _channel = self._build_service(tmp_dir=tmp_dir)
+            now = dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz)
+            self._pin_today_schedule(service, now=now)
             service.record_manual_claim(
                 source="slash",
-                request_send_mail=False,
+                request_send_mail=True,
                 ok=True,
                 skipped=False,
                 reason="manual ok",
                 now=dt.datetime(2026, 3, 3, 7, 0, tzinfo=tz),
             )
 
-            await service.maybe_tick(now=dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz))
+            await service.maybe_tick(now=now)
 
             execute_run.assert_not_awaited()
             snapshot = service.status_snapshot(now=dt.datetime(2026, 3, 3, 8, 41, tzinfo=tz))
             self.assertEqual(snapshot.today_status, "skip")
+
+    async def test_failed_manual_claim_does_not_prevent_auto_run(self) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            service, execute_run, _channel = self._build_service(tmp_dir=tmp_dir)
+            now = dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz)
+            self._pin_today_schedule(service, now=now)
+            service.record_manual_claim(
+                source="slash",
+                request_send_mail=True,
+                ok=False,
+                skipped=False,
+                reason="manual failed",
+                now=dt.datetime(2026, 3, 3, 7, 0, tzinfo=tz),
+            )
+
+            await service.maybe_tick(now=now)
+
+            execute_run.assert_awaited_once()
+            snapshot = service.status_snapshot(now=dt.datetime(2026, 3, 3, 8, 41, tzinfo=tz))
+            self.assertEqual(snapshot.today_status, "success")
 
     async def test_maybe_tick_does_not_catch_up_after_window(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
@@ -180,6 +236,9 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_maybe_tick_executes_and_notifies_on_failure(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         with tempfile.TemporaryDirectory() as tmp_dir:
+            screenshot_path = Path(tmp_dir) / "private" / "failure.png"
+            screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+            screenshot_path.write_text("png", encoding="utf-8")
             service, execute_run, channel = self._build_service(
                 tmp_dir=tmp_dir,
                 execute_result=KintaiRunResult(
@@ -188,7 +247,7 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
                     sent_mail=False,
                     reason="login failed",
                     final_url="",
-                    screenshot_path="data/kintai/failure.png",
+                    screenshot_path=str(screenshot_path),
                     dialogs=(),
                     source="auto_run",
                 ),
@@ -210,6 +269,8 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
             execute_run.assert_awaited_once()
             self.assertEqual(len(channel.messages), 1)
             self.assertIn("[kintai_auto_run failure]", channel.messages[0])
+            self.assertIn("screenshot=取得済み", channel.messages[0])
+            self.assertNotIn(str(screenshot_path), channel.messages[0])
             snapshot = service.status_snapshot(now=dt.datetime(2026, 3, 3, 8, 46, tzinfo=tz))
             self.assertEqual(snapshot.today_status, "failure")
 
