@@ -58,14 +58,20 @@
   - 例: 固定 inbox issue / ローカルメモのみ / 生 issue を直接起票
 - findings を直接 issue 化してよいか:
   - 例: 明示指示がある時だけ / 司令塔だけ許可 / 常に可
+- チェック対象範囲:
+  - 例: 原則 repo 全体 / 明示指示がある時だけ対象を限定
 - findings の種別:
   - 例: `bug` / `risk` / `security` / `proposal` / `design` / `test-gap`
+- 1回の sweep の完了条件:
+  - 例: 6分類を一通り確認し、見つかった findings を種別を問わず全部記録してから完了とする
 - findings 1件ごとの必須項目:
   - 例: `Type` / `Title` / `Fingerprint` / `Impact` / `Evidence` / `Suggested next owner` / `Files reviewed` / `Unreviewed areas`
 - 必ず見る観点:
   - 例: entrypoint / config / state / lock / queue / error handling / external integration / observability / tests / docs / ops / security
 - 見切れなかった範囲の扱い:
   - 例: `Unreviewed areas` に残す / 次レーンへ handoff する
+- findings が無かった分類の扱い:
+  - 例: 最終報告で `No findings` と明示する
 
 ## 検証ルール
 - 必ず実行する確認:
