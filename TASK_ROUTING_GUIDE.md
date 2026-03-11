@@ -50,6 +50,19 @@
 - 司令塔は、issue 起票時にできるだけ `担当レーン`、`関連 issue 群`、`やらないこと` を本文または初回コメントで明示する
 - `fix-proposal-*` や `feature-main` が実装中に追加 issue 化したくなる論点を見つけた時も、自分で新規 issue を切らず、司令塔へ返して起票判断を仰ぐ
 
+## 監査モード
+- `check-existing` を使う監査・確認系タスクは、次の3モードのどれかとして扱う
+  - `full-audit`
+    - 依頼者が「全てチェック」「漏れなく」「洗いざらい」「監査」などを期待している時の既定モード
+    - repo 全体を対象に、重要度に関係なく distinct finding を出し切る
+  - `high-signal-audit`
+    - 高確度・高影響の findings を優先して短く返したい時のモード
+    - low-priority proposal や design は省略してよい
+  - `bug-hunt`
+    - bug / risk / security を優先し、proposal や design は副次的に扱うモード
+- モードが明示されていない時は、依頼文に `全て`, `監査`, `漏れなく`, `洗いざらい` があれば `full-audit`、それ以外は依頼の意図に応じて司令塔が判断する
+- 期待値が曖昧な時は、件数を絞る前に `full-audit` かどうかを優先確認する
+
 ## ownership ラベリングの範囲ルール
 - ownership ラベルは無造作に広げない。まずは司令塔が「起点 issue」にだけ付けるのを基本とする
 - 司令塔が最初から issue 群として扱うと判断できる時だけ、複数 issue にまとめて ownership ラベルを付けてよい
@@ -74,6 +87,9 @@
 - `check-existing` が見つけた内容は、まず `#188` の inbox comment として記録する
 - `check-existing` への「チェック」「監査」「findings 収集」依頼は、明示的な除外指示がない限り常に repo 全体を対象とする
 - 起点 issue や気になる機能があっても、その周辺だけで閉じず、最終的には repo 全体を見た上で findings をまとめる
+- `full-audit` では、重要度に関係なく distinct finding を洗いざらい列挙する
+- `high-signal-audit` では、高確度・高影響の findings を優先し、低優先度の proposal / design は省略してよい
+- `bug-hunt` では、bug / risk / security を優先し、proposal / design は補助的に扱う
 - findings の種別は次の6分類で固定する
   - `bug`: 明確な不具合、誤動作、回帰、再現可能な破損
   - `risk`: まだ壊れていないが、運用上かなり危ない設計や状態
@@ -83,13 +99,19 @@
   - `test-gap`: 再発防止や境界条件を支えるテスト不足
 - 1回の sweep では、上の6分類を並行して拾う。`bug` だけ記録して完了扱いにしない
 - 見つけた findings は種別を問わず全部 `#188` に残してから完了する。必要なら複数コメントに分けてよいが、完了報告時点で見つかった findings を出し切っていること
+- distinct finding の単位は「同じ根本原因または同じ提案意図を共有する1件の論点」とする
+- 同じ sweep 内では、同じ fingerprint の finding を重複して残さない
+- 既存 product issue が明確に同じ論点をカバーしている場合でも、`full-audit` では findings から省略せず、`Related existing issues` に既存 issue を添えて記録する
+- 既存 issue があることは「新しい product issue を増やさない」理由にはなってよいが、「findings に残さない」理由にはしない
 - findings comment には最低限次を含める
+  - `Audit mode`
   - `Type`
   - `Title`
   - `Fingerprint`
   - `Impact`
   - `Evidence`
   - `Suggested next owner`
+  - `Related existing issues`
   - `Files reviewed`
   - `Unreviewed areas`
 - `Fingerprint` は、同種の findings が重複しても司令塔側でまとめやすい短い一意キーにする
@@ -106,6 +128,8 @@
 - すべてを見切れなかった場合は、見た範囲だけで終わらせず、`Unreviewed areas` に未確認範囲を残す
 - repo 全体を見切れていない時は、そのチェック task を完了扱いにしない。やむを得ず中断する場合は incomplete と明記する
 - 最終報告では、findings が無かった分類も `No findings` として明示し、どの分類を確認済みか分かるようにする
+- 最終報告では、少なくとも `今回追加分` と `既存 issue で追跡中と判断した論点` を分けて書く
+- 累積一覧を返す時は、それが `監査線全体の累積` であることを明示し、今回追加分と混同させない
 - 司令塔は `#188` の findings を見て、重複を束ねた上で必要な product issue だけを正式起票する
 
 ## fix-proposal 群の所有権ルール
