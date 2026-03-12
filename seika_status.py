@@ -76,6 +76,10 @@ def detect_cover_feed_lock_state(lock_path: Path) -> str:
     return detect_feed_lock_state(lock_path)
 
 
+def detect_coveredge_feed_lock_state(lock_path: Path) -> str:
+    return detect_feed_lock_state(lock_path)
+
+
 def detect_apple_newsroom_feed_lock_state(lock_path: Path) -> str:
     return detect_feed_lock_state(lock_path)
 
@@ -243,6 +247,11 @@ def build_status_lines(
     apple_newsroom_feed_lock_path: Path,
     white_house_feed_lock_path: Path,
     openai_release_feed_lock_path: Path,
+    coveredge_feed_state: str = "running",
+    coveredge_feed_started: bool = False,
+    coveredge_feed_enabled: bool = False,
+    coveredge_feed_last_error: str | None = None,
+    coveredge_feed_lock_path: Path = Path("data/.coveredge_feed.lock"),
     feed_statuses: tuple[FeedStatusEntry, ...] | list[FeedStatusEntry] | None = None,
     public_view: bool = False,
     verbose: bool = False,
@@ -306,6 +315,20 @@ def build_status_lines(
                     last_error=str(cover_feed_last_error or ""),
                     last_error_at=None,
                     consecutive_failures=1 if cover_feed_last_error else 0,
+                ),
+            ),
+            FeedStatusEntry(
+                state=coveredge_feed_state,
+                lock_path=coveredge_feed_lock_path,
+                health=FeedHealthSnapshot(
+                    name="coveredge_feed",
+                    enabled=coveredge_feed_enabled,
+                    started=coveredge_feed_started,
+                    loop_alive=coveredge_feed_started,
+                    last_success_at=None,
+                    last_error=str(coveredge_feed_last_error or ""),
+                    last_error_at=None,
+                    consecutive_failures=1 if coveredge_feed_last_error else 0,
                 ),
             ),
             FeedStatusEntry(
