@@ -501,6 +501,7 @@ def _load_feature_flags() -> dict[str, object]:
         "pixiv_feed_enabled": env_bool("PIXIV_FEED_ENABLED", True),
         "youtube_feed_enabled": env_bool("YOUTUBE_FEED_ENABLED", True),
         "cover_feed_enabled": env_bool("COVER_FEED_ENABLED", True),
+        "coveredge_feed_enabled": env_bool("COVEREDGE_FEED_ENABLED", True),
         "apple_newsroom_feed_enabled": env_bool("APPLE_NEWSROOM_FEED_ENABLED", True),
         "white_house_feed_enabled": env_bool("WHITE_HOUSE_FEED_ENABLED", True),
         "openai_release_feed_enabled": env_bool("OPENAI_RELEASE_FEED_ENABLED", True),
@@ -611,6 +612,7 @@ class SeikaConfig:
     pixiv_feed_enabled: bool
     youtube_feed_enabled: bool
     cover_feed_enabled: bool
+    coveredge_feed_enabled: bool
     apple_newsroom_feed_enabled: bool
     white_house_feed_enabled: bool
     openai_release_feed_enabled: bool
@@ -729,6 +731,7 @@ def load_config() -> SeikaConfig:
         pixiv_feed_enabled=feature_flags["pixiv_feed_enabled"],  # type: ignore[arg-type]
         youtube_feed_enabled=feature_flags["youtube_feed_enabled"],  # type: ignore[arg-type]
         cover_feed_enabled=feature_flags["cover_feed_enabled"],  # type: ignore[arg-type]
+        coveredge_feed_enabled=feature_flags["coveredge_feed_enabled"],  # type: ignore[arg-type]
         apple_newsroom_feed_enabled=feature_flags["apple_newsroom_feed_enabled"],  # type: ignore[arg-type]
         white_house_feed_enabled=feature_flags["white_house_feed_enabled"],  # type: ignore[arg-type]
         openai_release_feed_enabled=feature_flags["openai_release_feed_enabled"],  # type: ignore[arg-type]

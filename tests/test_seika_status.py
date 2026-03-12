@@ -10,6 +10,7 @@ from seika_status import (
     RuntimeGitState,
     build_behavior_metric_lines,
     detect_cover_feed_lock_state,
+    detect_coveredge_feed_lock_state,
     detect_apple_newsroom_feed_lock_state,
     build_status_lines,
     detect_openai_release_feed_lock_state,
@@ -69,6 +70,7 @@ class SeikaStatusTests(unittest.TestCase):
             pixiv_lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
             youtube_lock_path = Path(tmp_dir) / ".youtube_feed.lock"
             cover_lock_path = Path(tmp_dir) / ".cover_feed.lock"
+            coveredge_lock_path = Path(tmp_dir) / ".coveredge_feed.lock"
             apple_newsroom_lock_path = Path(tmp_dir) / ".apple_newsroom_feed.lock"
             white_house_lock_path = Path(tmp_dir) / ".white_house_feed.lock"
             openai_release_lock_path = Path(tmp_dir) / ".openai_release_feed.lock"
@@ -103,6 +105,10 @@ class SeikaStatusTests(unittest.TestCase):
                 cover_feed_started=False,
                 cover_feed_enabled=True,
                 cover_feed_last_error="RuntimeError: cover",
+                coveredge_feed_state="running",
+                coveredge_feed_started=False,
+                coveredge_feed_enabled=True,
+                coveredge_feed_last_error="RuntimeError: coveredge",
                 apple_newsroom_feed_state="running",
                 apple_newsroom_feed_started=False,
                 apple_newsroom_feed_enabled=True,
@@ -140,6 +146,7 @@ class SeikaStatusTests(unittest.TestCase):
                 pixiv_feed_lock_path=pixiv_lock_path,
                 youtube_feed_lock_path=youtube_lock_path,
                 cover_feed_lock_path=cover_lock_path,
+                coveredge_feed_lock_path=coveredge_lock_path,
                 apple_newsroom_feed_lock_path=apple_newsroom_lock_path,
                 white_house_feed_lock_path=white_house_lock_path,
                 openai_release_feed_lock_path=openai_release_lock_path,
@@ -168,6 +175,10 @@ class SeikaStatusTests(unittest.TestCase):
             "cover_feed: running (started=False, enabled=True, loop_alive=False, last_success_at=-, failures=0, consecutive_failures=1, degraded_targets=none, last_error=RuntimeError: cover)",
             text,
         )
+        self.assertIn(
+            "coveredge_feed: running (started=False, enabled=True, loop_alive=False, last_success_at=-, failures=0, consecutive_failures=1, degraded_targets=none, last_error=RuntimeError: coveredge)",
+            text,
+        )
         self.assertIn("pause_state: restored=True warning=-", text)
         self.assertIn(
             "quiet_hours: tz=Asia/Tokyo active=starter rules=starter=00:00-08:00",
@@ -183,6 +194,7 @@ class SeikaStatusTests(unittest.TestCase):
         self.assertIn("pixiv_feed_lock_path:", text)
         self.assertIn("youtube_feed_lock_path:", text)
         self.assertIn("cover_feed_lock_path:", text)
+        self.assertIn("coveredge_feed_lock_path:", text)
         self.assertIn("apple_newsroom_feed_lock_path:", text)
         self.assertIn("white_house_feed_lock_path:", text)
         self.assertIn("openai_release_feed_lock_path:", text)
@@ -194,6 +206,7 @@ class SeikaStatusTests(unittest.TestCase):
             pixiv_lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
             youtube_lock_path = Path(tmp_dir) / ".youtube_feed.lock"
             cover_lock_path = Path(tmp_dir) / ".cover_feed.lock"
+            coveredge_lock_path = Path(tmp_dir) / ".coveredge_feed.lock"
             apple_newsroom_lock_path = Path(tmp_dir) / ".apple_newsroom_feed.lock"
             white_house_lock_path = Path(tmp_dir) / ".white_house_feed.lock"
             openai_release_lock_path = Path(tmp_dir) / ".openai_release_feed.lock"
@@ -228,6 +241,10 @@ class SeikaStatusTests(unittest.TestCase):
                 cover_feed_started=False,
                 cover_feed_enabled=False,
                 cover_feed_last_error="",
+                coveredge_feed_state="running",
+                coveredge_feed_started=False,
+                coveredge_feed_enabled=False,
+                coveredge_feed_last_error="",
                 apple_newsroom_feed_state="running",
                 apple_newsroom_feed_started=False,
                 apple_newsroom_feed_enabled=False,
@@ -265,6 +282,7 @@ class SeikaStatusTests(unittest.TestCase):
                 pixiv_feed_lock_path=pixiv_lock_path,
                 youtube_feed_lock_path=youtube_lock_path,
                 cover_feed_lock_path=cover_lock_path,
+                coveredge_feed_lock_path=coveredge_lock_path,
                 apple_newsroom_feed_lock_path=apple_newsroom_lock_path,
                 white_house_feed_lock_path=white_house_lock_path,
                 openai_release_feed_lock_path=openai_release_lock_path,
@@ -275,6 +293,7 @@ class SeikaStatusTests(unittest.TestCase):
         self.assertIn("pixiv_feed_lock: disabled", text)
         self.assertIn("youtube_feed_lock: disabled", text)
         self.assertIn("cover_feed_lock: disabled", text)
+        self.assertIn("coveredge_feed_lock: disabled", text)
         self.assertIn("apple_newsroom_feed_lock: disabled", text)
         self.assertIn("white_house_feed_lock: disabled", text)
         self.assertIn("openai_release_feed_lock: disabled", text)
@@ -286,6 +305,7 @@ class SeikaStatusTests(unittest.TestCase):
             pixiv_lock_path = Path(tmp_dir) / ".pixiv_feed.lock"
             youtube_lock_path = Path(tmp_dir) / ".youtube_feed.lock"
             cover_lock_path = Path(tmp_dir) / ".cover_feed.lock"
+            coveredge_lock_path = Path(tmp_dir) / ".coveredge_feed.lock"
             apple_newsroom_lock_path = Path(tmp_dir) / ".apple_newsroom_feed.lock"
             white_house_lock_path = Path(tmp_dir) / ".white_house_feed.lock"
             openai_release_lock_path = Path(tmp_dir) / ".openai_release_feed.lock"
@@ -320,6 +340,10 @@ class SeikaStatusTests(unittest.TestCase):
                 cover_feed_started=False,
                 cover_feed_enabled=False,
                 cover_feed_last_error="",
+                coveredge_feed_state="running",
+                coveredge_feed_started=False,
+                coveredge_feed_enabled=False,
+                coveredge_feed_last_error="",
                 apple_newsroom_feed_state="running",
                 apple_newsroom_feed_started=False,
                 apple_newsroom_feed_enabled=False,
@@ -352,6 +376,7 @@ class SeikaStatusTests(unittest.TestCase):
                 pixiv_feed_lock_path=pixiv_lock_path,
                 youtube_feed_lock_path=youtube_lock_path,
                 cover_feed_lock_path=cover_lock_path,
+                coveredge_feed_lock_path=coveredge_lock_path,
                 apple_newsroom_feed_lock_path=apple_newsroom_lock_path,
                 white_house_feed_lock_path=white_house_lock_path,
                 openai_release_feed_lock_path=openai_release_lock_path,
@@ -364,6 +389,7 @@ class SeikaStatusTests(unittest.TestCase):
         self.assertIn("pixiv_feed: disabled (started=False, enabled=False,", text)
         self.assertIn("youtube_feed: disabled (started=False, enabled=False,", text)
         self.assertIn("cover_feed: disabled (started=False, enabled=False,", text)
+        self.assertIn("coveredge_feed: disabled (started=False, enabled=False,", text)
         self.assertIn("apple_newsroom_feed: disabled (started=False, enabled=False,", text)
         self.assertIn("white_house_feed: disabled (started=False, enabled=False,", text)
         self.assertIn("openai_release_feed: disabled (started=False, enabled=False,", text)
@@ -473,6 +499,11 @@ class SeikaStatusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             lock_path = Path(tmp_dir) / ".cover_feed.lock"
             self.assertEqual(detect_cover_feed_lock_state(lock_path), "absent")
+
+    def test_detect_coveredge_feed_lock_state_reports_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lock_path = Path(tmp_dir) / ".coveredge_feed.lock"
+            self.assertEqual(detect_coveredge_feed_lock_state(lock_path), "absent")
 
     def test_detect_white_house_feed_lock_state_reports_absent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
