@@ -73,6 +73,7 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             pixiv_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
             youtube_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
             cover_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
+            coveredge_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
             apple_newsroom_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
             white_house_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
             openai_release_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
@@ -80,6 +81,7 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             pixiv_feed_lock_path=Path("data/.pixiv_feed.lock"),
             youtube_feed_lock_path=Path("data/.youtube_feed.lock"),
             cover_feed_lock_path=Path("data/.cover_feed.lock"),
+            coveredge_feed_lock_path=Path("data/.coveredge_feed.lock"),
             apple_newsroom_feed_lock_path=Path("data/.apple_newsroom_feed.lock"),
             white_house_feed_lock_path=Path("data/.white_house_feed.lock"),
             openai_release_feed_lock_path=Path("data/.openai_release_feed.lock"),
@@ -208,6 +210,7 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("policy_feature: pixiv_feed=inherit", text)
         self.assertIn("policy_feature: youtube_feed=inherit", text)
         self.assertIn("policy_feature: cover_feed=inherit", text)
+        self.assertIn("policy_feature: coveredge_feed=inherit", text)
         self.assertIn("policy_feature: apple_newsroom_feed=inherit", text)
         self.assertIn("policy_feature: white_house_feed=inherit", text)
         self.assertIn("policy_feature: openai_release_feed=inherit", text)

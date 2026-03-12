@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from apple_newsroom_feed import APPLE_NEWSROOM_DEFAULT_FEED_URL, AppleNewsroomClient
 from cover_feed import COVER_DEFAULT_FEED_URL, CoverClient
+from coveredge_feed import COVEREDGE_DEFAULT_FEED_URL, CoveredgeClient
 from openai_release_feed import OPENAI_RELEASE_DEFAULT_FEED_URL, OpenAIReleaseClient
 from white_house_feed import WHITE_HOUSE_DEFAULT_FEED_URL, WhiteHouseClient
 from youtube_feed import YouTubeClient
@@ -27,6 +28,7 @@ class SmokeResult:
 async def main() -> None:
     results = await asyncio.gather(
         _smoke_cover(),
+        _smoke_coveredge(),
         _smoke_apple_newsroom(),
         _smoke_white_house(),
         _smoke_openai_release(),
@@ -40,6 +42,12 @@ async def _smoke_cover() -> SmokeResult:
     client = CoverClient(timeout_seconds=15)
     articles = await client.fetch_recent_articles(feed_url=COVER_DEFAULT_FEED_URL, limit=3)
     return SmokeResult("cover_feed", len(articles), articles[0].article_id)
+
+
+async def _smoke_coveredge() -> SmokeResult:
+    client = CoveredgeClient(timeout_seconds=15)
+    articles = await client.fetch_recent_articles(feed_url=COVEREDGE_DEFAULT_FEED_URL, limit=3)
+    return SmokeResult("coveredge_feed", len(articles), articles[0].article_id)
 
 
 async def _smoke_apple_newsroom() -> SmokeResult:
