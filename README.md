@@ -10,6 +10,8 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `x_feed`: X(Twitter) の監視通知（`seika.py` 起動時に同時起動）
 - `pixiv_feed`: Pixiv の新規投稿監視通知（`seika.py` 起動時に同時起動）
 - `youtube_feed`: YouTube の新着動画監視通知（`seika.py` 起動時に同時起動）
+- `cover_feed`: COVER Corp News の最新記事通知（`seika.py` 起動時に同時起動）
+- `coveredge_feed`: COVERedge 技術ブログの最新記事通知（`seika.py` 起動時に同時起動）
 - `apple_newsroom_feed`: Apple Newsroom の最新記事通知（`seika.py` 起動時に同時起動）
 - `white_house_feed`: White House News の最新記事通知（`seika.py` 起動時に同時起動）
 - `openai_release_feed`: OpenAI release sitemap の最新URL通知（`seika.py` 起動時に同時起動）
@@ -26,7 +28,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 4. `join`
 
 `starter` は定期ループで別途判定されます。  
-`x_feed` / `pixiv_feed` / `youtube_feed` / `apple_newsroom_feed` / `white_house_feed` / `openai_release_feed` は `on_ready` で起動されます。
+`x_feed` / `pixiv_feed` / `youtube_feed` / `cover_feed` / `coveredge_feed` / `apple_newsroom_feed` / `white_house_feed` / `openai_release_feed` は `on_ready` で起動されます。
 
 ## Join / Starter Behavior
 
@@ -102,7 +104,7 @@ Finderからは `ssh_seika.command` をダブルクリックでも接続でき�
 python3 scripts/smoke_public_feeds.py
 ```
 
-対象は `cover_feed` / `apple_newsroom_feed` / `white_house_feed` / `openai_release_feed` / `youtube_feed` です。失敗時は upstream の markup / XML / challenge 応答 drift を疑ってください。
+対象は `cover_feed` / `coveredge_feed` / `apple_newsroom_feed` / `white_house_feed` / `openai_release_feed` / `youtube_feed` です。失敗時は upstream の markup / XML / challenge 応答 drift を疑ってください。
 
 ## Required Env Vars
 
@@ -264,6 +266,37 @@ python3 x_feed.py --prepare-login
 - `YOUTUBE_BOOTSTRAP_SILENT` (default: `true`)
 - `YOUTUBE_SYNC_ON_START_ONLY` (default: `true`)
 
+## cover_feed Env Vars
+
+- `COVER_FEED_ENABLED` (`true`/`false`, default: `true`)
+- `COVER_FEED_URL` (default: `https://cover-corp.com/news`)
+- `COVER_FEED_CHANNEL_ID`（未指定時は `JOIN_TARGET_CHANNEL_ID`）
+- `COVER_CHECK_INTERVAL_SECONDS` (default: `1800`, min: `60`)
+- `COVER_MAX_ARTICLES` (default: `20`)
+- `COVER_MAX_NOTIFIED_IDS` (default: `500`)
+- `COVER_RETRY_COUNT` (default: `2`)
+- `COVER_REQUEST_TIMEOUT_SECONDS` (default: `15`)
+- `COVER_STATE_PATH` (default: `data/cover_feed_state.json`)
+- `COVER_FEED_LOCK_PATH` (default: `data/.cover_feed.lock`)
+- `COVER_BOOTSTRAP_SILENT` (default: `true`)
+- `COVER_SYNC_ON_START_ONLY` (default: `true`)
+
+## coveredge_feed Env Vars
+
+- `COVEREDGE_FEED_ENABLED` (`true`/`false`, default: `true`)
+- `COVEREDGE_FEED_URL` (default: `https://coveredge.cover-corp.com/list/tag/技術ブログ`)
+- `COVEREDGE_FEED_CHANNEL_ID`（未指定時は `JOIN_TARGET_CHANNEL_ID`）
+- `COVEREDGE_CHECK_INTERVAL_SECONDS` (default: `1800`, min: `60`)
+- `COVEREDGE_MAX_ARTICLES` (default: `20`)
+- `COVEREDGE_MAX_NOTIFIED_IDS` (default: `500`)
+- `COVEREDGE_RETRY_COUNT` (default: `2`)
+- `COVEREDGE_REQUEST_TIMEOUT_SECONDS` (default: `15`)
+- `COVEREDGE_STATE_PATH` (default: `data/coveredge_feed_state.json`)
+- `COVEREDGE_FEED_LOCK_PATH` (default: `data/.coveredge_feed.lock`)
+- `COVEREDGE_BOOTSTRAP_SILENT` (default: `true`)
+- `COVEREDGE_SYNC_ON_START_ONLY` (default: `true`)
+- HTML 一覧 URL を指定した場合も、ページ内の RSS link を自動発見して取得します
+
 ## apple_newsroom_feed Env Vars
 
 - `APPLE_NEWSROOM_FEED_ENABLED` (`true`/`false`, default: `true`)
@@ -354,8 +387,8 @@ python3 -m unittest \
 - `/seika status`: 既定は `ephemeral`。`public=true` を付けた時だけチャンネル公開で表示し、その場合は ID / path / sandbox 詳細を要約します。
 - `/seika doctor`: 既定は `ephemeral`。`public=true` を付けた時だけチャンネル公開で表示し、その場合は診断詳細を要約します。
 - `/seika status`: 稼働状態と当日トークン使用量（実行中の Git branch / HEAD / dirty 状態を含む）
-- `/seika pause <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed|white_house_feed|openai_release_feed>`: 指定機能を停止
-- `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|apple_newsroom_feed|white_house_feed|openai_release_feed>`: 指定機能を再開
+- `/seika pause <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|cover_feed|coveredge_feed|apple_newsroom_feed|white_house_feed|openai_release_feed>`: 指定機能を停止
+- `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|cover_feed|coveredge_feed|apple_newsroom_feed|white_house_feed|openai_release_feed>`: 指定機能を再開
 - `/seika codex_reset`: このチャンネルの Codex thread 文脈を初期化
 - `/seika restart`: 再起動を遅延予約し、再起動後に `[最終報告]` を通知
 - `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（`agent_message` を都度リアルタイム送信、返信内の機密情報は自動マスク）
@@ -387,6 +420,12 @@ python3 -m unittest \
 - `youtube_feed.py`: YouTube監視ロジック（RSS取得）
 - `youtube_feed_service.py`: youtube_feed 同時起動サービス
 - `youtube_feed_lock.py`: youtube_feed ロック
+- `cover_feed.py`: COVER Corp News 監視ロジック（Next.js data取得）
+- `cover_feed_service.py`: cover_feed 同時起動サービス
+- `cover_feed_lock.py`: cover_feed ロック
+- `coveredge_feed.py`: COVERedge 技術ブログ監視ロジック（HTMLからRSS自動発見）
+- `coveredge_feed_service.py`: coveredge_feed 同時起動サービス
+- `coveredge_feed_lock.py`: coveredge_feed ロック
 - `apple_newsroom_feed.py`: Apple Newsroom 監視ロジック（Atom取得）
 - `apple_newsroom_feed_service.py`: apple_newsroom_feed 同時起動サービス
 - `apple_newsroom_feed_lock.py`: apple_newsroom_feed ロック

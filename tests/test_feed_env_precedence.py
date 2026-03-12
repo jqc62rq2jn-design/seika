@@ -8,6 +8,7 @@ from unittest.mock import patch
 from dotenv import load_dotenv as real_load_dotenv
 
 from apple_newsroom_feed import MonitorConfig as AppleNewsroomMonitorConfig
+from coveredge_feed import MonitorConfig as CoveredgeMonitorConfig
 from openai_release_feed import MonitorConfig as OpenAIReleaseMonitorConfig
 from pixiv_feed import MonitorConfig as PixivMonitorConfig
 from white_house_feed import MonitorConfig as WhiteHouseMonitorConfig
@@ -92,6 +93,30 @@ class FeedEnvPrecedenceTests(unittest.TestCase):
                     side_effect=self._load_temp_env(env_path),
                 ):
                     config = AppleNewsroomMonitorConfig.from_env()
+
+        self.assertEqual(config.notify_channel_id, 123)
+        self.assertEqual(config.feed_url, "https://example.com/runtime.xml")
+
+    def test_coveredge_feed_prefers_existing_environment_over_dotenv(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            env_path = Path(tmp_dir) / ".env"
+            env_path.write_text(
+                "JOIN_TARGET_CHANNEL_ID=999\nCOVEREDGE_FEED_URL=https://example.com/dotenv.xml\n",
+                encoding="utf-8",
+            )
+            with patch.dict(
+                "os.environ",
+                {
+                    "JOIN_TARGET_CHANNEL_ID": "123",
+                    "COVEREDGE_FEED_URL": "https://example.com/runtime.xml",
+                },
+                clear=True,
+            ):
+                with patch(
+                    "coveredge_feed.load_dotenv",
+                    side_effect=self._load_temp_env(env_path),
+                ):
+                    config = CoveredgeMonitorConfig.from_env()
 
         self.assertEqual(config.notify_channel_id, 123)
         self.assertEqual(config.feed_url, "https://example.com/runtime.xml")

@@ -10,6 +10,7 @@ FEED_FEATURES = (
     "pixiv_feed",
     "youtube_feed",
     "cover_feed",
+    "coveredge_feed",
     "apple_newsroom_feed",
     "white_house_feed",
     "openai_release_feed",

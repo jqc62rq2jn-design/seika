@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from apple_newsroom_feed_service import AppleNewsroomFeedService
 from cover_feed_service import CoverFeedService
+from coveredge_feed_service import CoveredgeFeedService
 from openai_release_feed_service import OpenAIReleaseFeedService
 from pixiv_feed_service import PixivFeedService
 from white_house_feed_service import WhiteHouseFeedService
@@ -18,6 +19,10 @@ class OptionalFeedRuntimeFailureTests(unittest.IsolatedAsyncioTestCase):
             ("pixiv_feed", lambda: PixivFeedService(discord_client=SimpleNamespace(), enabled=True)),
             ("youtube_feed", lambda: YouTubeFeedService(discord_client=SimpleNamespace(), enabled=True)),
             ("cover_feed", lambda: CoverFeedService(discord_client=SimpleNamespace(), enabled=True)),
+            (
+                "coveredge_feed",
+                lambda: CoveredgeFeedService(discord_client=SimpleNamespace(), enabled=True),
+            ),
             (
                 "apple_newsroom_feed",
                 lambda: AppleNewsroomFeedService(discord_client=SimpleNamespace(), enabled=True),
