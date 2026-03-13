@@ -1316,10 +1316,9 @@ def _log_boot_configuration() -> None:
         config.year_progress_state_path,
     )
     logger.info(
-        "[kintai_auto_run] config enabled=%s tz=%s weekdays=%s window=%s-%s send_mail=%s state_path=%s plan_path=%s",
+        "[kintai_auto_run] config enabled=%s tz=%s days=all window=%s-%s send_mail=%s state_path=%s plan_path=%s",
         config.kintai_auto_run_enabled,
         config.kintai_auto_run_timezone,
-        config.kintai_auto_run_weekdays,
         config.kintai_auto_run_window_start,
         config.kintai_auto_run_window_end,
         config.kintai_auto_run_send_mail,
