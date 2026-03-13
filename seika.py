@@ -1091,7 +1091,9 @@ command_handlers = SeikaCommandHandlers(
 )
 command_handlers.register()
 pipeline.dm_codex_handler = codex_handlers.handle_dm_message
-pipeline.mention_codex_handler = codex_handlers.handle_mention_message
+pipeline.mention_codex_handler = (
+    codex_handlers.handle_mention_message if config.direct_mention_enabled else None
+)
 
 
 async def starter_loop() -> None:
