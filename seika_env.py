@@ -190,8 +190,6 @@ def _load_runtime_control_config() -> dict[str, object]:
 
 def _load_codex_config() -> dict[str, object]:
     operator_user_ids = env_csv_ints("SEIKA_OPERATOR_USER_IDS")
-    if not operator_user_ids:
-        operator_user_ids = {743527170604924939}
     codex_exec_sandbox = env_choice(
         "SEIKA_CODEX_EXEC_SANDBOX",
         "read-only",

@@ -7,7 +7,7 @@ from seika_env import load_config
 
 
 class SeikaEnvTests(unittest.TestCase):
-    def test_load_config_uses_default_operator_id(self) -> None:
+    def test_load_config_defaults_to_empty_operator_allowlist(self) -> None:
         env = {
             "TOKEN": "token",
             "OPENAI_API_KEY": "key",
@@ -16,7 +16,7 @@ class SeikaEnvTests(unittest.TestCase):
             with patch("seika_env.load_dotenv", return_value=True):
                 config = load_config()
 
-        self.assertEqual(config.operator_user_ids, {743527170604924939})
+        self.assertEqual(config.operator_user_ids, set())
         self.assertTrue(config.codex_exec_enabled)
         self.assertEqual(config.codex_exec_sandbox, "read-only")
         self.assertEqual(config.codex_exec_model, "gpt-5.4")
