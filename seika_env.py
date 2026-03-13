@@ -210,6 +210,7 @@ def _load_codex_config() -> dict[str, object]:
     return {
         "operator_user_ids": operator_user_ids,
         "codex_exec_enabled": env_bool("SEIKA_CODEX_EXEC_ENABLED", True),
+        "direct_mention_enabled": env_bool("SEIKA_DIRECT_MENTION_ENABLED", False),
         "codex_exec_workspace": first_env("SEIKA_CODEX_EXEC_WORKSPACE", default=os.getcwd()),
         "codex_exec_sandbox": codex_exec_sandbox,
         "codex_exec_model": first_env(
@@ -578,6 +579,7 @@ class SeikaConfig:
     starter_generation_attempts: int
     operator_user_ids: set[int]
     codex_exec_enabled: bool
+    direct_mention_enabled: bool
     codex_exec_workspace: str
     codex_exec_sandbox: str
     codex_exec_model: str
@@ -697,6 +699,7 @@ def load_config() -> SeikaConfig:
         starter_generation_attempts=starter_config["starter_generation_attempts"],  # type: ignore[arg-type]
         operator_user_ids=codex_config["operator_user_ids"],  # type: ignore[arg-type]
         codex_exec_enabled=codex_config["codex_exec_enabled"],  # type: ignore[arg-type]
+        direct_mention_enabled=codex_config["direct_mention_enabled"],  # type: ignore[arg-type]
         codex_exec_workspace=codex_config["codex_exec_workspace"],  # type: ignore[arg-type]
         codex_exec_sandbox=codex_config["codex_exec_sandbox"],  # type: ignore[arg-type]
         codex_exec_model=codex_config["codex_exec_model"],  # type: ignore[arg-type]

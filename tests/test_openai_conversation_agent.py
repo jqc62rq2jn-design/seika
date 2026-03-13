@@ -20,6 +20,7 @@ class OpenAIConversationAgentTests(unittest.IsolatedAsyncioTestCase):
             channel_id=456,
             thread_key="conversation:456",
             purpose="join",
+            response_mode="social",
             persona_name="seika",
             system_guidance="system",
             conversation_transcript="transcript",

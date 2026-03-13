@@ -23,6 +23,7 @@ class CodexConversationAgentTests(unittest.IsolatedAsyncioTestCase):
             channel_id=456,
             thread_key="starter:456",
             purpose="starter",
+            response_mode="social",
             persona_name="seika-default",
             system_guidance="短く自然に口火を切る",
             conversation_transcript="```chatlog\n[1] alice: おはよう\n```",
@@ -53,6 +54,7 @@ class CodexConversationAgentTests(unittest.IsolatedAsyncioTestCase):
         run_codex_exec.assert_awaited_once()
         prompt = run_codex_exec.await_args.kwargs["prompt"]
         self.assertIn("purpose: starter", prompt)
+        self.assertIn("response_mode: social", prompt)
         self.assertIn("persona_name: seika-default", prompt)
         self.assertIn("短く自然に口火を切る", prompt)
         self.assertIn("```chatlog", prompt)

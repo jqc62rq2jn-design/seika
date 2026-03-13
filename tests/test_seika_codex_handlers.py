@@ -52,6 +52,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
             client=SimpleNamespace(user=SimpleNamespace(id=9999)),
             config=SimpleNamespace(
                 codex_exec_enabled=True,
+                direct_mention_enabled=True,
                 codex_exec_max_prompt_chars=1200,
                 codex_exec_max_reply_chars=1800,
             ),
@@ -153,6 +154,23 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
             result="accepted",
             detail="thread_key=channel:40 output_mode=final-only queue_status=queued job_id=job456",
         )
+
+    async def test_handle_mention_message_returns_false_when_direct_mention_disabled(self) -> None:
+        handler, deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=True,
+                job_id="job789",
+                status="queued",
+            )
+        )
+        deps.config.direct_mention_enabled = False
+        message = _FakeMessage(author_id=10, channel_id=20, content="<@9999> こんにちは")
+
+        handled = await handler.handle_mention_message(message)  # type: ignore[arg-type]
+
+        self.assertFalse(handled)
+        deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
+        deps.enqueue_codex_job.assert_not_awaited()
 
 
 if __name__ == "__main__":

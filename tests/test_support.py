@@ -58,6 +58,7 @@ def make_config(**overrides) -> SeikaConfig:
         "starter_generation_attempts": 3,
         "operator_user_ids": {743527170604924939},
         "codex_exec_enabled": True,
+        "direct_mention_enabled": False,
         "codex_exec_workspace": "/Users/tamakuwa/seika",
         "codex_exec_sandbox": "read-only",
         "codex_exec_model": "gpt-5.4",

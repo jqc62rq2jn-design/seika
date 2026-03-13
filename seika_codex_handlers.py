@@ -98,6 +98,8 @@ class SeikaCodexHandlers:
         )
 
     async def handle_mention_message(self, message: discord.Message) -> bool:
+        if not getattr(self.deps.config, "direct_mention_enabled", False):
+            return False
         prompt = await self._extract_mention_prompt(message)
         if prompt is None:
             return False
