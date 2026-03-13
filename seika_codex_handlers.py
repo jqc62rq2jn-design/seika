@@ -34,6 +34,7 @@ class SeikaCodexHandlerDeps:
     codex_inflight_set: Any
     codex_inflight_clear: Any
     codex_inflight_get: Any
+    allow_talk_direct_mention: Any | None = None
 
 
 class SeikaCodexHandlers:
@@ -105,6 +106,16 @@ class SeikaCodexHandlers:
             return False
 
         if not self.deps.is_operator(message.author.id):
+            if (
+                self.deps.allow_talk_direct_mention is not None
+                and not self.deps.allow_talk_direct_mention(message)
+            ):
+                self.deps.logger.info(
+                    "[mention] natural_reply_skipped_by_guard user_id=%s channel_id=%s",
+                    message.author.id,
+                    getattr(message.channel, "id", None),
+                )
+                return False
             self.deps.logger.info(
                 "[mention] non_operator_natural_reply user_id=%s",
                 message.author.id,

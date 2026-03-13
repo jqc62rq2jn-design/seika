@@ -99,6 +99,22 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
 
         self.join_feature.handle_message.assert_awaited_once_with(message, 456)
 
+    async def test_pipeline_ignores_out_of_scope_message_after_mention_handler_declines(self) -> None:
+        message = self._build_message(content="<@999> 今日はいい天気ですね")
+        message.channel.id = 999
+        self.mention_codex_handler = AsyncMock(return_value=False)
+        self.pipeline.mention_codex_handler = self.mention_codex_handler
+        self.x_link_feature.handle_message = AsyncMock(return_value=False)
+        self.link_feature.handle_message = AsyncMock(return_value=False)
+
+        await self.pipeline.handle_message(message)
+
+        self.mention_codex_handler.assert_awaited_once_with(message)
+        self.x_link_feature.handle_message.assert_not_called()
+        self.link_feature.handle_message.assert_not_called()
+        self.join_feature.handle_message.assert_not_called()
+        self.assertEqual(self.state.messages_since_join[456], 0)
+
     async def test_pipeline_stops_when_x_link_feature_handles_message(self) -> None:
         message = self._build_message(content="https://x.com/openai/status/1")
         self.x_link_feature.handle_message = AsyncMock(return_value=True)
