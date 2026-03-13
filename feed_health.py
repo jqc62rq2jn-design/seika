@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass, replace
-from typing import Any, Protocol
+from typing import Any
 
 
 FEED_FEATURES = (
@@ -29,13 +29,6 @@ class FeedHealthSnapshot:
     consecutive_failures: int
     degraded_targets: tuple[str, ...] = ()
     failure_count: int = 0
-
-
-class FeedHealthProvider(Protocol):
-    enabled: bool
-
-    def health_snapshot(self) -> FeedHealthSnapshot: ...
-
 
 def coerce_feed_health_snapshot(
     name: str,
