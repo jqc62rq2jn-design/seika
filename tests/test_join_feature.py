@@ -98,6 +98,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         )
         return SimpleNamespace(
             channel=channel,
+            guild=SimpleNamespace(id=123),
             author=SimpleNamespace(id=123, display_name="alice"),
             mentions=[],
             content="",
@@ -535,6 +536,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             "general",
             channel_id,
             context,
+            guild_id=123,
             intent="ack",
             focus_user_id=123,
             latest_text="旅行の続き",
@@ -544,6 +546,11 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.working_memory_summary, "alice は最近 旅行 と カメラ の話題に触れがち。")
         self.assertIn("旅行", request.retrieved_memories[0])
         self.assertEqual(talk_memory.build_calls[-1]["user_id"], 123)
+        self.assertEqual(talk_memory.build_calls[-1]["guild_id"], 123)
+        self.assertEqual(
+            talk_memory.build_calls[-1]["scope_key"],
+            "talk:conversation:guild:123:channel:456",
+        )
 
     async def test_generate_join_accepts_codex_style_usage_note_without_tokens(self) -> None:
         channel_id = 456
@@ -624,7 +631,18 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn(channel_id, self.state.pending_bot_reply_at)
         self.assertEqual(talk_memory.user_messages[-1]["text"], "こんにちは")
+        self.assertEqual(talk_memory.user_messages[-1]["guild_id"], 123)
+        self.assertEqual(
+            talk_memory.user_messages[-1]["scope_key"],
+            "talk:conversation:guild:123:channel:456",
+        )
         self.assertEqual(talk_memory.bot_replies[-1]["text"], "やっほ")
+        self.assertEqual(talk_memory.bot_replies[-1]["guild_id"], 123)
+        self.assertEqual(
+            talk_memory.bot_replies[-1]["scope_key"],
+            "talk:conversation:guild:123:channel:456",
+        )
+        self.assertEqual(generate_direct_reply.await_args.kwargs["guild_id"], 123)
 
     async def test_generate_join_uses_conversation_agent(self) -> None:
         channel_id = 456

@@ -157,6 +157,12 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.state.messages_since_join[456], 1)
         self.assertEqual(len(self.state.recent_messages[456]), 1)
         self.talk_memory.record_user_message.assert_called_once()
+        kwargs = self.talk_memory.record_user_message.call_args.kwargs
+        self.assertEqual(kwargs["guild_id"], 123)
+        self.assertEqual(
+            kwargs["scope_key"],
+            "talk:conversation:guild:123:channel:456",
+        )
 
     async def test_pipeline_skips_join_when_join_feature_paused(self) -> None:
         message = self._build_message(content="普通のメッセージです")

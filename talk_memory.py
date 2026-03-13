@@ -37,6 +37,8 @@ class RawMemoryEntry:
     text: str
     channel_id: int
     created_at: str
+    guild_id: int = 0
+    scope_key: str = ""
     speaker_name: str = ""
     message_id: int | None = None
     reply_to_message_id: int | None = None
@@ -96,6 +98,8 @@ class TalkMemoryStore:
         user_id: int | None,
         user_name: str,
         channel_id: int,
+        guild_id: int | None = None,
+        scope_key: str = "",
         text: str,
         created_at: dt.datetime,
         message_id: int | None = None,
@@ -112,6 +116,12 @@ class TalkMemoryStore:
                 speaker_name=user_name,
                 text=normalized,
                 channel_id=channel_id,
+                guild_id=int(guild_id or 0),
+                scope_key=self._resolve_scope_key(
+                    scope_key=scope_key,
+                    guild_id=guild_id,
+                    channel_id=channel_id,
+                ),
                 created_at=self._isoformat(created_at),
                 message_id=message_id,
                 reply_to_message_id=reply_to_message_id,
@@ -124,6 +134,8 @@ class TalkMemoryStore:
         user_id: int | None,
         user_name: str,
         channel_id: int,
+        guild_id: int | None = None,
+        scope_key: str = "",
         text: str,
         created_at: dt.datetime,
         purpose: str,
@@ -141,6 +153,12 @@ class TalkMemoryStore:
                 speaker_name="seika",
                 text=normalized,
                 channel_id=channel_id,
+                guild_id=int(guild_id or 0),
+                scope_key=self._resolve_scope_key(
+                    scope_key=scope_key,
+                    guild_id=guild_id,
+                    channel_id=channel_id,
+                ),
                 created_at=self._isoformat(created_at),
                 reply_to_message_id=reply_to_message_id,
                 purpose=purpose,
@@ -153,6 +171,8 @@ class TalkMemoryStore:
         *,
         user_id: int | None,
         channel_id: int,
+        guild_id: int | None = None,
+        scope_key: str = "",
         latest_text: str,
     ) -> TalkMemoryContext:
         if user_id is None or user_id <= 0:
@@ -161,9 +181,20 @@ class TalkMemoryStore:
         bucket = self._normalize_user_bucket(payload.get("users", {}).get(str(user_id)))
         if bucket is None:
             return TalkMemoryContext()
-        working_memory = self._working_memory_from_bucket(bucket)
-        retrieved = self._retrieve_memories(
+        raw_entries = self._scoped_raw_entries(
             raw_entries=self._raw_entries_from_bucket(bucket),
+            channel_id=channel_id,
+            guild_id=guild_id,
+            scope_key=scope_key,
+        )
+        if not raw_entries:
+            return TalkMemoryContext()
+        working_memory = self._build_working_memory_snapshot(
+            raw_entries,
+            display_name=str(bucket.get("display_name", "") or ""),
+        )
+        retrieved = self._retrieve_memories(
+            raw_entries=raw_entries,
             channel_id=channel_id,
             latest_text=latest_text,
         )
@@ -264,6 +295,27 @@ class TalkMemoryStore:
             "last_bot_reply_at": bot_entries[-1].created_at if bot_entries else "",
         }
 
+    def _build_working_memory_snapshot(
+        self,
+        raw_entries: tuple[RawMemoryEntry, ...],
+        *,
+        display_name: str,
+    ) -> WorkingMemorySnapshot:
+        bucket = self._build_working_memory_bucket(
+            [asdict(entry) for entry in raw_entries],
+            display_name=display_name,
+        )
+        return WorkingMemorySnapshot(
+            summary=str(bucket.get("summary", "") or ""),
+            recurring_topics=tuple(
+                str(item)
+                for item in bucket.get("recurring_topics", [])
+                if str(item).strip()
+            ),
+            last_user_message_at=str(bucket.get("last_user_message_at", "") or ""),
+            last_bot_reply_at=str(bucket.get("last_bot_reply_at", "") or ""),
+        )
+
     def _collect_topics(self, texts: Any) -> list[str]:
         scores: dict[str, float] = {}
         for index, text in enumerate(texts):
@@ -293,12 +345,40 @@ class TalkMemoryStore:
             return ()
         return tuple(self._entry_from_mapping(item) for item in raw_memory if isinstance(item, Mapping))
 
+    def _scoped_raw_entries(
+        self,
+        *,
+        raw_entries: tuple[RawMemoryEntry, ...],
+        channel_id: int,
+        guild_id: int | None,
+        scope_key: str,
+    ) -> tuple[RawMemoryEntry, ...]:
+        normalized_scope_key = self._resolve_scope_key(
+            scope_key=scope_key,
+            guild_id=guild_id,
+            channel_id=channel_id,
+        )
+        normalized_guild_id = int(guild_id or 0)
+        scoped_entries: list[RawMemoryEntry] = []
+        for entry in raw_entries:
+            if normalized_scope_key:
+                if entry.scope_key != normalized_scope_key:
+                    continue
+            if entry.channel_id != channel_id:
+                continue
+            if normalized_guild_id > 0 and entry.guild_id != normalized_guild_id:
+                continue
+            scoped_entries.append(entry)
+        return tuple(scoped_entries)
+
     def _entry_from_mapping(self, item: Mapping[str, Any]) -> RawMemoryEntry:
         return RawMemoryEntry(
             speaker=str(item.get("speaker", "") or ""),
             speaker_name=str(item.get("speaker_name", "") or ""),
             text=self._normalize_text(str(item.get("text", "") or "")),
             channel_id=int(item.get("channel_id", 0) or 0),
+            guild_id=int(item.get("guild_id", 0) or 0),
+            scope_key=str(item.get("scope_key", "") or ""),
             created_at=str(item.get("created_at", "") or ""),
             message_id=self._coerce_optional_int(item.get("message_id")),
             reply_to_message_id=self._coerce_optional_int(item.get("reply_to_message_id")),
@@ -333,7 +413,7 @@ class TalkMemoryStore:
 
     def _default_payload(self) -> dict[str, Any]:
         return {
-            "version": 1,
+            "version": 2,
             "updated_at": "",
             "users": {},
         }
@@ -417,3 +497,36 @@ class TalkMemoryStore:
         if current.tzinfo is None:
             current = current.replace(tzinfo=dt.timezone.utc)
         return current.astimezone(dt.timezone.utc).isoformat()
+
+    @classmethod
+    def talk_scope_key(
+        cls,
+        *,
+        channel_id: int,
+        guild_id: int | None = None,
+        talk_scope: str = "conversation",
+    ) -> str:
+        normalized_channel_id = int(channel_id or 0)
+        if normalized_channel_id <= 0:
+            return ""
+        normalized_scope = " ".join((talk_scope or "conversation").split()) or "conversation"
+        normalized_guild_id = int(guild_id or 0)
+        if normalized_guild_id > 0:
+            return (
+                f"talk:{normalized_scope}:guild:{normalized_guild_id}:"
+                f"channel:{normalized_channel_id}"
+            )
+        return f"talk:{normalized_scope}:channel:{normalized_channel_id}"
+
+    @classmethod
+    def _resolve_scope_key(
+        cls,
+        *,
+        scope_key: str,
+        guild_id: int | None,
+        channel_id: int,
+    ) -> str:
+        normalized_scope_key = " ".join((scope_key or "").split())
+        if normalized_scope_key:
+            return normalized_scope_key
+        return cls.talk_scope_key(channel_id=channel_id, guild_id=guild_id)

@@ -202,6 +202,20 @@ class JoinFeature:
     def _conversation_thread_key(self, channel_id: int) -> str:
         return f"conversation:{channel_id}"
 
+    @staticmethod
+    def _guild_id_from_message(message: discord.Message) -> int | None:
+        guild_id = getattr(getattr(message, "guild", None), "id", None)
+        if not isinstance(guild_id, int) or guild_id <= 0:
+            return None
+        return guild_id
+
+    @staticmethod
+    def _talk_memory_scope_key(*, channel_id: int, guild_id: int | None) -> str:
+        return TalkMemoryStore.talk_scope_key(
+            channel_id=channel_id,
+            guild_id=guild_id,
+        )
+
     def _persona_name(self) -> str:
         return HIGUCHI_SEIKA_PERSONA_NAME
 
@@ -210,6 +224,8 @@ class JoinFeature:
         *,
         user_id: int | None,
         channel_id: int,
+        guild_id: int | None = None,
+        scope_key: str = "",
         latest_text: str,
     ) -> tuple[str, tuple[str, ...]]:
         if self.talk_memory is None or user_id is None or user_id <= 0:
@@ -218,6 +234,8 @@ class JoinFeature:
             context = self.talk_memory.build_context(
                 user_id=user_id,
                 channel_id=channel_id,
+                guild_id=guild_id,
+                scope_key=scope_key,
                 latest_text=latest_text,
             )
         except Exception:
@@ -240,6 +258,8 @@ class JoinFeature:
         user_id: int | None,
         user_name: str,
         channel_id: int,
+        guild_id: int | None = None,
+        scope_key: str = "",
         text: str,
         purpose: str,
         response_mode: ConversationResponseMode,
@@ -252,6 +272,8 @@ class JoinFeature:
                 user_id=user_id,
                 user_name=user_name,
                 channel_id=channel_id,
+                guild_id=guild_id,
+                scope_key=scope_key,
                 text=text,
                 created_at=utc_now(),
                 purpose=purpose,
@@ -550,6 +572,8 @@ class JoinFeature:
         *,
         message: discord.Message,
         channel_id: int,
+        guild_id: int | None = None,
+        scope_key: str = "",
         prompt_text: str,
     ) -> str:
         created_at = getattr(message, "created_at", None)
@@ -583,6 +607,8 @@ class JoinFeature:
                         user_id=getattr(getattr(message, "author", None), "id", None),
                         user_name=getattr(getattr(message, "author", None), "display_name", "user"),
                         channel_id=channel_id,
+                        guild_id=guild_id,
+                        scope_key=scope_key,
                         text=normalized_prompt,
                         created_at=created_at,
                         message_id=getattr(message, "id", None),
@@ -747,6 +773,7 @@ class JoinFeature:
         channel_id: int,
         context: deque[dict],
         *,
+        guild_id: int | None = None,
         intent: str,
         response_mode: ConversationResponseMode,
         focus_user_id: int | None = None,
@@ -761,6 +788,11 @@ class JoinFeature:
         working_memory_summary, retrieved_memories = self._build_memory_payload(
             user_id=focus_user_id,
             channel_id=channel_id,
+            guild_id=guild_id,
+            scope_key=self._talk_memory_scope_key(
+                channel_id=channel_id,
+                guild_id=guild_id,
+            ),
             latest_text=latest_text,
         )
         return ConversationAgentRequest(
@@ -871,6 +903,7 @@ class JoinFeature:
         channel_id: int,
         context: deque[dict],
         *,
+        guild_id: int | None = None,
         author_id: int | None = None,
         author_name: str,
         prompt_text: str,
@@ -888,6 +921,11 @@ class JoinFeature:
         working_memory_summary, retrieved_memories = self._build_memory_payload(
             user_id=author_id,
             channel_id=channel_id,
+            guild_id=guild_id,
+            scope_key=self._talk_memory_scope_key(
+                channel_id=channel_id,
+                guild_id=guild_id,
+            ),
             latest_text=prompt_text,
         )
         return ConversationAgentRequest(
@@ -909,6 +947,7 @@ class JoinFeature:
         channel_id: int,
         context: deque[dict],
         *,
+        guild_id: int | None = None,
         author_id: int | None = None,
         author_name: str,
         prompt_text: str,
@@ -920,6 +959,7 @@ class JoinFeature:
                 channel_name,
                 channel_id,
                 context,
+                guild_id=guild_id,
                 author_id=author_id,
                 author_name=author_name,
                 prompt_text=prompt_text,
@@ -939,10 +979,14 @@ class JoinFeature:
         channel_id = getattr(channel, "id", None)
         if not isinstance(channel_id, int):
             return False
+        guild_id = self._guild_id_from_message(message)
+        scope_key = self._talk_memory_scope_key(channel_id=channel_id, guild_id=guild_id)
 
         normalized_prompt = self._record_direct_reply_trigger(
             message=message,
             channel_id=channel_id,
+            guild_id=guild_id,
+            scope_key=scope_key,
             prompt_text=prompt_text,
         )
         author_id = getattr(getattr(message, "author", None), "id", None)
@@ -957,6 +1001,8 @@ class JoinFeature:
                 user_id=author_id,
                 user_name=author_name,
                 channel_id=channel_id,
+                guild_id=guild_id,
+                scope_key=scope_key,
                 text=safe_fallback,
                 purpose="direct_mention",
                 response_mode="social",
@@ -985,6 +1031,8 @@ class JoinFeature:
                 user_id=author_id,
                 user_name=author_name,
                 channel_id=channel_id,
+                guild_id=guild_id,
+                scope_key=scope_key,
                 text=safe_fallback,
                 purpose="direct_mention",
                 response_mode="social",
@@ -1008,6 +1056,8 @@ class JoinFeature:
                 user_id=author_id,
                 user_name=author_name,
                 channel_id=channel_id,
+                guild_id=guild_id,
+                scope_key=scope_key,
                 text=safe_fallback,
                 purpose="direct_mention",
                 response_mode="social",
@@ -1039,6 +1089,7 @@ class JoinFeature:
                     getattr(channel, "name", "unknown"),
                     channel_id,
                     context,
+                    guild_id=guild_id,
                     author_id=author_id,
                     author_name=author_name,
                     prompt_text=normalized_prompt,
@@ -1064,6 +1115,8 @@ class JoinFeature:
                     user_id=author_id,
                     user_name=author_name,
                     channel_id=channel_id,
+                    guild_id=guild_id,
+                    scope_key=scope_key,
                     text=safe_reply_text,
                     purpose="direct_mention",
                     response_mode=response_mode,
@@ -1091,6 +1144,8 @@ class JoinFeature:
                         user_id=author_id,
                         user_name=author_name,
                         channel_id=channel_id,
+                        guild_id=guild_id,
+                        scope_key=scope_key,
                         text=safe_fallback,
                         purpose="direct_mention",
                         response_mode="social",
@@ -1112,6 +1167,7 @@ class JoinFeature:
         channel_id: int,
         context: deque[dict],
         *,
+        guild_id: int | None = None,
         intent: str = "ack",
         response_mode: ConversationResponseMode = "social",
         focus_user_id: int | None = None,
@@ -1122,6 +1178,7 @@ class JoinFeature:
                 channel_name,
                 channel_id,
                 context,
+                guild_id=guild_id,
                 intent=intent,
                 response_mode=response_mode,
                 focus_user_id=focus_user_id,
@@ -1169,6 +1226,8 @@ class JoinFeature:
             return False
 
         context = self.state.recent_messages[channel_id]
+        guild_id = self._guild_id_from_message(message)
+        scope_key = self._talk_memory_scope_key(channel_id=channel_id, guild_id=guild_id)
         response_mode = self.choose_response_mode(message, context, mention=decision.mention)
         intent = self.choose_join_intent(
             message,
@@ -1230,6 +1289,7 @@ class JoinFeature:
                     getattr(message.channel, "name", "unknown"),
                     channel_id,
                     context,
+                    guild_id=guild_id,
                     intent=intent,
                     response_mode=response_mode,
                     focus_user_id=getattr(getattr(message, "author", None), "id", None),
@@ -1260,6 +1320,8 @@ class JoinFeature:
                     user_id=getattr(getattr(message, "author", None), "id", None),
                     user_name=getattr(getattr(message, "author", None), "display_name", "user"),
                     channel_id=channel_id,
+                    guild_id=guild_id,
+                    scope_key=scope_key,
                     text=safe_join_text,
                     purpose="join",
                     response_mode=response_mode,
