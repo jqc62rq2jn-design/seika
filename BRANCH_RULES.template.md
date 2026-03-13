@@ -26,6 +26,8 @@
 ## issue / タスク管理
 - product issue を正式起票する担当:
   - 例: 原則として司令塔だけ / 明示指示がある時だけ自分も可
+- 親 issue / umbrella issue / spec issue の ownership:
+  - 例: open かつ active な実装群を束ねている間は未ラベルにせず、司令塔が coordination owner を表す ownership ラベルを必ず1つ付ける
 - 自分が担当する issue 群の定義:
   - 例: 単独 issue / 強く関連する issue 群 / 新機能に付随する task 群
 - feature 専用レーンかどうか:
