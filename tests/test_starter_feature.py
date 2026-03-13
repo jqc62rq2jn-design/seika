@@ -93,6 +93,8 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(request.thread_key, "starter:456")
         self.assertEqual(request.purpose, "starter")
+        self.assertEqual(request.response_mode, "social")
+        self.assertIn("response_mode: social", request.system_guidance)
         self.assertIn("starter_mode: context_followup", request.system_guidance)
         self.assertIn("intent: shared_context_ping", request.system_guidance)
         self.assertIn("人格プリセット:", request.system_guidance)
