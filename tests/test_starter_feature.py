@@ -6,6 +6,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from conversation_agent import ConversationAgentResponse
 from features.starter_feature import StarterFeature
 from seika_state import create_runtime_state
 from tests.test_support import make_config
@@ -40,12 +41,12 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
             get_channel=lambda channel_id: self.channel if channel_id == 456 else None,
             fetch_channel=AsyncMock(return_value=self.channel),
         )
-        self.openai_client = SimpleNamespace()
+        self.conversation_agent = SimpleNamespace(generate=AsyncMock())
         self.feature = StarterFeature(
             config=self.config,
             state=self.state,
             usage_tracker=self.usage,
-            openai_client=self.openai_client,  # type: ignore[arg-type]
+            conversation_agent=self.conversation_agent,  # type: ignore[arg-type]
             discord_client=self.discord_client,
         )
 
@@ -241,3 +242,33 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(sent)
         self.assertEqual(self.usage.tokens_used_today(), 11)
         self.channel.send.assert_not_awaited()
+
+    async def test_generate_starter_uses_conversation_agent(self) -> None:
+        channel_id = 456
+        now = dt.datetime.now(dt.timezone.utc)
+        context = self.state.recent_messages[channel_id]
+        context.append({"author_id": 1, "author_name": "alice", "text": "hello", "created_at": now})
+        self.conversation_agent.generate = AsyncMock(
+            return_value=ConversationAgentResponse(
+                text="starter text",
+                used_tokens=9,
+                thread_key="conversation:starter:default:456",
+            )
+        )
+
+        text, used_tokens = await self.feature.generate_starter(
+            "general",
+            channel_id,
+            context,
+            silence_seconds=180,
+            recent_topics=["昨日の話題"],
+            starter_mode="context_followup",
+            intent="shared_context_ping",
+        )
+
+        self.assertEqual(text, "starter text")
+        self.assertEqual(used_tokens, 9)
+        request = self.conversation_agent.generate.await_args.args[0]
+        self.assertEqual(request.feature_name, "starter")
+        self.assertEqual(request.thread_variant, "default")
+        self.assertEqual(request.channel_id, channel_id)

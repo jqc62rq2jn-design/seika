@@ -6,14 +6,13 @@ import logging
 import random
 import re
 from collections import deque
-from typing import Any
 from typing import Optional
 
+from conversation_agent import ConversationAgentPort, ConversationAgentRequest
 from features.common import format_prompt_chat_transcript
 from features.common import openai_call_block_reason
 from features.common import record_bot_message_activity
 from features.common import sanitize_generated_chat_text
-from openai_retry import create_chat_completion_with_retry
 from persona_profile import persona_profile_from_config, persona_prompt_guidance
 from seika_env import SeikaConfig, clamp
 from seika_state import RuntimeState, generation_lock_for_channel
@@ -48,13 +47,13 @@ class StarterFeature:
         config: SeikaConfig,
         state: RuntimeState,
         usage_tracker: UsageTracker,
-        openai_client: Any,
+        conversation_agent: ConversationAgentPort,
         discord_client,
     ) -> None:
         self.config = config
         self.state = state
         self.usage_tracker = usage_tracker
-        self.openai_client = openai_client
+        self.conversation_agent = conversation_agent
         self.discord_client = discord_client
         self.logger = logging.getLogger(__name__)
 
@@ -324,31 +323,22 @@ class StarterFeature:
         starter_mode: str = "ambient_smalltalk",
         intent: str = "small_observation",
     ) -> tuple[str, int]:
-        response = await create_chat_completion_with_retry(
-            openai_client=self.openai_client,
-            model=self.config.openai_model,
-            messages=self.build_prompt(
-                channel_name,
-                context,
-                silence_seconds,
-                recent_topics,
-                starter_mode=starter_mode,
-                intent=intent,
-            ),
-            temperature=0.9,
-            max_completion_tokens=self.config.join_max_completion_tokens,
-            timeout_seconds=self.config.openai_timeout_seconds,
-            retry_count=self.config.openai_retry_count,
-            backoff_base_seconds=self.config.openai_retry_backoff_base_seconds,
-            backoff_max_seconds=self.config.openai_retry_max_backoff_seconds,
-            rate_limit_wait_seconds=self.config.openai_rate_limit_wait_seconds,
-            feature_name="starter",
-            channel_id=channel_id,
-            logger=self.logger,
+        response = await self.conversation_agent.generate(
+            ConversationAgentRequest(
+                messages=self.build_prompt(
+                    channel_name,
+                    context,
+                    silence_seconds,
+                    recent_topics,
+                    starter_mode=starter_mode,
+                    intent=intent,
+                ),
+                channel_id=channel_id,
+                feature_name="starter",
+                thread_variant="default",
+            )
         )
-        text = (response.choices[0].message.content or "").strip()
-        used_tokens = int(getattr(response.usage, "total_tokens", 0) or 0)
-        return text, used_tokens
+        return response.text, response.used_tokens
 
     async def seed_last_human_activity(self) -> None:
         now = utc_now()
