@@ -305,15 +305,8 @@ def _parse_multi_env_bool(*names: str, default: bool) -> bool:
 
 
 def _load_kintai_auto_run_config(target_channel_ids: set[int]) -> dict[str, object]:
-    weekdays = parse_weekday_tokens(
-        first_env(
-            "KINTAI_AUTO_RUN_WEEKDAYS",
-            "SEIKA_KINTAI_AUTO_RUN_WEEKDAYS",
-            default="mon,tue,wed,thu,fri",
-        )
-    )
-    if not weekdays:
-        weekdays = (0, 1, 2, 3, 4)
+    # 勤怠自動実行は曜日で絞らず、シフト有無だけで判定する。
+    weekdays = (0, 1, 2, 3, 4, 5, 6)
 
     channel_id = _parse_multi_env_int(
         "KINTAI_AUTO_RUN_CHANNEL_ID",
