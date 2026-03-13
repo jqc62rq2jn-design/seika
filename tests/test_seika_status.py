@@ -154,16 +154,20 @@ class SeikaStatusTests(unittest.TestCase):
                 verbose=True,
             )
         text = "\n".join(lines)
+        self.assertIn(
+            "talk: join=running starter=paused direct_mention=disabled response_modes=social/answer",
+            text,
+        )
         self.assertIn("channels: 2 [10,20]", text)
         self.assertIn(
             "year_progress: running (started=True, enabled=True, tz=Asia/Tokyo, check=3600s)",
             text,
         )
         self.assertIn(
-            "conversation_backends: join=codex_conversation starter=codex_conversation direct_mention=disabled",
+            "talk_backends: join=codex_conversation starter=codex_conversation direct_mention=disabled",
             text,
         )
-        self.assertIn("openai_usage_today: 100 tokens (join path only)", text)
+        self.assertIn("talk_openai_usage_today: 100 tokens (talk.join path only)", text)
         self.assertIn(
             "runtime_git: branch=master head=a456f5ce3a71 tracked_dirty=False untracked_count=2",
             text,
