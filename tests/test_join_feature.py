@@ -310,6 +310,32 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.thread_key, "conversation:456")
         self.assertEqual(request.persona_name, "seika")
 
+    async def test_generate_join_accepts_codex_style_usage_note_without_tokens(self) -> None:
+        channel_id = 456
+        context = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello"},
+                {"author_id": 2, "author_name": "b", "text": "world"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        self.conversation_agent.reply = ConversationAgentReply(
+            text="joined",
+            backend="codex_exec:gpt-5.4",
+            thread_id="thread-join",
+            usage_note="run_id=join-1",
+        )
+
+        text, used_tokens = await self.feature.generate_join(
+            "general",
+            channel_id,
+            context,
+            intent="ack",
+        )
+
+        self.assertEqual(text, "joined")
+        self.assertEqual(used_tokens, 0)
+
     async def test_generate_direct_reply_shares_thread_key_with_join(self) -> None:
         channel_id = 456
         context = deque(
@@ -359,6 +385,68 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             "こんにちは",
         )
         self.assertIn(channel_id, self.state.pending_bot_reply_at)
+
+    async def test_generate_join_uses_conversation_agent(self) -> None:
+        channel_id = 456
+        context = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello"},
+                {"author_id": 2, "author_name": "b", "text": "world"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        self.conversation_agent.reply = ConversationAgentReply(
+            text="joined",
+            backend="codex_exec:gpt-5.4",
+            thread_id="thread-join",
+            usage_note="tokens=12",
+        )
+
+        text, used_tokens = await self.feature.generate_join(
+            "general",
+            channel_id,
+            context,
+            intent="ack",
+        )
+
+        self.assertEqual(text, "joined")
+        self.assertEqual(used_tokens, 12)
+        request = self.conversation_agent.requests[-1]
+        self.assertEqual(request.purpose, "join")
+        self.assertEqual(request.thread_key, "conversation:456")
+        self.assertEqual(request.channel_id, channel_id)
+
+    async def test_generate_direct_reply_uses_conversation_agent(self) -> None:
+        channel_id = 456
+        context = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello"},
+                {"author_id": 2, "author_name": "b", "text": "world"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        self.conversation_agent.reply = ConversationAgentReply(
+            text="reply",
+            backend="codex_exec:gpt-5.4",
+            thread_id="thread-direct",
+            usage_note="tokens=7",
+        )
+
+        text, used_tokens = await self.feature.generate_direct_reply(
+            "general",
+            channel_id,
+            context,
+            author_name="alice",
+            prompt_text="こんにちは",
+            intent="ack",
+        )
+
+        self.assertEqual(text, "reply")
+        self.assertEqual(used_tokens, 7)
+        request = self.conversation_agent.requests[-1]
+        self.assertEqual(request.purpose, "direct_mention")
+        self.assertEqual(request.thread_key, "conversation:456")
+        self.assertEqual(request.channel_id, channel_id)
 
     async def test_handle_direct_mention_reply_empty_prompt_uses_fallback(self) -> None:
         channel_id = 456

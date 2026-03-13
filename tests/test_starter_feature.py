@@ -284,6 +284,5 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(sent)
         self.channel.send.assert_not_awaited()
 
-
 if __name__ == "__main__":
     unittest.main()
