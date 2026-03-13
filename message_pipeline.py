@@ -17,6 +17,7 @@ from features.x_link_translation_feature import XLinkTranslationFeature
 from link_translation import extract_apple_music_urls, extract_spotify_urls
 from seika_env import SeikaConfig
 from seika_state import RuntimeState
+from talk_memory import TalkMemoryStore
 
 
 class MessagePipeline:
@@ -32,6 +33,7 @@ class MessagePipeline:
         dm_codex_handler: Callable[[discord.Message], Awaitable[None]] | None = None,
         mention_codex_handler: Callable[[discord.Message], Awaitable[bool]] | None = None,
         feature_policy_resolver: Callable[[int, str], bool] | None = None,
+        talk_memory: TalkMemoryStore | None = None,
     ) -> None:
         self.config = config
         self.state = state
@@ -42,6 +44,7 @@ class MessagePipeline:
         self.dm_codex_handler = dm_codex_handler
         self.mention_codex_handler = mention_codex_handler
         self.feature_policy_resolver = feature_policy_resolver
+        self.talk_memory = talk_memory
 
     async def handle_message(self, message: discord.Message) -> None:
         if message.author.bot:
@@ -89,6 +92,19 @@ class MessagePipeline:
                 "created_at": message.created_at,
             }
         )
+        if self.talk_memory is not None:
+            try:
+                self.talk_memory.record_user_message(
+                    user_id=getattr(message.author, "id", None),
+                    user_name=getattr(message.author, "display_name", "user"),
+                    channel_id=channel_id,
+                    text=text,
+                    created_at=message.created_at,
+                    message_id=getattr(message, "id", None),
+                    reply_to_message_id=getattr(getattr(message, "reference", None), "message_id", None),
+                )
+            except Exception:
+                pass
         self.state.messages_since_join[channel_id] += 1
         if not self._feature_allowed(channel_id, "join"):
             return
