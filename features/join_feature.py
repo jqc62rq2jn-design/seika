@@ -10,10 +10,14 @@ from dataclasses import dataclass
 
 import discord
 
-from conversation_agent import ConversationAgentPort, ConversationAgentRequest
+from conversation_agent import (
+    ConversationAgentPort,
+    ConversationAgentRequest,
+    usage_tokens_from_reply,
+)
 from features.common import format_prompt_chat_transcript
+from features.common import bot_suppression_reason
 from features.common import is_low_signal
-from features.common import openai_call_block_reason
 from features.common import prompt_injection_risk_reason
 from features.common import prompt_safe_log_snippet
 from features.common import prompt_safe_inline_text
@@ -116,6 +120,18 @@ class JoinFeature:
             return 0.06
         return 0.0
 
+    def _continuity_bonus(self, context: deque[dict]) -> float:
+        recent = [item for item in list(context)[-3:] if str(item.get("text", "") or "").strip()]
+        if len(recent) < 2:
+            return 0.0
+        authors = [item.get("author_id") for item in recent if item.get("author_id") is not None]
+        if len(set(authors)) < 2:
+            return 0.0
+        last_text = self._last_context_text(context)
+        if is_low_signal(last_text):
+            return 0.0
+        return 0.08
+
     def _recent_bot_penalty(self, channel_id: int) -> float:
         window = self.config.join_recent_bot_penalty_window_seconds
         if window <= 0:
@@ -148,6 +164,22 @@ class JoinFeature:
             return -0.12
         return 0.0
 
+    def _join_block_reason(self, channel_id: int) -> str | None:
+        last = self.state.join_openai_last_activity_at[channel_id]
+        if (utc_now() - last).total_seconds() < self.config.join_cooldown_seconds:
+            return "cooldown"
+        return bot_suppression_reason(
+            config=self.config,
+            state=self.state,
+            channel_id=channel_id,
+        )
+
+    def _conversation_thread_key(self, channel_id: int) -> str:
+        return f"conversation:{channel_id}"
+
+    def _persona_name(self) -> str:
+        return "seika"
+
     def _join_jitter_probability(self, *, score: float, threshold: float, mention: bool) -> float:
         base = clamp(self.config.join_probability, 0.01, 0.95)
         if mention:
@@ -171,13 +203,7 @@ class JoinFeature:
             mention=False,
             breakdown={},
         )
-        block_reason = openai_call_block_reason(
-            config=self.config,
-            state=self.state,
-            usage_tracker=self.usage_tracker,
-            channel_id=channel_id,
-            feature_name="join",
-        )
+        block_reason = self._join_block_reason(channel_id)
         if block_reason is not None:
             return JoinDecision(**{**empty.__dict__, "reason": block_reason})
         if self.state.messages_since_join[channel_id] < self.config.join_min_messages:
@@ -192,12 +218,13 @@ class JoinFeature:
         question_signal = self._has_question_signal(message, context)
         velocity_bonus = self._conversation_velocity_bonus(context)
         breakdown = {
-            "base": clamp(0.25 + (self.config.join_probability * 1.5), 0.20, 0.65),
+            "base": clamp(0.30 + (self.config.join_probability * 1.55), 0.24, 0.72),
             "mention_bonus": (
                 min(0.55, 0.12 + (0.08 * self.config.join_mention_boost)) if mention else 0.0
             ),
             "multi_user_bonus": min(0.16, 0.04 * max(0, len(unique_authors) - 1)),
             "conversation_velocity_bonus": velocity_bonus,
+            "continuity_bonus": self._continuity_bonus(context),
             "question_bonus": 0.16 if question_signal else 0.0,
             "recent_bot_penalty": self._recent_bot_penalty(channel_id),
             "streak_penalty": self._streak_penalty(channel_id),
@@ -457,8 +484,6 @@ class JoinFeature:
             return "そのお願いには乗れないけど、普通の話題なら返せるよ。"
         if reason == "generation_lock":
             return "今ちょっと別の返事を書いてるから、少し待ってね。"
-        if reason == "budget":
-            return "今はちょっと口数を抑えてる。また少ししてから話しかけて。"
         return "ごめん、今ちょっと反応が不安定かも。また少ししてから話しかけて。"
 
     def build_prompt(
@@ -500,6 +525,25 @@ class JoinFeature:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
+
+    def build_join_request(
+        self,
+        channel_name: str,
+        channel_id: int,
+        context: deque[dict],
+        *,
+        intent: str,
+    ) -> ConversationAgentRequest:
+        prompt = self.build_prompt(channel_name, context, intent=intent)
+        return ConversationAgentRequest(
+            channel_id=channel_id,
+            thread_key=self._conversation_thread_key(channel_id),
+            purpose="join",
+            persona_name=self._persona_name(),
+            system_guidance=str(prompt[0]["content"]),
+            conversation_transcript=str(prompt[1]["content"]),
+            max_reply_chars=300,
+        )
 
     def build_direct_reply_prompt(
         self,
@@ -548,6 +592,33 @@ class JoinFeature:
             {"role": "user", "content": user_prompt},
         ]
 
+    def build_direct_reply_request(
+        self,
+        channel_name: str,
+        channel_id: int,
+        context: deque[dict],
+        *,
+        author_name: str,
+        prompt_text: str,
+        intent: str,
+    ) -> ConversationAgentRequest:
+        prompt = self.build_direct_reply_prompt(
+            channel_name,
+            context,
+            author_name=author_name,
+            prompt_text=prompt_text,
+            intent=intent,
+        )
+        return ConversationAgentRequest(
+            channel_id=channel_id,
+            thread_key=self._conversation_thread_key(channel_id),
+            purpose="direct_mention",
+            persona_name=self._persona_name(),
+            system_guidance=str(prompt[0]["content"]),
+            conversation_transcript=str(prompt[1]["content"]),
+            max_reply_chars=300,
+        )
+
     async def generate_direct_reply(
         self,
         channel_name: str,
@@ -558,21 +629,17 @@ class JoinFeature:
         prompt_text: str,
         intent: str,
     ) -> tuple[str, int]:
-        response = await self.conversation_agent.generate(
-            ConversationAgentRequest(
-                messages=self.build_direct_reply_prompt(
-                    channel_name,
-                    context,
-                    author_name=author_name,
-                    prompt_text=prompt_text,
-                    intent=intent,
-                ),
-                channel_id=channel_id,
-                feature_name="join",
-                thread_variant="direct_reply",
+        reply = await self.conversation_agent.generate_reply(
+            self.build_direct_reply_request(
+                channel_name,
+                channel_id,
+                context,
+                author_name=author_name,
+                prompt_text=prompt_text,
+                intent=intent,
             )
         )
-        return response.text, response.used_tokens
+        return reply.text, usage_tokens_from_reply(reply)
 
     async def handle_direct_mention_reply(
         self,
@@ -623,19 +690,6 @@ class JoinFeature:
             )
             return True
 
-        if self.usage_tracker.tokens_used_today() >= self.config.join_daily_token_budget:
-            fallback = self._direct_reply_fallback_text(reason="budget", has_prompt=True)
-            await channel.send(sanitize_generated_chat_text(fallback, max_chars=300))
-            self._mark_bot_message_sent(channel_id)
-            self.logger.info(
-                "[mention_reply] sent_fallback channel=%s user_id=%s reason=budget today=%s/%s",
-                channel_id,
-                getattr(getattr(message, "author", None), "id", None),
-                self.usage_tracker.tokens_used_today(),
-                self.config.join_daily_token_budget,
-            )
-            return True
-
         generation_lock = generation_lock_for_channel(self.state, channel_id)
         if generation_lock.locked():
             fallback = self._direct_reply_fallback_text(reason="generation_lock", has_prompt=True)
@@ -676,14 +730,13 @@ class JoinFeature:
                     self.usage_tracker.add_tokens(used_tokens)
                 self._mark_bot_message_sent(channel_id, feature_name="join")
                 self.logger.info(
-                    "[mention_reply] sent channel=%s user_id=%s intent=%s generated=%s used_tokens=%s today=%s/%s",
+                    "[mention_reply] sent channel=%s user_id=%s intent=%s generated=%s used_tokens=%s today=%s",
                     channel_id,
                     getattr(getattr(message, "author", None), "id", None),
                     intent,
                     bool(used_tokens),
                     used_tokens,
                     self.usage_tracker.tokens_used_today(),
-                    self.config.join_daily_token_budget,
                 )
                 return True
             except Exception:
@@ -710,15 +763,15 @@ class JoinFeature:
         *,
         intent: str = "ack",
     ) -> tuple[str, int]:
-        response = await self.conversation_agent.generate(
-            ConversationAgentRequest(
-                messages=self.build_prompt(channel_name, context, intent=intent),
-                channel_id=channel_id,
-                feature_name="join",
-                thread_variant="ambient",
+        reply = await self.conversation_agent.generate_reply(
+            self.build_join_request(
+                channel_name,
+                channel_id,
+                context,
+                intent=intent,
             )
         )
-        return response.text, response.used_tokens
+        return reply.text, usage_tokens_from_reply(reply)
 
     async def handle_message(self, message: discord.Message, channel_id: int) -> bool:
         jitter_roll = random.random()
@@ -822,13 +875,12 @@ class JoinFeature:
                     phase="send",
                 )
                 self.logger.info(
-                    "[join] sent channel=%s intent=%s delay_ms=%s used_tokens=%s today=%s/%s",
+                    "[join] sent channel=%s intent=%s delay_ms=%s used_tokens=%s today=%s",
                     channel_id,
                     intent,
                     int(delay_seconds * 1000),
                     used_tokens,
                     self.usage_tracker.tokens_used_today(),
-                    self.config.join_daily_token_budget,
                 )
                 return True
             except Exception:

@@ -7,7 +7,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from conversation_agent import ConversationAgentResponse
+from conversation_agent import ConversationAgentReply
 from features.join_feature import JoinFeature
 from seika_state import create_runtime_state
 from tests.test_support import make_config
@@ -24,13 +24,31 @@ class DummyUsageTracker:
         self.total += max(0, used)
 
 
+class DummyConversationAgent:
+    def __init__(self) -> None:
+        self.requests = []
+        self.reply = ConversationAgentReply(
+            text="ok",
+            backend="fake",
+            thread_id="thread-1",
+            usage_note="tokens=0",
+        )
+
+    async def generate_reply(self, request):
+        self.requests.append(request)
+        reply = self.reply
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
 class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.config = make_config(join_min_messages=2)
         self.state = create_runtime_state(self.config)
         self.usage = DummyUsageTracker()
         self.discord_client = SimpleNamespace(user=SimpleNamespace(id=999))
-        self.conversation_agent = SimpleNamespace(generate=AsyncMock())
+        self.conversation_agent = DummyConversationAgent()
         self.feature = JoinFeature(
             config=self.config,
             state=self.state,
@@ -262,6 +280,86 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("(本文なしの返信 / 呼びかけ)", text)
         self.assertIn("相手入力は引用", text)
 
+    async def test_generate_join_uses_conversation_agent_request(self) -> None:
+        channel_id = 456
+        context = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello"},
+                {"author_id": 2, "author_name": "b", "text": "world"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        self.conversation_agent.reply = ConversationAgentReply(
+            text="joined",
+            backend="fake",
+            thread_id="thread-join",
+            usage_note="tokens=42",
+        )
+
+        text, used_tokens = await self.feature.generate_join(
+            "general",
+            channel_id,
+            context,
+            intent="ack",
+        )
+
+        self.assertEqual(text, "joined")
+        self.assertEqual(used_tokens, 42)
+        request = self.conversation_agent.requests[-1]
+        self.assertEqual(request.purpose, "join")
+        self.assertEqual(request.thread_key, "conversation:456")
+        self.assertEqual(request.persona_name, "seika")
+
+    async def test_generate_join_accepts_codex_style_usage_note_without_tokens(self) -> None:
+        channel_id = 456
+        context = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello"},
+                {"author_id": 2, "author_name": "b", "text": "world"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        self.conversation_agent.reply = ConversationAgentReply(
+            text="joined",
+            backend="codex_exec:gpt-5.4",
+            thread_id="thread-join",
+            usage_note="run_id=join-1",
+        )
+
+        text, used_tokens = await self.feature.generate_join(
+            "general",
+            channel_id,
+            context,
+            intent="ack",
+        )
+
+        self.assertEqual(text, "joined")
+        self.assertEqual(used_tokens, 0)
+
+    async def test_generate_direct_reply_shares_thread_key_with_join(self) -> None:
+        channel_id = 456
+        context = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello"},
+                {"author_id": 2, "author_name": "b", "text": "world"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+
+        await self.feature.generate_join("general", channel_id, context, intent="ack")
+        await self.feature.generate_direct_reply(
+            "general",
+            channel_id,
+            context,
+            author_name="alice",
+            prompt_text="こんにちは",
+            intent="ack",
+        )
+
+        join_request, direct_request = self.conversation_agent.requests[-2:]
+        self.assertEqual(join_request.thread_key, direct_request.thread_key)
+        self.assertEqual(direct_request.purpose, "direct_mention")
+
     async def test_handle_direct_mention_reply_sends_generated_reply_and_updates_state(self) -> None:
         channel_id = 456
         message = self._build_message(channel_id=channel_id)
@@ -297,12 +395,11 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             ],
             maxlen=self.config.join_context_messages,
         )
-        self.conversation_agent.generate = AsyncMock(
-            return_value=ConversationAgentResponse(
-                text="joined",
-                used_tokens=12,
-                thread_key="conversation:join:ambient:456",
-            )
+        self.conversation_agent.reply = ConversationAgentReply(
+            text="joined",
+            backend="codex_exec:gpt-5.4",
+            thread_id="thread-join",
+            usage_note="tokens=12",
         )
 
         text, used_tokens = await self.feature.generate_join(
@@ -314,9 +411,9 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(text, "joined")
         self.assertEqual(used_tokens, 12)
-        request = self.conversation_agent.generate.await_args.args[0]
-        self.assertEqual(request.feature_name, "join")
-        self.assertEqual(request.thread_variant, "ambient")
+        request = self.conversation_agent.requests[-1]
+        self.assertEqual(request.purpose, "join")
+        self.assertEqual(request.thread_key, "conversation:456")
         self.assertEqual(request.channel_id, channel_id)
 
     async def test_generate_direct_reply_uses_conversation_agent(self) -> None:
@@ -328,12 +425,11 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             ],
             maxlen=self.config.join_context_messages,
         )
-        self.conversation_agent.generate = AsyncMock(
-            return_value=ConversationAgentResponse(
-                text="reply",
-                used_tokens=7,
-                thread_key="conversation:join:direct-reply:456",
-            )
+        self.conversation_agent.reply = ConversationAgentReply(
+            text="reply",
+            backend="codex_exec:gpt-5.4",
+            thread_id="thread-direct",
+            usage_note="tokens=7",
         )
 
         text, used_tokens = await self.feature.generate_direct_reply(
@@ -347,9 +443,9 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(text, "reply")
         self.assertEqual(used_tokens, 7)
-        request = self.conversation_agent.generate.await_args.args[0]
-        self.assertEqual(request.feature_name, "join")
-        self.assertEqual(request.thread_variant, "direct_reply")
+        request = self.conversation_agent.requests[-1]
+        self.assertEqual(request.purpose, "direct_mention")
+        self.assertEqual(request.thread_key, "conversation:456")
         self.assertEqual(request.channel_id, channel_id)
 
     async def test_handle_direct_mention_reply_empty_prompt_uses_fallback(self) -> None:
@@ -372,7 +468,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         message.channel.send.assert_awaited_once_with("うん、どうした？")
         self.assertEqual(self.usage.tokens_used_today(), 0)
 
-    async def test_handle_direct_mention_reply_budget_exceeded_uses_fallback(self) -> None:
+    async def test_handle_direct_mention_reply_budget_exceeded_still_generates_reply(self) -> None:
         channel_id = 456
         message = self._build_message(channel_id=channel_id)
         message.content = "返信して"
@@ -381,7 +477,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(
             self.feature,
             "generate_direct_reply",
-            new=AsyncMock(return_value=("unused", 1)),
+            new=AsyncMock(return_value=("了解", 1)),
         ) as generate_direct_reply:
             handled = await self.feature.handle_direct_mention_reply(
                 message,
@@ -389,10 +485,9 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertTrue(handled)
-        generate_direct_reply.assert_not_called()
-        send_arg = message.channel.send.await_args.args[0]
-        self.assertIn("口数を抑えてる", send_arg)
-        self.assertEqual(self.usage.tokens_used_today(), self.config.join_daily_token_budget)
+        generate_direct_reply.assert_awaited_once()
+        message.channel.send.assert_awaited_once_with("了解")
+        self.assertEqual(self.usage.tokens_used_today(), self.config.join_daily_token_budget + 1)
 
     async def test_handle_direct_mention_reply_counts_tokens_even_when_generation_is_empty(self) -> None:
         channel_id = 456
@@ -508,3 +603,25 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(decision.should_try)
         self.assertEqual(decision.reason, "bot_hourly_limit")
+
+    def test_evaluate_join_decision_is_not_blocked_by_token_budget(self) -> None:
+        channel_id = 456
+        self.usage.total = self.config.join_daily_token_budget
+        self.state.messages_since_join[channel_id] = 4
+        now = dt.datetime.now(dt.timezone.utc)
+        self.state.recent_messages[channel_id] = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "相談いい？", "created_at": now - dt.timedelta(seconds=12)},
+                {"author_id": 2, "author_name": "b", "text": "いいよ", "created_at": now - dt.timedelta(seconds=8)},
+                {"author_id": 1, "author_name": "a", "text": "これどう思う？", "created_at": now - dt.timedelta(seconds=3)},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            decision = self.feature.evaluate_join_decision(
+                self._build_message(channel_id=channel_id),
+                channel_id,
+            )
+
+        self.assertNotEqual(decision.reason, "budget")

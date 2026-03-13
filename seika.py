@@ -12,8 +12,8 @@ from uuid import uuid4
 
 import discord
 from discord import app_commands
-
 from codex_lock_manager import ThreadScopedLockManager
+from codex_conversation_agent import CodexConversationAgent
 from codex_job_queue import CodexJob, CodexJobEnqueueResult, CodexJobQueue
 from codex_restart_notifier import CodexRestartNotifier
 from seika_restart_notifier import SeikaRestartNotifier
@@ -36,7 +36,6 @@ from seika_runtime_policy import (
     should_start_codex_worker,
 )
 from seika_runtime_store import SeikaRuntimeStore
-from conversation_agent import CodexConversationAgent
 from features.common import summarize_bot_behavior_metrics
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
@@ -100,7 +99,11 @@ codex_exec_config = CodexExecConfig(
     max_reply_chars=config.codex_exec_max_reply_chars,
     thread_state_path=config.codex_exec_thread_state_path,
 )
-conversation_agent = CodexConversationAgent(config=codex_exec_config, logger=logger)
+conversation_agent = CodexConversationAgent(
+    exec_config=codex_exec_config,
+    logger=logger,
+    enabled=config.codex_exec_enabled,
+)
 
 join_feature = JoinFeature(
     config=config,
