@@ -394,6 +394,7 @@ def build_status_lines(
         year_progress_state,
         enabled=year_progress_enabled,
     )
+    starter_backend = "codex_exec" if codex_enabled else "disabled"
 
     lines = [
         f"join: {join_state}",
@@ -411,7 +412,8 @@ def build_status_lines(
             f"{year_progress_display_state} (started={year_progress_started}, enabled={year_progress_enabled}, "
             f"tz={year_progress_timezone}, check={year_progress_check_interval_seconds}s)"
         ),
-        f"tokens_today: {tokens_today}/{token_budget}",
+        f"conversation_backends: join=openai starter={starter_backend} direct_mention=openai",
+        f"openai_usage_today: {tokens_today} tokens (join/direct_mention path)",
         f"channels: {len(target_channel_ids)} [{channels_summary}]",
         runtime_git_text,
         (

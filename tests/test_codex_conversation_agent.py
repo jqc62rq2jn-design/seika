@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from codex_conversation_agent import CodexConversationAgent
+from codex_exec import CodexExecConfig, CodexExecResult
+from conversation_agent import ConversationAgentRequest
+
+
+class CodexConversationAgentTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.config = CodexExecConfig(
+            workspace="/Users/tamakuwa/seika",
+            sandbox="read-only",
+            model="gpt-5.4",
+            timeout_seconds=120,
+            max_reply_chars=1800,
+            thread_state_path="data/codex_exec_threads.json",
+        )
+        self.agent = CodexConversationAgent(exec_config=self.config, enabled=True)
+        self.request = ConversationAgentRequest(
+            channel_id=456,
+            thread_key="starter:456",
+            purpose="starter",
+            persona_name="seika-default",
+            system_guidance="短く自然に口火を切る",
+            conversation_transcript="```chatlog\n[1] alice: おはよう\n```",
+            max_reply_chars=300,
+        )
+
+    async def test_generate_reply_uses_codex_exec_and_returns_thread_info(self) -> None:
+        with patch(
+            "codex_conversation_agent.run_codex_exec",
+            new=AsyncMock(
+                return_value=CodexExecResult(
+                    run_id="run-1234",
+                    ok=True,
+                    final_message=" そろそろ昼だし、軽く雑談したくなるね ",
+                    progress_message_count=0,
+                    progress_agent_message_count=0,
+                    return_code=0,
+                    timed_out=False,
+                )
+            ),
+        ) as run_codex_exec:
+            with patch(
+                "codex_conversation_agent.read_saved_thread_id",
+                return_value="thread-abc",
+            ) as read_saved_thread_id:
+                reply = await self.agent.generate_reply(self.request)
+
+        run_codex_exec.assert_awaited_once()
+        prompt = run_codex_exec.await_args.kwargs["prompt"]
+        self.assertIn("purpose: starter", prompt)
+        self.assertIn("persona_name: seika-default", prompt)
+        self.assertIn("短く自然に口火を切る", prompt)
+        self.assertIn("```chatlog", prompt)
+        self.assertEqual(run_codex_exec.await_args.kwargs["thread_key"], "starter:456")
+        read_saved_thread_id.assert_called_once_with(
+            thread_state_path=self.config.thread_state_path,
+            thread_key="starter:456",
+        )
+        self.assertEqual(reply.text, "そろそろ昼だし、軽く雑談したくなるね")
+        self.assertEqual(reply.backend, "codex_exec:gpt-5.4")
+        self.assertEqual(reply.thread_id, "thread-abc")
+        self.assertEqual(reply.usage_note, "run_id=run-1234")
+
+    async def test_generate_reply_returns_empty_text_on_failure(self) -> None:
+        with patch(
+            "codex_conversation_agent.run_codex_exec",
+            new=AsyncMock(
+                return_value=CodexExecResult(
+                    run_id="run-fail",
+                    ok=False,
+                    final_message="Codex execution failed",
+                    progress_message_count=0,
+                    progress_agent_message_count=0,
+                    return_code=2,
+                    timed_out=False,
+                )
+            ),
+        ):
+            with patch("codex_conversation_agent.read_saved_thread_id", return_value="thread-abc"):
+                reply = await self.agent.generate_reply(self.request)
+
+        self.assertEqual(reply.text, "")
+        self.assertEqual(reply.thread_id, "thread-abc")
+        self.assertEqual(reply.usage_note, "run_id=run-fail return_code=2")
+
+
+if __name__ == "__main__":
+    unittest.main()
