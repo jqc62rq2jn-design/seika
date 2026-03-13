@@ -229,6 +229,7 @@ def build_status_lines(
     operator_user_ids: set[int],
     target_channel_ids: set[int],
     codex_enabled: bool,
+    direct_mention_enabled: bool = False,
     codex_public: bool,
     codex_model: str,
     codex_sandbox: str,
@@ -394,7 +395,9 @@ def build_status_lines(
         year_progress_state,
         enabled=year_progress_enabled,
     )
-    starter_backend = "codex_exec" if codex_enabled else "disabled"
+    conversation_backend = "codex_conversation" if codex_enabled else "disabled"
+    direct_mention_backend = conversation_backend if direct_mention_enabled else "disabled"
+    usage_scope_text = "join/direct_mention path" if direct_mention_enabled else "join path only"
 
     lines = [
         f"join: {join_state}",
@@ -412,8 +415,8 @@ def build_status_lines(
             f"{year_progress_display_state} (started={year_progress_started}, enabled={year_progress_enabled}, "
             f"tz={year_progress_timezone}, check={year_progress_check_interval_seconds}s)"
         ),
-        f"conversation_backends: join=openai starter={starter_backend} direct_mention=openai",
-        f"openai_usage_today: {tokens_today} tokens (join/direct_mention path)",
+        f"conversation_backends: join={conversation_backend} starter={conversation_backend} direct_mention={direct_mention_backend}",
+        f"openai_usage_today: {tokens_today} tokens ({usage_scope_text})",
         f"channels: {len(target_channel_ids)} [{channels_summary}]",
         runtime_git_text,
         (
