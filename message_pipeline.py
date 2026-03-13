@@ -94,10 +94,16 @@ class MessagePipeline:
         )
         if self.talk_memory is not None:
             try:
+                guild_id = getattr(getattr(message, "guild", None), "id", None)
                 self.talk_memory.record_user_message(
                     user_id=getattr(message.author, "id", None),
                     user_name=getattr(message.author, "display_name", "user"),
                     channel_id=channel_id,
+                    guild_id=guild_id,
+                    scope_key=TalkMemoryStore.talk_scope_key(
+                        channel_id=channel_id,
+                        guild_id=guild_id,
+                    ),
                     text=text,
                     created_at=message.created_at,
                     message_id=getattr(message, "id", None),
