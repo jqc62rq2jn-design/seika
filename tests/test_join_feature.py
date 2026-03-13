@@ -576,11 +576,11 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         message.channel.send.assert_awaited_once_with("うん、どうした？")
         self.assertEqual(self.usage.tokens_used_today(), 0)
 
-    async def test_handle_direct_mention_reply_budget_exceeded_still_generates_reply(self) -> None:
+    async def test_handle_direct_mention_reply_still_generates_reply_with_high_usage(self) -> None:
         channel_id = 456
         message = self._build_message(channel_id=channel_id)
         message.content = "返信して"
-        self.usage.total = self.config.join_daily_token_budget
+        self.usage.total = 1200
 
         with patch.object(
             self.feature,
@@ -595,7 +595,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(handled)
         generate_direct_reply.assert_awaited_once()
         message.channel.send.assert_awaited_once_with("了解")
-        self.assertEqual(self.usage.tokens_used_today(), self.config.join_daily_token_budget + 1)
+        self.assertEqual(self.usage.tokens_used_today(), 1201)
 
     async def test_handle_direct_mention_reply_counts_tokens_even_when_generation_is_empty(self) -> None:
         channel_id = 456
@@ -712,9 +712,9 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(decision.should_try)
         self.assertEqual(decision.reason, "bot_hourly_limit")
 
-    def test_evaluate_join_decision_is_not_blocked_by_token_budget(self) -> None:
+    def test_evaluate_join_decision_is_not_blocked_by_high_usage(self) -> None:
         channel_id = 456
-        self.usage.total = self.config.join_daily_token_budget
+        self.usage.total = 1200
         self.state.messages_since_join[channel_id] = 4
         now = dt.datetime.now(dt.timezone.utc)
         self.state.recent_messages[channel_id] = deque(

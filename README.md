@@ -148,7 +148,6 @@ python3 scripts/smoke_public_feeds.py
 - `STARTER_MODE_TIME_BASED_WEIGHT` (default: `1.0`)
 - `STARTER_MODE_CONTEXT_WEIGHT` (default: `1.2`)
 - `STARTER_MODE_AMBIENT_WEIGHT` (default: `1.0`)
-- `JOIN_DAILY_TOKEN_BUDGET` (`join` / direct mention の OpenAI path にのみ適用。`starter` には適用しない)
 - `JOIN_USAGE_FILE` (default: `reply_usage.json`)
 - `JOIN_USAGE_RETENTION_DAYS` (default: `90`)
 
