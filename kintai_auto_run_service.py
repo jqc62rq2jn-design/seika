@@ -33,7 +33,7 @@ class KintaiAutoRunConfig:
     window_start: str = "08:30"
     window_end: str = "09:00"
     timezone: str = "Asia/Tokyo"
-    weekdays: tuple[int, ...] = (0, 1, 2, 3, 4)
+    weekdays: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6)
     send_mail: bool = True
     channel_id: int = 0
     state_path: str = "data/kintai_auto_run_state.json"
@@ -156,9 +156,8 @@ class KintaiAutoRunService:
         self._last_status_error = ""
         snapshot = self.status_snapshot()
         self.logger.info(
-            "[kintai_auto_run] started tz=%s weekdays=%s window=%s-%s send_mail=%s channel_id=%s next=%s",
+            "[kintai_auto_run] started tz=%s days=all window=%s-%s send_mail=%s channel_id=%s next=%s",
             self.config.timezone,
-            ",".join(str(day) for day in self.config.weekdays) or "none",
             self.config.window_start,
             self.config.window_end,
             self.config.send_mail,
@@ -290,8 +289,6 @@ class KintaiAutoRunService:
         if not self.config.enabled:
             return False
         now_local = self._coerce_now(now)
-        if now_local.weekday() not in self.config.weekdays:
-            return False
 
         state = self._load_state_payload()
         today = now_local.date()
@@ -595,7 +592,6 @@ class KintaiAutoRunService:
             "window_start": self.config.window_start,
             "window_end": self.config.window_end,
             "timezone": self.config.timezone,
-            "weekdays": list(self.config.weekdays),
             "send_mail": self.config.send_mail,
             "default_start_time": kintai_config.start_time,
             "default_end_time": kintai_config.end_time,
@@ -625,12 +621,11 @@ class KintaiAutoRunService:
         plan_stale = self._plan_fingerprint(plan) != current_fingerprint
         latest_planned = self._latest_planned_date(plan)
         today_present = today_key in plan.get("days", {})
-        today_expected = today.weekday() in self.config.weekdays
         need_refresh = (
             plan_stale
             or latest_planned is None
             or latest_planned < desired_end
-            or (today_expected and not today_present)
+            or not today_present
         )
         if not need_refresh:
             return plan
@@ -654,8 +649,6 @@ class KintaiAutoRunService:
         rng = random.Random()
         for offset in range(max(0, horizon_days) + 1):
             run_date = start_date + dt.timedelta(days=offset)
-            if run_date.weekday() not in self.config.weekdays:
-                continue
             decision = resolve_kintai_preflight(
                 kintai_config,
                 run_date=run_date,

@@ -85,7 +85,7 @@ def make_config(**overrides) -> SeikaConfig:
         "kintai_auto_run_window_start": "08:30",
         "kintai_auto_run_window_end": "09:00",
         "kintai_auto_run_timezone": "Asia/Tokyo",
-        "kintai_auto_run_weekdays": (0, 1, 2, 3, 4),
+        "kintai_auto_run_weekdays": (0, 1, 2, 3, 4, 5, 6),
         "kintai_auto_run_send_mail": True,
         "kintai_auto_run_channel_id": 456,
         "kintai_auto_run_state_path": "data/kintai_auto_run_state.json",

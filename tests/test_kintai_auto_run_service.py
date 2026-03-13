@@ -36,7 +36,7 @@ class _FakeDiscordClient:
         return self.channels[channel_id]
 
 
-def _write_schedule(path: Path, *, include_target: bool) -> None:
+def _write_schedule(path: Path, *, include_target: bool, target_work_date: str) -> None:
     schedule = {
         "months": [
             {
@@ -47,7 +47,7 @@ def _write_schedule(path: Path, *, include_target: bool) -> None:
                     "N": {"start_time": "2000", "end_time": "3200"}
                 },
                 "entries": (
-                    [{"work_date": "2026-03-02", "shift": "N"}]
+                    [{"work_date": target_work_date, "shift": "N"}]
                     if include_target
                     else [{"work_date": "2026-03-10", "shift": "N"}]
                 ),
@@ -72,11 +72,16 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
         *,
         tmp_dir: str,
         include_target: bool = True,
+        target_work_date: str | None = None,
         send_mail: bool = True,
         execute_result: KintaiRunResult | None = None,
     ) -> tuple[KintaiAutoRunService, AsyncMock, _FakeChannel]:
         schedule_path = Path(tmp_dir) / "shift_schedule.json"
-        _write_schedule(schedule_path, include_target=include_target)
+        _write_schedule(
+            schedule_path,
+            include_target=include_target,
+            target_work_date=target_work_date or "2026-03-02",
+        )
         channel = _FakeChannel()
         execute_run = AsyncMock(
             return_value=execute_result
@@ -144,6 +149,22 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertGreaterEqual(scheduled, dt.datetime(2026, 3, 3, 8, 30, tzinfo=tz))
         self.assertLessEqual(scheduled, dt.datetime(2026, 3, 3, 9, 0, tzinfo=tz))
+
+    async def test_maybe_tick_executes_on_weekend_when_shift_exists(self) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            service, execute_run, _channel = self._build_service(
+                tmp_dir=tmp_dir,
+                target_work_date="2026-03-13",
+            )
+            now = dt.datetime(2026, 3, 14, 8, 40, tzinfo=tz)
+            self._pin_today_schedule(service, now=now)
+
+            await service.maybe_tick(now=now)
+
+            execute_run.assert_awaited_once()
+            snapshot = service.status_snapshot(now=dt.datetime(2026, 3, 14, 8, 41, tzinfo=tz))
+            self.assertEqual(snapshot.today_status, "success")
 
     async def test_maybe_tick_records_skip_without_running_when_plan_is_skip(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
