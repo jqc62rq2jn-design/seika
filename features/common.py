@@ -379,23 +379,3 @@ def openai_call_block_reason(
     if suppression:
         return suppression
     return None
-
-
-def can_call_openai(
-    *,
-    config: SeikaConfig,
-    state: RuntimeState,
-    usage_tracker: UsageTracker,
-    channel_id: int,
-    feature_name: str = "join",
-) -> bool:
-    return (
-        openai_call_block_reason(
-            config=config,
-            state=state,
-            usage_tracker=usage_tracker,
-            channel_id=channel_id,
-            feature_name=feature_name,
-        )
-        is None
-    )
