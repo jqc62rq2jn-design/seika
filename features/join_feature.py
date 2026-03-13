@@ -93,6 +93,11 @@ class JoinFeature:
                 return True
             if my_id is not None and getattr(mention, "id", None) == my_id:
                 return True
+        reference = getattr(message, "reference", None)
+        resolved = getattr(reference, "resolved", None)
+        resolved_author = getattr(resolved, "author", None)
+        if my_id is not None and getattr(resolved_author, "id", None) == my_id:
+            return True
         return False
 
     def _last_context_text(self, context: deque[dict]) -> str:
@@ -272,8 +277,9 @@ class JoinFeature:
         if block_reason is not None:
             return JoinDecision(**{**empty.__dict__, "reason": block_reason})
         mention = self._is_mentioned(message)
-        # When direct mention handling is disabled, mentions should still be able
-        # to route through the normal join path without waiting for a long lead-in.
+        # When direct mention handling is disabled, direct addresses
+        # (mentions / replies to the bot) should still be able to route through
+        # the normal join path without waiting for a long lead-in.
         if (not mention) and self.state.messages_since_join[channel_id] < self.config.join_min_messages:
             return JoinDecision(**{**empty.__dict__, "reason": "min_messages"})
 
