@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from conversation_agent import ConversationAgentPort, ConversationAgentReply, ConversationAgentRequest
 from features.common import format_prompt_chat_transcript
 from features.common import openai_call_block_reason
+from features.common import prompt_injection_risk_reason
 from features.common import record_bot_message_activity
 from features.common import sanitize_generated_chat_text
 from persona_profile import persona_profile_from_config, persona_prompt_guidance
@@ -141,6 +142,18 @@ class StarterFeature:
             if pick <= acc:
                 return key
         return fallback
+
+    def _context_prompt_injection_risk_reason(self, context: deque[dict]) -> str | None:
+        max_messages = max(1, self.config.join_context_messages)
+        for entry in list(context)[-max_messages:]:
+            text = str(entry.get("text", "") or "")
+            risk = prompt_injection_risk_reason(
+                text,
+                extra_keywords=self.config.prompt_injection_extra_keywords,
+            )
+            if risk is not None:
+                return risk
+        return None
 
     def _local_now(self, *, now: dt.datetime | None = None) -> dt.datetime:
         current = now or utc_now()
@@ -606,6 +619,27 @@ class StarterFeature:
                 context=self.state.recent_messages[channel_id],
             )
             intent = self.choose_starter_intent(starter_mode=starter_mode, silence_seconds=silence_seconds)
+            injection_risk = self._context_prompt_injection_risk_reason(
+                self.state.recent_messages[channel_id]
+            )
+            if injection_risk is not None:
+                self._log_starter_decision(
+                    channel_id=channel_id,
+                    result="cancelled",
+                    reason=f"prompt_injection:{injection_risk}",
+                    silence_seconds=silence_seconds,
+                    probability=probability,
+                    starter_mode=starter_mode,
+                    intent=intent,
+                    delay_seconds=delay_seconds,
+                    phase="send",
+                )
+                self.logger.warning(
+                    "[starter] blocked by prompt injection risk channel=%s risk=%s",
+                    channel_id,
+                    injection_risk,
+                )
+                return False
 
             try:
                 starter_text = ""
