@@ -8,7 +8,11 @@ import re
 from collections import deque
 from zoneinfo import ZoneInfo
 
-from conversation_agent import ConversationAgentPort, ConversationAgentReply, ConversationAgentRequest
+from conversation_agent import (
+    ConversationAgentPort,
+    ConversationAgentReply,
+    ConversationAgentRequest,
+)
 from features.common import format_prompt_chat_transcript
 from features.common import openai_call_block_reason
 from features.common import record_bot_message_activity
@@ -411,6 +415,7 @@ class StarterFeature:
             f"チャンネル: {channel_name}\n"
             f"現地時刻: {local_now.strftime('%Y-%m-%d %H:%M')} ({time_label})\n"
             f"無言時間(分): {idle_minutes}\n"
+            "response_mode: social\n"
             f"starter_mode: {starter_mode}\n"
             f"intent: {intent}\n"
             f"mode方針: {mode_guidance}\n"
@@ -426,6 +431,7 @@ class StarterFeature:
             channel_id=channel_id,
             thread_key=self._starter_thread_key(channel_id),
             purpose="starter",
+            response_mode="social",
             persona_name=self._persona_name(),
             system_guidance=system_guidance,
             conversation_transcript=transcript,
