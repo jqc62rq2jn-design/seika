@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from conversation_agent import ConversationAgentReply
 from features.starter_feature import StarterFeature
+from higuchi_seika_voice import HIGUCHI_SEIKA_PERSONA_NAME
 from seika_state import create_runtime_state
 from tests.test_support import make_config
 
@@ -93,10 +94,14 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(request.thread_key, "starter:456")
         self.assertEqual(request.purpose, "starter")
+        self.assertEqual(request.persona_name, HIGUCHI_SEIKA_PERSONA_NAME)
         self.assertIn("starter_mode: context_followup", request.system_guidance)
         self.assertIn("intent: shared_context_ping", request.system_guidance)
         self.assertIn("人格プリセット:", request.system_guidance)
         self.assertIn("口調メモ: 顔文字は使わない", request.system_guidance)
+        self.assertIn("樋口聖華 voice runtime guide", request.system_guidance)
+        self.assertIn("一人称は「私」", request.system_guidance)
+        self.assertIn("starter では、軽い雑談より観察・仮説・違和感", request.system_guidance)
         self.assertIn("自然に1文で投稿してください", request.system_guidance)
         self.assertIn("昨日の話題", request.system_guidance)
         self.assertIn("```chatlog", request.conversation_transcript)
