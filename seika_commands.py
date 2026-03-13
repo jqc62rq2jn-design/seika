@@ -351,6 +351,7 @@ class SeikaCommandHandlers:
             operator_user_ids=self.deps.config.operator_user_ids,
             target_channel_ids=self.deps.config.target_channel_ids,
             codex_enabled=self.deps.config.codex_exec_enabled,
+            direct_mention_enabled=self.deps.config.direct_mention_enabled,
             codex_public=self.deps.config.codex_exec_public,
             codex_model=self.deps.config.codex_exec_model,
             codex_sandbox=self.deps.config.codex_exec_sandbox,

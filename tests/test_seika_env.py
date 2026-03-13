@@ -18,6 +18,7 @@ class SeikaEnvTests(unittest.TestCase):
 
         self.assertEqual(config.operator_user_ids, {743527170604924939})
         self.assertTrue(config.codex_exec_enabled)
+        self.assertFalse(config.direct_mention_enabled)
         self.assertEqual(config.codex_exec_sandbox, "read-only")
         self.assertEqual(config.codex_exec_model, "gpt-5.4")
         self.assertEqual(config.codex_exec_output_mode, "stream")
@@ -81,6 +82,7 @@ class SeikaEnvTests(unittest.TestCase):
             "SEIKA_CODEX_EXEC_OUTPUT_MODE": "final-only",
             "SEIKA_CODEX_EXEC_PUBLIC": "false",
             "SEIKA_CODEX_EXEC_THREAD_STATE_PATH": "/tmp/seika_codex_threads.json",
+            "SEIKA_DIRECT_MENTION_ENABLED": "true",
             "SEIKA_RUNTIME_STATE_PATH": "/tmp/seika_runtime_state.json",
             "SEIKA_PAUSE_STATE_CORRUPT_MODE": "all-running",
             "SEIKA_AUDIT_LOG_MAX_ENTRIES": "50",
@@ -137,6 +139,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.openai_rate_limit_wait_seconds, 9.0)
         self.assertEqual(config.usage_retention_days, 30)
         self.assertFalse(config.codex_exec_enabled)
+        self.assertTrue(config.direct_mention_enabled)
         self.assertEqual(config.codex_exec_workspace, "/tmp/workspace")
         self.assertEqual(config.codex_exec_sandbox, "workspace-write")
         self.assertEqual(config.codex_exec_model, "gpt-5.3-codex")

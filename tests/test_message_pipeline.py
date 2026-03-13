@@ -87,6 +87,16 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.mention_codex_handler.assert_awaited_once_with(message)
         self.join_feature.handle_message.assert_awaited_once_with(message, 456)
 
+    async def test_pipeline_routes_message_to_join_when_mention_handler_is_disabled(self) -> None:
+        message = self._build_message(content="<@999> 今日はいい天気ですね")
+        self.pipeline.mention_codex_handler = None
+        self.x_link_feature.handle_message = AsyncMock(return_value=False)
+        self.link_feature.handle_message = AsyncMock(return_value=False)
+
+        await self.pipeline.handle_message(message)
+
+        self.join_feature.handle_message.assert_awaited_once_with(message, 456)
+
     async def test_pipeline_stops_when_x_link_feature_handles_message(self) -> None:
         message = self._build_message(content="https://x.com/openai/status/1")
         self.x_link_feature.handle_message = AsyncMock(return_value=True)
