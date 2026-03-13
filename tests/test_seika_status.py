@@ -160,6 +160,11 @@ class SeikaStatusTests(unittest.TestCase):
             text,
         )
         self.assertIn(
+            "conversation_backends: join=openai starter=codex_exec direct_mention=openai",
+            text,
+        )
+        self.assertIn("openai_usage_today: 100 tokens (join/direct_mention path)", text)
+        self.assertIn(
             "runtime_git: branch=master head=a456f5ce3a71 tracked_dirty=False untracked_count=2",
             text,
         )

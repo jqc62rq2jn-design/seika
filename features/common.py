@@ -362,8 +362,9 @@ def openai_call_block_reason(
     usage_tracker: UsageTracker,
     channel_id: int,
     feature_name: str = "join",
+    enforce_token_budget: bool = True,
 ) -> str | None:
-    if usage_tracker.tokens_used_today() >= config.join_daily_token_budget:
+    if enforce_token_budget and usage_tracker.tokens_used_today() >= config.join_daily_token_budget:
         return "budget"
     if feature_name == "starter":
         last = state.starter_openai_last_activity_at[channel_id]
