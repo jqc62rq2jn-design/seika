@@ -28,6 +28,7 @@ from kintai_automation import (
 from kintai_auto_run_service import KintaiAutoRunConfig, KintaiAutoRunService
 from codex_exec import CodexExecConfig, run_codex_exec
 from codex_progress_reporter import CodexProgressReporter
+from openai_conversation_agent import OpenAIConversationAgent
 from seika_leader_controller import SeikaLeaderController
 from seika_leader_lock import SeikaLeaderLock
 from seika_leader_policy import normalize_instance_role, resolve_leader_eligibility
@@ -102,7 +103,11 @@ join_feature = JoinFeature(
     config=config,
     state=state,
     usage_tracker=usage_tracker,
-    openai_client=client_openai,
+    conversation_agent=OpenAIConversationAgent(
+        openai_client=client_openai,
+        config=config,
+        logger=logger,
+    ),
     discord_client=client,
 )
 starter_feature = StarterFeature(
