@@ -174,6 +174,46 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(mention_decision.score, plain_decision.score)
         self.assertTrue(mention_decision.mention)
 
+    def test_evaluate_join_decision_mention_bypasses_min_messages_guard(self) -> None:
+        channel_id = 456
+        self.state.messages_since_join[channel_id] = 0
+        self.state.recent_messages[channel_id] = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "seika これどう思う？"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        mentioned = self._build_message(channel_id=channel_id)
+        mentioned.mentions = [SimpleNamespace(id=999)]
+        mentioned.content = "seika これどう思う？"
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            decision = self.feature.evaluate_join_decision(mentioned, channel_id)
+
+        self.assertTrue(decision.should_try)
+        self.assertNotEqual(decision.reason, "min_messages")
+        self.assertTrue(decision.mention)
+
+    def test_evaluate_join_decision_mention_bypasses_single_author_guard(self) -> None:
+        channel_id = 456
+        self.state.messages_since_join[channel_id] = 2
+        self.state.recent_messages[channel_id] = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "質問していい？"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        mentioned = self._build_message(channel_id=channel_id)
+        mentioned.mentions = [SimpleNamespace(id=999)]
+        mentioned.content = "これ何が原因？"
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            decision = self.feature.evaluate_join_decision(mentioned, channel_id)
+
+        self.assertTrue(decision.should_try)
+        self.assertNotEqual(decision.reason, "single_author")
+        self.assertTrue(decision.mention)
+
     async def test_handle_message_cancels_after_delay_recheck(self) -> None:
         channel_id = 456
         self.config = replace(

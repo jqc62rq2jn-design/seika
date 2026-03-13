@@ -271,15 +271,16 @@ class JoinFeature:
         block_reason = self._join_block_reason(channel_id)
         if block_reason is not None:
             return JoinDecision(**{**empty.__dict__, "reason": block_reason})
-        if self.state.messages_since_join[channel_id] < self.config.join_min_messages:
+        mention = self._is_mentioned(message)
+        # When direct mention handling is disabled, mentions should still be able
+        # to route through the normal join path without waiting for a long lead-in.
+        if (not mention) and self.state.messages_since_join[channel_id] < self.config.join_min_messages:
             return JoinDecision(**{**empty.__dict__, "reason": "min_messages"})
 
         context = self.state.recent_messages[channel_id]
         unique_authors = {item.get("author_id") for item in context if item.get("author_id") is not None}
-        if len(unique_authors) < 2:
+        if (not mention) and len(unique_authors) < 2:
             return JoinDecision(**{**empty.__dict__, "reason": "single_author"})
-
-        mention = self._is_mentioned(message)
         question_signal = self._has_question_signal(message, context)
         velocity_bonus = self._conversation_velocity_bonus(context)
         breakdown = {
