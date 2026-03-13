@@ -12,8 +12,6 @@ from uuid import uuid4
 
 import discord
 from discord import app_commands
-from openai import AsyncOpenAI
-
 from codex_lock_manager import ThreadScopedLockManager
 from codex_conversation_agent import CodexConversationAgent
 from codex_job_queue import CodexJob, CodexJobEnqueueResult, CodexJobQueue
@@ -29,7 +27,6 @@ from kintai_automation import (
 from kintai_auto_run_service import KintaiAutoRunConfig, KintaiAutoRunService
 from codex_exec import CodexExecConfig, run_codex_exec
 from codex_progress_reporter import CodexProgressReporter
-from openai_conversation_agent import OpenAIConversationAgent
 from seika_leader_controller import SeikaLeaderController
 from seika_leader_lock import SeikaLeaderLock
 from seika_leader_policy import normalize_instance_role, resolve_leader_eligibility
@@ -76,11 +73,6 @@ repo_root = Path(__file__).resolve().parent
 
 config = load_config()
 
-client_openai = AsyncOpenAI(
-    api_key=config.openai_api_key,
-    organization=config.openai_org_id or None,
-)
-
 intents = discord.Intents.default()
 intents.guilds = True
 intents.messages = True
@@ -107,7 +99,7 @@ codex_exec_config = CodexExecConfig(
     max_reply_chars=config.codex_exec_max_reply_chars,
     thread_state_path=config.codex_exec_thread_state_path,
 )
-starter_conversation_agent = CodexConversationAgent(
+conversation_agent = CodexConversationAgent(
     exec_config=codex_exec_config,
     logger=logger,
     enabled=config.codex_exec_enabled,
@@ -117,18 +109,14 @@ join_feature = JoinFeature(
     config=config,
     state=state,
     usage_tracker=usage_tracker,
-    conversation_agent=OpenAIConversationAgent(
-        openai_client=client_openai,
-        config=config,
-        logger=logger,
-    ),
+    conversation_agent=conversation_agent,
     discord_client=client,
 )
 starter_feature = StarterFeature(
     config=config,
     state=state,
     usage_tracker=usage_tracker,
-    conversation_agent=starter_conversation_agent,
+    conversation_agent=conversation_agent,
     discord_client=client,
 )
 x_link_translation_feature = XLinkTranslationFeature(state=state)
