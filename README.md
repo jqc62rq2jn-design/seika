@@ -35,6 +35,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `join` は固定確率ではなく、mention bonus / 会話速度 / 質問らしさ / recent bot penalty / streak penalty / quiet humans penalty を使う score 判定です。
 - `join` / `starter` ともに即時送信を避ける待機時間を持ち、送信前に再判定します。メンション時は短縮、会話が落ち着いている時は長めになります。
 - `starter` の生成は `ConversationAgentPort` 経由で local `codex exec` を使い、feature+channel 単位の thread continuity を持たせます。
+- `starter` は social-only の口火切り役で、QA / factual answer の責務は持たせません。観察・仮説・違和感・興味深い小ネタを軸にします。
 - 生成前に `intent` を選びます。
   - `join`: `empathy` / `ack` / `clarify_question` / `light_opinion` / `tip` / `playful`
   - `starter`: `open_question` / `small_observation` / `shared_context_ping` / `time_based_prompt`
