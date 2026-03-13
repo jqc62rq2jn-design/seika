@@ -7,10 +7,10 @@ import random
 import re
 from collections import deque
 from dataclasses import dataclass
-from typing import Any
 
 import discord
 
+from conversation_agent import ConversationAgentPort, ConversationAgentRequest
 from features.common import format_prompt_chat_transcript
 from features.common import is_low_signal
 from features.common import openai_call_block_reason
@@ -20,7 +20,6 @@ from features.common import prompt_safe_inline_text
 from features.common import record_bot_message_activity
 from features.common import record_human_message_activity
 from features.common import sanitize_generated_chat_text
-from openai_retry import create_chat_completion_with_retry
 from persona_profile import persona_profile_from_config, persona_prompt_guidance
 from seika_env import SeikaConfig, clamp
 from seika_state import RuntimeState, generation_lock_for_channel
@@ -57,13 +56,13 @@ class JoinFeature:
         config: SeikaConfig,
         state: RuntimeState,
         usage_tracker: UsageTracker,
-        openai_client: Any,
+        conversation_agent: ConversationAgentPort,
         discord_client: discord.Client,
     ) -> None:
         self.config = config
         self.state = state
         self.usage_tracker = usage_tracker
-        self.openai_client = openai_client
+        self.conversation_agent = conversation_agent
         self.discord_client = discord_client
         self.logger = logging.getLogger(__name__)
 
@@ -559,30 +558,21 @@ class JoinFeature:
         prompt_text: str,
         intent: str,
     ) -> tuple[str, int]:
-        response = await create_chat_completion_with_retry(
-            openai_client=self.openai_client,
-            model=self.config.openai_model,
-            messages=self.build_direct_reply_prompt(
-                channel_name,
-                context,
-                author_name=author_name,
-                prompt_text=prompt_text,
-                intent=intent,
-            ),
-            temperature=0.9,
-            max_completion_tokens=self.config.join_max_completion_tokens,
-            timeout_seconds=self.config.openai_timeout_seconds,
-            retry_count=self.config.openai_retry_count,
-            backoff_base_seconds=self.config.openai_retry_backoff_base_seconds,
-            backoff_max_seconds=self.config.openai_retry_max_backoff_seconds,
-            rate_limit_wait_seconds=self.config.openai_rate_limit_wait_seconds,
-            feature_name="mention_reply",
-            channel_id=channel_id,
-            logger=self.logger,
+        response = await self.conversation_agent.generate(
+            ConversationAgentRequest(
+                messages=self.build_direct_reply_prompt(
+                    channel_name,
+                    context,
+                    author_name=author_name,
+                    prompt_text=prompt_text,
+                    intent=intent,
+                ),
+                channel_id=channel_id,
+                feature_name="join",
+                thread_variant="direct_reply",
+            )
         )
-        text = (response.choices[0].message.content or "").strip()
-        used_tokens = int(getattr(response.usage, "total_tokens", 0) or 0)
-        return text, used_tokens
+        return response.text, response.used_tokens
 
     async def handle_direct_mention_reply(
         self,
@@ -720,24 +710,15 @@ class JoinFeature:
         *,
         intent: str = "ack",
     ) -> tuple[str, int]:
-        response = await create_chat_completion_with_retry(
-            openai_client=self.openai_client,
-            model=self.config.openai_model,
-            messages=self.build_prompt(channel_name, context, intent=intent),
-            temperature=0.9,
-            max_completion_tokens=self.config.join_max_completion_tokens,
-            timeout_seconds=self.config.openai_timeout_seconds,
-            retry_count=self.config.openai_retry_count,
-            backoff_base_seconds=self.config.openai_retry_backoff_base_seconds,
-            backoff_max_seconds=self.config.openai_retry_max_backoff_seconds,
-            rate_limit_wait_seconds=self.config.openai_rate_limit_wait_seconds,
-            feature_name="join",
-            channel_id=channel_id,
-            logger=self.logger,
+        response = await self.conversation_agent.generate(
+            ConversationAgentRequest(
+                messages=self.build_prompt(channel_name, context, intent=intent),
+                channel_id=channel_id,
+                feature_name="join",
+                thread_variant="ambient",
+            )
         )
-        text = (response.choices[0].message.content or "").strip()
-        used_tokens = int(getattr(response.usage, "total_tokens", 0) or 0)
-        return text, used_tokens
+        return response.text, response.used_tokens
 
     async def handle_message(self, message: discord.Message, channel_id: int) -> bool:
         jitter_roll = random.random()

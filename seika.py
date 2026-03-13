@@ -12,7 +12,6 @@ from uuid import uuid4
 
 import discord
 from discord import app_commands
-from openai import AsyncOpenAI
 
 from codex_lock_manager import ThreadScopedLockManager
 from codex_job_queue import CodexJob, CodexJobEnqueueResult, CodexJobQueue
@@ -37,6 +36,7 @@ from seika_runtime_policy import (
     should_start_codex_worker,
 )
 from seika_runtime_store import SeikaRuntimeStore
+from conversation_agent import CodexConversationAgent
 from features.common import summarize_bot_behavior_metrics
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
@@ -74,11 +74,6 @@ repo_root = Path(__file__).resolve().parent
 
 config = load_config()
 
-client_openai = AsyncOpenAI(
-    api_key=config.openai_api_key,
-    organization=config.openai_org_id or None,
-)
-
 intents = discord.Intents.default()
 intents.guilds = True
 intents.messages = True
@@ -97,19 +92,28 @@ runtime_store = SeikaRuntimeStore(
 )
 state.feature_paused = runtime_store.restore_feature_paused(state.feature_paused)
 usage_tracker = UsageTracker(config.usage_file, retention_days=config.usage_retention_days)
+codex_exec_config = CodexExecConfig(
+    workspace=config.codex_exec_workspace,
+    sandbox=config.codex_exec_sandbox,
+    model=config.codex_exec_model,
+    timeout_seconds=config.codex_exec_timeout_seconds,
+    max_reply_chars=config.codex_exec_max_reply_chars,
+    thread_state_path=config.codex_exec_thread_state_path,
+)
+conversation_agent = CodexConversationAgent(config=codex_exec_config, logger=logger)
 
 join_feature = JoinFeature(
     config=config,
     state=state,
     usage_tracker=usage_tracker,
-    openai_client=client_openai,
+    conversation_agent=conversation_agent,
     discord_client=client,
 )
 starter_feature = StarterFeature(
     config=config,
     state=state,
     usage_tracker=usage_tracker,
-    openai_client=client_openai,
+    conversation_agent=conversation_agent,
     discord_client=client,
 )
 x_link_translation_feature = XLinkTranslationFeature(state=state)
@@ -178,14 +182,6 @@ year_progress_service = YearProgressService(
     state_path=config.year_progress_state_path,
 )
 kintai_execution_lock = asyncio.Lock()
-codex_exec_config = CodexExecConfig(
-    workspace=config.codex_exec_workspace,
-    sandbox=config.codex_exec_sandbox,
-    model=config.codex_exec_model,
-    timeout_seconds=config.codex_exec_timeout_seconds,
-    max_reply_chars=config.codex_exec_max_reply_chars,
-    thread_state_path=config.codex_exec_thread_state_path,
-)
 codex_exec_locks = ThreadScopedLockManager()
 codex_restart_notifier = CodexRestartNotifier(getattr(config, "codex_restart_notice_path", first_env("SEIKA_CODEX_RESTART_NOTICE_PATH", default="data/codex_restart_notices.json")))
 seika_service_name = first_env("SEIKA_SYSTEMD_SERVICE", default="seika")

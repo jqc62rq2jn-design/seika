@@ -7,6 +7,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from conversation_agent import ConversationAgentResponse
 from features.join_feature import JoinFeature
 from seika_state import create_runtime_state
 from tests.test_support import make_config
@@ -29,12 +30,12 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.state = create_runtime_state(self.config)
         self.usage = DummyUsageTracker()
         self.discord_client = SimpleNamespace(user=SimpleNamespace(id=999))
-        self.openai_client = SimpleNamespace()
+        self.conversation_agent = SimpleNamespace(generate=AsyncMock())
         self.feature = JoinFeature(
             config=self.config,
             state=self.state,
             usage_tracker=self.usage,
-            openai_client=self.openai_client,  # type: ignore[arg-type]
+            conversation_agent=self.conversation_agent,  # type: ignore[arg-type]
             discord_client=self.discord_client,  # type: ignore[arg-type]
         )
 
@@ -286,6 +287,70 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             "こんにちは",
         )
         self.assertIn(channel_id, self.state.pending_bot_reply_at)
+
+    async def test_generate_join_uses_conversation_agent(self) -> None:
+        channel_id = 456
+        context = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello"},
+                {"author_id": 2, "author_name": "b", "text": "world"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        self.conversation_agent.generate = AsyncMock(
+            return_value=ConversationAgentResponse(
+                text="joined",
+                used_tokens=12,
+                thread_key="conversation:join:ambient:456",
+            )
+        )
+
+        text, used_tokens = await self.feature.generate_join(
+            "general",
+            channel_id,
+            context,
+            intent="ack",
+        )
+
+        self.assertEqual(text, "joined")
+        self.assertEqual(used_tokens, 12)
+        request = self.conversation_agent.generate.await_args.args[0]
+        self.assertEqual(request.feature_name, "join")
+        self.assertEqual(request.thread_variant, "ambient")
+        self.assertEqual(request.channel_id, channel_id)
+
+    async def test_generate_direct_reply_uses_conversation_agent(self) -> None:
+        channel_id = 456
+        context = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello"},
+                {"author_id": 2, "author_name": "b", "text": "world"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        self.conversation_agent.generate = AsyncMock(
+            return_value=ConversationAgentResponse(
+                text="reply",
+                used_tokens=7,
+                thread_key="conversation:join:direct-reply:456",
+            )
+        )
+
+        text, used_tokens = await self.feature.generate_direct_reply(
+            "general",
+            channel_id,
+            context,
+            author_name="alice",
+            prompt_text="こんにちは",
+            intent="ack",
+        )
+
+        self.assertEqual(text, "reply")
+        self.assertEqual(used_tokens, 7)
+        request = self.conversation_agent.generate.await_args.args[0]
+        self.assertEqual(request.feature_name, "join")
+        self.assertEqual(request.thread_variant, "direct_reply")
+        self.assertEqual(request.channel_id, channel_id)
 
     async def test_handle_direct_mention_reply_empty_prompt_uses_fallback(self) -> None:
         channel_id = 456
