@@ -283,10 +283,10 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(sent)
         self.channel.send.assert_awaited_once_with("starter text")
 
-    async def test_maybe_start_ignores_join_daily_token_budget_for_codex_starter(self) -> None:
+    async def test_maybe_start_ignores_high_usage_for_codex_starter(self) -> None:
         channel_id = 456
         now = dt.datetime.now(dt.timezone.utc)
-        self.usage.total = self.config.join_daily_token_budget
+        self.usage.total = 1200
         self.config = replace(
             self.config,
             starter_human_active_suppress_seconds=0,
