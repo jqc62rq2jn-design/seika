@@ -29,6 +29,7 @@ from higuchi_seika_voice import HIGUCHI_SEIKA_PERSONA_NAME, higuchi_seika_runtim
 from persona_profile import persona_profile_from_config, persona_prompt_guidance
 from seika_env import SeikaConfig, clamp
 from seika_state import RuntimeState, generation_lock_for_channel
+from talk_memory import TalkMemoryStore
 from usage_tracker import UsageTracker, utc_now
 
 
@@ -72,12 +73,14 @@ class JoinFeature:
         usage_tracker: UsageTracker,
         conversation_agent: ConversationAgentPort,
         discord_client: discord.Client,
+        talk_memory: TalkMemoryStore | None = None,
     ) -> None:
         self.config = config
         self.state = state
         self.usage_tracker = usage_tracker
         self.conversation_agent = conversation_agent
         self.discord_client = discord_client
+        self.talk_memory = talk_memory
         self.logger = logging.getLogger(__name__)
 
     def _is_mentioned(self, message: discord.Message) -> bool:
@@ -195,6 +198,52 @@ class JoinFeature:
 
     def _persona_name(self) -> str:
         return HIGUCHI_SEIKA_PERSONA_NAME
+
+    def _build_memory_payload(
+        self,
+        *,
+        user_id: int | None,
+        channel_id: int,
+        latest_text: str,
+    ) -> tuple[str, tuple[str, ...]]:
+        if self.talk_memory is None or user_id is None or user_id <= 0:
+            return "", ()
+        try:
+            context = self.talk_memory.build_context(
+                user_id=user_id,
+                channel_id=channel_id,
+                latest_text=latest_text,
+            )
+        except Exception:
+            return "", ()
+        return context.working_memory.summary, context.retrieved_prompt_lines()
+
+    def _remember_bot_reply(
+        self,
+        *,
+        user_id: int | None,
+        user_name: str,
+        channel_id: int,
+        text: str,
+        purpose: str,
+        response_mode: ConversationResponseMode,
+        reply_to_message_id: int | None = None,
+    ) -> None:
+        if self.talk_memory is None:
+            return
+        try:
+            self.talk_memory.record_bot_reply(
+                user_id=user_id,
+                user_name=user_name,
+                channel_id=channel_id,
+                text=text,
+                created_at=utc_now(),
+                purpose=purpose,
+                response_mode=response_mode,
+                reply_to_message_id=reply_to_message_id,
+            )
+        except Exception:
+            return
 
     def _join_jitter_probability(self, *, score: float, threshold: float, mention: bool) -> float:
         base = clamp(self.config.join_probability, 0.01, 0.95)
@@ -510,6 +559,19 @@ class JoinFeature:
                     "created_at": created_at,
                 }
             )
+            if self.talk_memory is not None:
+                try:
+                    self.talk_memory.record_user_message(
+                        user_id=getattr(getattr(message, "author", None), "id", None),
+                        user_name=getattr(getattr(message, "author", None), "display_name", "user"),
+                        channel_id=channel_id,
+                        text=normalized_prompt,
+                        created_at=created_at,
+                        message_id=getattr(message, "id", None),
+                        reply_to_message_id=getattr(getattr(message, "reference", None), "message_id", None),
+                    )
+                except Exception:
+                    pass
         return normalized_prompt
 
     def _prompt_injection_risk_reason(self, text: str) -> str | None:
@@ -626,12 +688,19 @@ class JoinFeature:
         *,
         intent: str,
         response_mode: ConversationResponseMode,
+        focus_user_id: int | None = None,
+        latest_text: str = "",
     ) -> ConversationAgentRequest:
         prompt = self.build_prompt(
             channel_name,
             context,
             intent=intent,
             response_mode=response_mode,
+        )
+        working_memory_summary, retrieved_memories = self._build_memory_payload(
+            user_id=focus_user_id,
+            channel_id=channel_id,
+            latest_text=latest_text,
         )
         return ConversationAgentRequest(
             channel_id=channel_id,
@@ -642,6 +711,8 @@ class JoinFeature:
             system_guidance=str(prompt[0]["content"]),
             conversation_transcript=str(prompt[1]["content"]),
             max_reply_chars=300,
+            working_memory_summary=working_memory_summary,
+            retrieved_memories=retrieved_memories,
         )
 
     def build_direct_reply_prompt(
@@ -725,6 +796,7 @@ class JoinFeature:
         channel_id: int,
         context: deque[dict],
         *,
+        author_id: int | None = None,
         author_name: str,
         prompt_text: str,
         intent: str,
@@ -738,6 +810,11 @@ class JoinFeature:
             intent=intent,
             response_mode=response_mode,
         )
+        working_memory_summary, retrieved_memories = self._build_memory_payload(
+            user_id=author_id,
+            channel_id=channel_id,
+            latest_text=prompt_text,
+        )
         return ConversationAgentRequest(
             channel_id=channel_id,
             thread_key=self._conversation_thread_key(channel_id),
@@ -747,6 +824,8 @@ class JoinFeature:
             system_guidance=str(prompt[0]["content"]),
             conversation_transcript=str(prompt[1]["content"]),
             max_reply_chars=300,
+            working_memory_summary=working_memory_summary,
+            retrieved_memories=retrieved_memories,
         )
 
     async def generate_direct_reply(
@@ -755,6 +834,7 @@ class JoinFeature:
         channel_id: int,
         context: deque[dict],
         *,
+        author_id: int | None = None,
         author_name: str,
         prompt_text: str,
         intent: str,
@@ -765,6 +845,7 @@ class JoinFeature:
                 channel_name,
                 channel_id,
                 context,
+                author_id=author_id,
                 author_name=author_name,
                 prompt_text=prompt_text,
                 intent=intent,
@@ -789,35 +870,55 @@ class JoinFeature:
             channel_id=channel_id,
             prompt_text=prompt_text,
         )
+        author_id = getattr(getattr(message, "author", None), "id", None)
         author_name = getattr(getattr(message, "author", None), "display_name", "user")
 
         if not normalized_prompt:
             fallback = self._direct_reply_fallback_text(reason="empty", has_prompt=False)
-            await channel.send(sanitize_generated_chat_text(fallback, max_chars=300))
+            safe_fallback = sanitize_generated_chat_text(fallback, max_chars=300)
+            await channel.send(safe_fallback)
             self._mark_bot_message_sent(channel_id)
+            self._remember_bot_reply(
+                user_id=author_id,
+                user_name=author_name,
+                channel_id=channel_id,
+                text=safe_fallback,
+                purpose="direct_mention",
+                response_mode="social",
+                reply_to_message_id=getattr(message, "id", None),
+            )
             self.logger.info(
                 "[mention_reply] sent_fallback channel=%s user_id=%s reason=empty",
                 channel_id,
-                getattr(getattr(message, "author", None), "id", None),
+                author_id,
             )
             return True
 
         injection_risk = self._prompt_injection_risk_reason(normalized_prompt)
         if injection_risk is not None:
-            user_id = getattr(getattr(message, "author", None), "id", None)
             self._log_suspicious_direct_prompt(
                 channel_id=channel_id,
-                user_id=user_id,
+                user_id=author_id,
                 risk=injection_risk,
                 prompt_text=normalized_prompt,
             )
             fallback = self._direct_reply_fallback_text(reason="unsafe_prompt", has_prompt=True)
-            await channel.send(sanitize_generated_chat_text(fallback, max_chars=300))
+            safe_fallback = sanitize_generated_chat_text(fallback, max_chars=300)
+            await channel.send(safe_fallback)
             self._mark_bot_message_sent(channel_id)
+            self._remember_bot_reply(
+                user_id=author_id,
+                user_name=author_name,
+                channel_id=channel_id,
+                text=safe_fallback,
+                purpose="direct_mention",
+                response_mode="social",
+                reply_to_message_id=getattr(message, "id", None),
+            )
             self.logger.info(
                 "[mention_reply] sent_fallback channel=%s user_id=%s reason=unsafe_prompt risk=%s",
                 channel_id,
-                user_id,
+                author_id,
                 injection_risk,
             )
             return True
@@ -825,12 +926,22 @@ class JoinFeature:
         generation_lock = generation_lock_for_channel(self.state, channel_id)
         if generation_lock.locked():
             fallback = self._direct_reply_fallback_text(reason="generation_lock", has_prompt=True)
-            await channel.send(sanitize_generated_chat_text(fallback, max_chars=300))
+            safe_fallback = sanitize_generated_chat_text(fallback, max_chars=300)
+            await channel.send(safe_fallback)
             self._mark_bot_message_sent(channel_id)
+            self._remember_bot_reply(
+                user_id=author_id,
+                user_name=author_name,
+                channel_id=channel_id,
+                text=safe_fallback,
+                purpose="direct_mention",
+                response_mode="social",
+                reply_to_message_id=getattr(message, "id", None),
+            )
             self.logger.info(
                 "[mention_reply] sent_fallback channel=%s user_id=%s reason=generation_lock",
                 channel_id,
-                getattr(getattr(message, "author", None), "id", None),
+                author_id,
             )
             return True
 
@@ -853,6 +964,7 @@ class JoinFeature:
                     getattr(channel, "name", "unknown"),
                     channel_id,
                     context,
+                    author_id=author_id,
                     author_name=author_name,
                     prompt_text=normalized_prompt,
                     intent=intent,
@@ -873,10 +985,19 @@ class JoinFeature:
                 if used_tokens > 0:
                     self.usage_tracker.add_tokens(used_tokens)
                 self._mark_bot_message_sent(channel_id, feature_name="join")
+                self._remember_bot_reply(
+                    user_id=author_id,
+                    user_name=author_name,
+                    channel_id=channel_id,
+                    text=safe_reply_text,
+                    purpose="direct_mention",
+                    response_mode=response_mode,
+                    reply_to_message_id=getattr(message, "id", None),
+                )
                 self.logger.info(
                     "[mention_reply] sent channel=%s user_id=%s mode=%s intent=%s generated=%s used_tokens=%s today=%s",
                     channel_id,
-                    getattr(getattr(message, "author", None), "id", None),
+                    author_id,
                     response_mode,
                     intent,
                     bool(used_tokens),
@@ -888,12 +1009,22 @@ class JoinFeature:
                 self.logger.exception("[mention_reply] failed channel=%s", channel_id)
                 try:
                     fallback = self._direct_reply_fallback_text(reason="error", has_prompt=True)
-                    await channel.send(sanitize_generated_chat_text(fallback, max_chars=300))
+                    safe_fallback = sanitize_generated_chat_text(fallback, max_chars=300)
+                    await channel.send(safe_fallback)
                     self._mark_bot_message_sent(channel_id)
+                    self._remember_bot_reply(
+                        user_id=author_id,
+                        user_name=author_name,
+                        channel_id=channel_id,
+                        text=safe_fallback,
+                        purpose="direct_mention",
+                        response_mode="social",
+                        reply_to_message_id=getattr(message, "id", None),
+                    )
                     self.logger.info(
                         "[mention_reply] sent_fallback channel=%s user_id=%s reason=error",
                         channel_id,
-                        getattr(getattr(message, "author", None), "id", None),
+                        author_id,
                     )
                     return True
                 except Exception:
@@ -908,6 +1039,8 @@ class JoinFeature:
         *,
         intent: str = "ack",
         response_mode: ConversationResponseMode = "social",
+        focus_user_id: int | None = None,
+        latest_text: str = "",
     ) -> tuple[str, int]:
         reply = await self.conversation_agent.generate_reply(
             self.build_join_request(
@@ -916,6 +1049,8 @@ class JoinFeature:
                 context,
                 intent=intent,
                 response_mode=response_mode,
+                focus_user_id=focus_user_id,
+                latest_text=latest_text,
             )
         )
         return reply.text, usage_tokens_from_reply(reply)
@@ -1005,6 +1140,8 @@ class JoinFeature:
                     context,
                     intent=intent,
                     response_mode=response_mode,
+                    focus_user_id=getattr(getattr(message, "author", None), "id", None),
+                    latest_text=str(getattr(message, "content", "") or ""),
                 )
                 if not join_text:
                     if used_tokens > 0:
@@ -1019,12 +1156,22 @@ class JoinFeature:
                     )
                     return False
 
-                await message.channel.send(sanitize_generated_chat_text(join_text, max_chars=300))
+                safe_join_text = sanitize_generated_chat_text(join_text, max_chars=300)
+                await message.channel.send(safe_join_text)
                 self.usage_tracker.add_tokens(used_tokens)
                 self._mark_bot_message_sent(
                     channel_id,
                     feature_name="join",
                     reset_join_streak=True,
+                )
+                self._remember_bot_reply(
+                    user_id=getattr(getattr(message, "author", None), "id", None),
+                    user_name=getattr(getattr(message, "author", None), "display_name", "user"),
+                    channel_id=channel_id,
+                    text=safe_join_text,
+                    purpose="join",
+                    response_mode=response_mode,
+                    reply_to_message_id=getattr(message, "id", None),
                 )
                 self._log_join_decision(
                     channel_id=channel_id,

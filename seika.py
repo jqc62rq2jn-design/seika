@@ -50,6 +50,7 @@ from seika_optional_service_startup import start_optional_service
 from seika_status import RuntimeGitState
 from seika_state import create_runtime_state
 from sensitive_masking import mask_sensitive_ids
+from talk_memory import TalkMemoryStore
 from usage_tracker import UsageTracker
 from seika_codex_handlers import SeikaCodexHandlerDeps, SeikaCodexHandlers
 from seika_commands import SeikaCommandDeps, SeikaCommandHandlers
@@ -104,6 +105,14 @@ conversation_agent = CodexConversationAgent(
     logger=logger,
     enabled=config.codex_exec_enabled,
 )
+talk_memory = TalkMemoryStore(
+    first_env(
+        "TALK_MEMORY_STATE_PATH",
+        "SEIKA_TALK_MEMORY_STATE_PATH",
+        default="data/talk_memory_state.json",
+    ),
+    logger=logger,
+)
 
 join_feature = JoinFeature(
     config=config,
@@ -111,6 +120,7 @@ join_feature = JoinFeature(
     usage_tracker=usage_tracker,
     conversation_agent=conversation_agent,
     discord_client=client,
+    talk_memory=talk_memory,
 )
 starter_feature = StarterFeature(
     config=config,
@@ -131,6 +141,7 @@ pipeline = MessagePipeline(
     feature_policy_resolver=lambda channel_id, feature: _channel_feature_enabled(
         channel_id, feature
     ),
+    talk_memory=talk_memory,
 )
 x_feed_service = XFeedService(
     discord_client=client,

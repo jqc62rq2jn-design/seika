@@ -90,6 +90,42 @@ class CodexConversationAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply.thread_id, "thread-abc")
         self.assertEqual(reply.usage_note, "run_id=run-fail return_code=2")
 
+    async def test_generate_reply_includes_memory_sections_when_present(self) -> None:
+        request = ConversationAgentRequest(
+            channel_id=456,
+            thread_key="conversation:456",
+            purpose="join",
+            response_mode="social",
+            persona_name="seika-default",
+            system_guidance="短く自然に返す",
+            conversation_transcript="```chatlog\n[1] alice: 旅行どうする？\n```",
+            max_reply_chars=300,
+            working_memory_summary="alice は最近 旅行 と カメラ の話題に触れがち。",
+            retrieved_memories=("2026-03-14 09:00 [user] 前にも旅行の続きが気になると言っていた",),
+        )
+
+        with patch(
+            "codex_conversation_agent.run_codex_exec",
+            new=AsyncMock(
+                return_value=CodexExecResult(
+                    run_id="run-memory",
+                    ok=True,
+                    final_message="旅行の続き、まだかなり気になってる感じするね",
+                    progress_message_count=0,
+                    progress_agent_message_count=0,
+                    return_code=0,
+                    timed_out=False,
+                )
+            ),
+        ) as run_codex_exec:
+            with patch("codex_conversation_agent.read_saved_thread_id", return_value="thread-memory"):
+                await self.agent.generate_reply(request)
+
+        prompt = run_codex_exec.await_args.kwargs["prompt"]
+        self.assertIn("retrieved_memory:", prompt)
+        self.assertIn("working_memory:", prompt)
+        self.assertIn("旅行 と カメラ", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()
