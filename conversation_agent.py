@@ -6,6 +6,7 @@ from typing import Literal, Protocol
 
 
 ConversationPurpose = Literal["join", "starter", "direct_mention"]
+ConversationResponseMode = Literal["social", "answer"]
 
 
 @dataclass(frozen=True)
@@ -13,6 +14,7 @@ class ConversationAgentRequest:
     channel_id: int
     thread_key: str
     purpose: ConversationPurpose
+    response_mode: ConversationResponseMode
     persona_name: str
     system_guidance: str
     conversation_transcript: str

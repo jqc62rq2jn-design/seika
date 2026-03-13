@@ -8,7 +8,11 @@ import re
 from collections import deque
 from zoneinfo import ZoneInfo
 
-from conversation_agent import ConversationAgentPort, ConversationAgentReply, ConversationAgentRequest
+from conversation_agent import (
+    ConversationAgentPort,
+    ConversationAgentReply,
+    ConversationAgentRequest,
+)
 from features.common import format_prompt_chat_transcript
 from features.common import openai_call_block_reason
 from features.common import record_bot_message_activity
@@ -26,18 +30,33 @@ TOPIC_PUNCT_RE = re.compile(
 )
 
 STARTER_MODE_GUIDANCE = {
-    "time_based": "時間帯に合う自然な話題の振り方にする。",
-    "context_followup": "最近の話題を薄く拾って、少しだけ広げる。",
-    "ambient_smalltalk": "作業中でも返しやすい軽い雑談ネタにする。",
-    "quiet_checkin": "無言が長い前提で、重くない呼びかけにする。",
+    "time_based": "時間帯ネタでも挨拶止まりにせず、小さな理屈や観察を入れる。",
+    "context_followup": "最近の話題へ薄く再接続し、同じ論点の反復にはしない。",
+    "ambient_smalltalk": "ただの軽口ではなく、観察や仮説から入る小ネタにする。",
+    "quiet_checkin": "静けさへの違和感や様子見を短く投げる。",
 }
 
 STARTER_INTENT_GUIDANCE = {
-    "open_question": "目的: 会話を開く質問。答えやすい一問にする。",
-    "small_observation": "目的: 軽い観測/気づき。返答を強制しない。",
-    "shared_context_ping": "目的: 最近の話題への軽い再接続。",
-    "time_based_prompt": "目的: 時間帯ネタで自然に口火を切る。",
-    "quiet_checkin": "目的: 無言が続く場への軽い様子見。",
+    "open_question": "目的: 観察や仮説に小さな問いを添えて会話を開く。答えを要求しすぎない。",
+    "small_observation": "目的: 興味深い観察や違和感を短く置く。説明臭くしない。",
+    "shared_context_ping": "目的: 最近の話題への薄い再接続。説明要求やQAにしない。",
+    "time_based_prompt": "目的: 時間帯を入口に、少し理屈っぽい観察や小ネタで口火を切る。",
+    "quiet_checkin": "目的: quiet 状態への短い様子見。返答を強制しない。",
+}
+
+STARTER_MODE_SUPPLEMENTS = {
+    "time_based": "時間帯の挨拶だけでは終えず、その時間ならではの小さな理屈や違和感を添える。",
+    "context_followup": "直近話題への薄い再接続を優先し、完全に文脈から切らない。",
+    "ambient_smalltalk": "軽い雑談でも、観察・仮説・興味深い小ネタを芯に置く。",
+    "quiet_checkin": "quiet 状態への短い様子見や違和感を投げ、返答を急かさない。",
+}
+
+STARTER_INTENT_SUPPLEMENTS = {
+    "open_question": "問いは1つまでにし、答えさせる圧よりも観察の余韻を残す。",
+    "small_observation": "観察や違和感を置いて、人が自然に反応したくなる温度に留める。",
+    "shared_context_ping": "最近の話題の続きを無理に求めず、薄い接続だけ作る。",
+    "time_based_prompt": "時間帯ネタを入口にしつつ、説明役やQA役には寄らない。",
+    "quiet_checkin": "静かさへの短い様子見に留め、返答を強制しない。",
 }
 
 
@@ -330,6 +349,29 @@ class StarterFeature:
     def _persona_name(self) -> str:
         return HIGUCHI_SEIKA_PERSONA_NAME
 
+    def _starter_runtime_supplement(self, *, starter_mode: str, intent: str) -> str:
+        mode_supplement = STARTER_MODE_SUPPLEMENTS.get(
+            starter_mode,
+            STARTER_MODE_SUPPLEMENTS["ambient_smalltalk"],
+        )
+        intent_supplement = STARTER_INTENT_SUPPLEMENTS.get(
+            intent,
+            STARTER_INTENT_SUPPLEMENTS["small_observation"],
+        )
+        return "\n".join(
+            [
+                "starter_specific_runtime_supplement:",
+                "- starter は social-only の口火切り役であり、QA / factual answer の責務は持たない。",
+                "- 軽い雑談より、観察・仮説・違和感・興味深い小ネタで口火を切る。",
+                "- 単なる挨拶だけで終えない。",
+                "- botっぽい要約や説明臭い独白、講釈調は避ける。",
+                "- 返答を強制しすぎず、人が自然に返しやすい温度にする。",
+                "- 最近の話題と完全に切れず、ただし同じテーマの反復は避ける。",
+                f"- mode補足: {mode_supplement}",
+                f"- intent補足: {intent_supplement}",
+            ]
+        )
+
     def build_agent_request(
         self,
         channel_name: str,
@@ -359,6 +401,10 @@ class StarterFeature:
             intent,
             STARTER_INTENT_GUIDANCE["small_observation"],
         )
+        runtime_supplement = self._starter_runtime_supplement(
+            starter_mode=starter_mode,
+            intent=intent,
+        )
         system_guidance = (
             "あなたはDiscordサーバーの参加者です。\n"
             f"{voice_guidance}\n"
@@ -370,12 +416,14 @@ class StarterFeature:
             f"チャンネル: {channel_name}\n"
             f"現地時刻: {local_now.strftime('%Y-%m-%d %H:%M')} ({time_label})\n"
             f"無言時間(分): {idle_minutes}\n"
+            "response_mode: social\n"
             f"starter_mode: {starter_mode}\n"
             f"intent: {intent}\n"
             f"mode方針: {mode_guidance}\n"
             f"intent方針: {intent_guidance}\n"
             "補助の人格プリセット(voice guide と矛盾しない範囲だけ参考):\n"
             f"{persona_guidance}\n"
+            f"{runtime_supplement}\n"
             "直近にあなたが投稿した話題:\n"
             f"{topic_block}\n"
             "上の話題と同じテーマの繰り返しは避けてください。\n"
@@ -385,6 +433,7 @@ class StarterFeature:
             channel_id=channel_id,
             thread_key=self._starter_thread_key(channel_id),
             purpose="starter",
+            response_mode="social",
             persona_name=self._persona_name(),
             system_guidance=system_guidance,
             conversation_transcript=transcript,

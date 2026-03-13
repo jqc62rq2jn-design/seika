@@ -35,6 +35,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `join` は固定確率ではなく、mention bonus / 会話速度 / 質問らしさ / recent bot penalty / streak penalty / quiet humans penalty を使う score 判定です。
 - `join` / `starter` ともに即時送信を避ける待機時間を持ち、送信前に再判定します。メンション時は短縮、会話が落ち着いている時は長めになります。
 - `starter` の生成は `ConversationAgentPort` 経由で local `codex exec` を使い、feature+channel 単位の thread continuity を持たせます。
+- `starter` は social-only の口火切り役で、QA / factual answer の責務は持たせません。観察・仮説・違和感・興味深い小ネタを軸にします。
 - 生成前に `intent` を選びます。
   - `join`: `empathy` / `ack` / `clarify_question` / `light_opinion` / `tip` / `playful`
   - `starter`: `open_question` / `small_observation` / `shared_context_ping` / `time_based_prompt`
@@ -185,6 +186,9 @@ python3 scripts/smoke_public_feeds.py
 - `SEIKA_CODEX_EXEC_TIMEOUT_SECONDS` (default: `300`)
 - `SEIKA_CODEX_EXEC_MAX_PROMPT_CHARS` (default: `1200`)
 - `SEIKA_CODEX_EXEC_MAX_REPLY_CHARS` (default: `1800`, max: `1900`)
+- `SEIKA_DIRECT_MENTION_ENABLED` (`true`/`false`, default: `false`)
+  - `@seika` / bot 返信への特別な強制応答経路を有効にします。
+  - `false` のときは、メンションや返信も通常メッセージとして `join` 側の自然参加判定に流れます。
 - `SEIKA_CODEX_EXEC_PUBLIC` (`true`/`false`, default: `true`)
 - `SEIKA_CODEX_EXEC_THREAD_STATE_PATH` (default: `data/codex_exec_threads.json`)
 - `SEIKA_YEAR_PROGRESS_ENABLED` (`true`/`false`, default: `true`)

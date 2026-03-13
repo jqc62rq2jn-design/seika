@@ -92,9 +92,11 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
             intent="shared_context_ping",
         )
 
+        self.assertEqual(request.persona_name, HIGUCHI_SEIKA_PERSONA_NAME)
         self.assertEqual(request.thread_key, "starter:456")
         self.assertEqual(request.purpose, "starter")
-        self.assertEqual(request.persona_name, HIGUCHI_SEIKA_PERSONA_NAME)
+        self.assertEqual(request.response_mode, "social")
+        self.assertIn("response_mode: social", request.system_guidance)
         self.assertIn("starter_mode: context_followup", request.system_guidance)
         self.assertIn("intent: shared_context_ping", request.system_guidance)
         self.assertIn("人格プリセット:", request.system_guidance)
@@ -103,8 +105,33 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("一人称は「私」", request.system_guidance)
         self.assertIn("starter では、軽い雑談より観察・仮説・違和感", request.system_guidance)
         self.assertIn("自然に1文で投稿してください", request.system_guidance)
+        self.assertIn("starter_specific_runtime_supplement:", request.system_guidance)
+        self.assertIn("starter は social-only の口火切り役", request.system_guidance)
+        self.assertIn("QA / factual answer の責務は持たない", request.system_guidance)
+        self.assertIn("単なる挨拶だけで終えない", request.system_guidance)
+        self.assertIn("botっぽい要約や説明臭い独白", request.system_guidance)
         self.assertIn("昨日の話題", request.system_guidance)
         self.assertIn("```chatlog", request.conversation_transcript)
+
+    def test_build_agent_request_injects_starter_specific_mode_supplement(self) -> None:
+        now = dt.datetime.now(dt.timezone.utc)
+        context = self.state.recent_messages[456]
+        context.append({"author_id": 1, "author_name": "alice", "text": "起きてる", "created_at": now})
+
+        request = self.feature.build_agent_request(
+            "general",
+            456,
+            context,
+            silence_seconds=360,
+            recent_topics=["夜更かし"],
+            starter_mode="time_based",
+            intent="time_based_prompt",
+        )
+
+        self.assertEqual(request.persona_name, HIGUCHI_SEIKA_PERSONA_NAME)
+        self.assertIn("時間帯の挨拶だけでは終えず", request.system_guidance)
+        self.assertIn("時間帯ネタを入口にしつつ、説明役やQA役には寄らない", request.system_guidance)
+        self.assertIn("観察・仮説・違和感・興味深い小ネタ", request.system_guidance)
 
     def test_starter_mode_weights_reduce_context_followup_when_context_is_stale(self) -> None:
         channel_id = 456
