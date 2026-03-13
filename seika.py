@@ -102,7 +102,11 @@ codex_exec_config = CodexExecConfig(
 conversation_agent = CodexConversationAgent(
     exec_config=codex_exec_config,
     logger=logger,
-    enabled=config.codex_exec_enabled,
+    # NOTE:
+    # join/starter は任意ユーザー入力を含むため、ローカル Codex CLI 実行経路を
+    # 開けると prompt injection で workspace 参照を誘発できる。
+    # 会話系 feature では codex exec を常時無効化し、フォールバック応答を使う。
+    enabled=False,
 )
 
 join_feature = JoinFeature(
