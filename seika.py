@@ -1277,12 +1277,11 @@ def _log_boot_configuration() -> None:
     )
     logger.info("[boot] logged in user=%s user_id=%s", client.user, client.user.id)
     logger.info(
-        "[join] config guild=%s channels=%s cooldown=%ss min_msgs=%s daily_budget=%s",
+        "[join] config guild=%s channels=%s cooldown=%ss min_msgs=%s",
         config.target_guild_id or "ALL",
         sorted(config.target_channel_ids) if config.target_channel_ids else "ALL",
         config.join_cooldown_seconds,
         config.join_min_messages,
-        config.join_daily_token_budget,
     )
     logger.info(
         (
