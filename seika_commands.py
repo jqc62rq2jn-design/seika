@@ -347,7 +347,6 @@ class SeikaCommandHandlers:
             openai_release_feed_enabled=self.deps.config.openai_release_feed_enabled,
             openai_release_feed_last_error=self.deps.openai_release_feed_service.last_status_error(),
             tokens_today=self.deps.usage_tracker.tokens_used_today(),
-            token_budget=self.deps.config.join_daily_token_budget,
             operator_user_ids=self.deps.config.operator_user_ids,
             target_channel_ids=self.deps.config.target_channel_ids,
             codex_enabled=self.deps.config.codex_exec_enabled,

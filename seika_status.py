@@ -225,7 +225,6 @@ def build_status_lines(
     openai_release_feed_enabled: bool,
     openai_release_feed_last_error: str | None,
     tokens_today: int,
-    token_budget: int,
     operator_user_ids: set[int],
     target_channel_ids: set[int],
     codex_enabled: bool,

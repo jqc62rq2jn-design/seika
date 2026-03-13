@@ -523,10 +523,8 @@ class StarterFeature:
         block_reason = openai_call_block_reason(
             config=self.config,
             state=self.state,
-            usage_tracker=self.usage_tracker,
             channel_id=channel_id,
             feature_name="starter",
-            enforce_token_budget=False,
         )
         if block_reason is not None:
             self._log_starter_decision(
@@ -624,10 +622,8 @@ class StarterFeature:
             block_reason = openai_call_block_reason(
                 config=self.config,
                 state=self.state,
-                usage_tracker=self.usage_tracker,
                 channel_id=channel_id,
                 feature_name="starter",
-                enforce_token_budget=False,
             )
             if block_reason is not None:
                 self._log_starter_decision(
