@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from conversation_agent import ConversationAgentReply
 from features.starter_feature import StarterFeature
+from higuchi_seika_voice import HIGUCHI_SEIKA_PERSONA_NAME
 from seika_state import create_runtime_state
 from tests.test_support import make_config
 
@@ -91,7 +92,7 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
             intent="shared_context_ping",
         )
 
-        self.assertEqual(request.persona_name, "seika-custom-starter-social")
+        self.assertEqual(request.persona_name, HIGUCHI_SEIKA_PERSONA_NAME)
         self.assertEqual(request.thread_key, "starter:456")
         self.assertEqual(request.purpose, "starter")
         self.assertEqual(request.response_mode, "social")
@@ -100,6 +101,9 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("intent: shared_context_ping", request.system_guidance)
         self.assertIn("人格プリセット:", request.system_guidance)
         self.assertIn("口調メモ: 顔文字は使わない", request.system_guidance)
+        self.assertIn("樋口聖華 voice runtime guide", request.system_guidance)
+        self.assertIn("一人称は「私」", request.system_guidance)
+        self.assertIn("starter では、軽い雑談より観察・仮説・違和感", request.system_guidance)
         self.assertIn("自然に1文で投稿してください", request.system_guidance)
         self.assertIn("starter_specific_runtime_supplement:", request.system_guidance)
         self.assertIn("starter は social-only の口火切り役", request.system_guidance)
@@ -124,7 +128,7 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
             intent="time_based_prompt",
         )
 
-        self.assertEqual(request.persona_name, "seika-default-starter-social")
+        self.assertEqual(request.persona_name, HIGUCHI_SEIKA_PERSONA_NAME)
         self.assertIn("時間帯の挨拶だけでは終えず", request.system_guidance)
         self.assertIn("時間帯ネタを入口にしつつ、説明役やQA役には寄らない", request.system_guidance)
         self.assertIn("観察・仮説・違和感・興味深い小ネタ", request.system_guidance)
