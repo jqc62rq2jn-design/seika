@@ -51,6 +51,10 @@
 - `fix-proposal-*` や `feature-main` が実装中に追加 issue 化したくなる論点を見つけた時も、自分で新規 issue を切らず、司令塔へ返して起票判断を仰ぐ
 - `agent:feature-main` ラベルは、本当に新機能そのものを表す product issue にだけ付ける
 - bug 修正、既存機能の proposal、design、test-gap 改善には `agent:feature-main` を付けない
+- 親 issue / umbrella issue / spec issue が open のまま active な実装群を束ねている時は、未ラベルで放置しない
+- 上の種別の issue には、司令塔が必ず ownership ラベルを1つだけ付けて「今どのレーンが coordination owner か」を明示する
+- 親 issue の ownership は実装主担当ではなく coordination owner を表してよい
+- coordination owner が変わった時は、親 issue の ownership ラベルも司令塔が更新する
 
 ## 監査モード
 - `check-existing` を使う監査・確認系タスクは、次の3モードのどれかとして扱う
@@ -67,6 +71,7 @@
 
 ## ownership ラベリングの範囲ルール
 - ownership ラベルは無造作に広げない。まずは司令塔が「起点 issue」にだけ付けるのを基本とする
+- ただし親 issue / umbrella issue / spec issue は例外で、open かつ active な実装群を束ねている間は常に ownership ラベルを1つ持たせる
 - 司令塔が最初から issue 群として扱うと判断できる時だけ、複数 issue にまとめて ownership ラベルを付けてよい
 - 既存 issue へ ownership ラベルを追加で広げるのは、少なくとも次のどれかを満たす時に限る
   - 同じユーザーフローを構成する
