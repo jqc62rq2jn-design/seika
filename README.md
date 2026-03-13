@@ -4,8 +4,11 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 
 - `x_link_translation`: `x.com` / `twitter.com` を `fxtwitter.com` として共有（通常投稿）
 - `link_translation`: Apple Music <-> Spotify リンク変換（通常投稿）
-- `join`: 会話に低頻度で参加
-- `starter`: 無言時間に応じて話題を開始
+- `talk`: 人間らしい会話機能の総称
+  - `talk.join`: 会話に自然参加
+  - `talk.starter`: 無言時間に応じて自然に話題を開始
+  - `talk.response_mode`: `social` / `answer` を文脈で切り替え
+  - `talk.continuity`: feature+channel 単位の thread continuity を維持
 - `year_progress`: 1年の経過率を 5% 刻みで通知
 - `x_feed`: X(Twitter) の監視通知（`seika.py` 起動時に同時起動）
 - `pixiv_feed`: Pixiv の新規投稿監視通知（`seika.py` 起動時に同時起動）
@@ -25,24 +28,25 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 1. `x_link_translation`
 2. `link_translation`
 3. low-signal判定
-4. `join`
+4. `talk.join`
 
-`starter` は定期ループで別途判定されます。  
+`talk.starter` は定期ループで別途判定されます。  
 `x_feed` / `pixiv_feed` / `youtube_feed` / `cover_feed` / `coveredge_feed` / `apple_newsroom_feed` / `white_house_feed` / `openai_release_feed` は `on_ready` で起動されます。
 
-## Join / Starter Behavior
+## Talk Behavior
 
-- `join` は固定確率ではなく、mention bonus / 会話速度 / 質問らしさ / recent bot penalty / streak penalty / quiet humans penalty を使う score 判定です。
-- `join` / `starter` ともに即時送信を避ける待機時間を持ち、送信前に再判定します。メンション時は短縮、会話が落ち着いている時は長めになります。
-- `starter` の生成は `ConversationAgentPort` 経由で local `codex exec` を使い、feature+channel 単位の thread continuity を持たせます。
-- `starter` は social-only の口火切り役で、QA / factual answer の責務は持たせません。観察・仮説・違和感・興味深い小ネタを軸にします。
+- `talk.join` は固定確率ではなく、mention bonus / 会話速度 / 質問らしさ / recent bot penalty / streak penalty / quiet humans penalty を使う score 判定です。
+- `talk.join` / `talk.starter` ともに即時送信を避ける待機時間を持ち、送信前に再判定します。メンション時は短縮、会話が落ち着いている時は長めになります。
+- `talk.starter` の生成は `ConversationAgentPort` 経由で local `codex exec` を使い、feature+channel 単位の thread continuity を持たせます。
+- `talk.starter` は social-only の口火切り役で、QA / factual answer の責務は持たせません。観察・仮説・違和感・興味深い小ネタを軸にします。
+- `talk.join` は `response_mode=social/answer` を持ち、質問や相談では answer guidance へ切り替わります。
 - 生成前に `intent` を選びます。
-  - `join`: `empathy` / `ack` / `clarify_question` / `light_opinion` / `tip` / `playful`
-  - `starter`: `open_question` / `small_observation` / `shared_context_ping` / `time_based_prompt`
-- `starter` は `time_based` / `context_followup` / `ambient_smalltalk` / `quiet_checkin` の mode を選び、最近話題と無音時間で揺らします。
-- `starter` は stale な文脈を無理に拾わず、時間帯・静けさ・最近の話題を見て mode を切り替えます。
+  - `talk.join`: `empathy` / `ack` / `clarify_question` / `light_opinion` / `tip` / `playful`
+  - `talk.starter`: `open_question` / `small_observation` / `shared_context_ping` / `time_based_prompt`
+- `talk.starter` は `time_based` / `context_followup` / `ambient_smalltalk` / `quiet_checkin` の mode を選び、最近話題と無音時間で揺らします。
+- `talk.starter` は stale な文脈を無理に拾わず、時間帯・静けさ・最近の話題を見て mode を切り替えます。
 - `PERSONA_*` と `BOT_MAX_*` 系 env で口調一貫性と話しすぎ抑制を調整できます。
-- `/seika status` には bot behavior summary（`recent_bot_ratio` / `natural_reply_rate`）と会話 backend / OpenAI usage scope が出ます。
+- `/seika status` には bot behavior summary（`recent_bot_ratio` / `natural_reply_rate`）と `talk` backend / usage scope が出ます。
 
 ## Prompt Safety
 
