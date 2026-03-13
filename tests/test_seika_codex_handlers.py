@@ -47,7 +47,13 @@ class _FakeInteraction:
 
 
 class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
-    def _build_handler(self, *, enqueue_result: CodexJobEnqueueResult) -> tuple[SeikaCodexHandlers, SeikaCodexHandlerDeps]:
+    def _build_handler(
+        self,
+        *,
+        enqueue_result: CodexJobEnqueueResult,
+        is_operator=lambda _user_id: True,
+        allow_talk_direct_mention=None,
+    ) -> tuple[SeikaCodexHandlers, SeikaCodexHandlerDeps]:
         deps = SeikaCodexHandlerDeps(
             client=SimpleNamespace(user=SimpleNamespace(id=9999)),
             config=SimpleNamespace(
@@ -69,7 +75,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
                 purge_queued_job_ids_by_thread_key=Mock(return_value=[]),
             ),
             codex_worker_enabled=True,
-            is_operator=lambda _user_id: True,
+            is_operator=is_operator,
             resolve_codex_output_mode=lambda *, channel_id, override_mode: override_mode or "stream",
             resolve_codex_thread_key=lambda *, channel_id, user_id: (
                 f"channel:{channel_id}" if channel_id else f"user:{user_id}"
@@ -80,6 +86,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
             codex_inflight_set=AsyncMock(),
             codex_inflight_clear=AsyncMock(),
             codex_inflight_get=AsyncMock(return_value=None),
+            allow_talk_direct_mention=allow_talk_direct_mention,
         )
         handler = SeikaCodexHandlers(deps)
         return handler, deps
@@ -171,6 +178,64 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(handled)
         deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
         deps.enqueue_codex_job.assert_not_awaited()
+
+    async def test_handle_mention_message_skips_natural_reply_when_guard_disallows_it(self) -> None:
+        handler, deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=True,
+                job_id="job790",
+                status="queued",
+            ),
+            is_operator=lambda _user_id: False,
+            allow_talk_direct_mention=lambda _message: False,
+        )
+        message = _FakeMessage(author_id=10, channel_id=20, content="<@9999> こんにちは")
+
+        handled = await handler.handle_mention_message(message)  # type: ignore[arg-type]
+
+        self.assertFalse(handled)
+        deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
+        deps.enqueue_codex_job.assert_not_awaited()
+        message.channel.send.assert_not_awaited()
+
+    async def test_handle_mention_message_routes_natural_reply_when_guard_allows_it(self) -> None:
+        handler, deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=True,
+                job_id="job791",
+                status="queued",
+            ),
+            is_operator=lambda _user_id: False,
+            allow_talk_direct_mention=lambda _message: True,
+        )
+        message = _FakeMessage(author_id=10, channel_id=20, content="<@9999> こんにちは")
+
+        handled = await handler.handle_mention_message(message)  # type: ignore[arg-type]
+
+        self.assertTrue(handled)
+        deps.join_feature.handle_direct_mention_reply.assert_awaited_once_with(
+            message,
+            prompt_text="こんにちは",
+        )
+        deps.enqueue_codex_job.assert_not_awaited()
+
+    async def test_handle_mention_message_operator_path_ignores_natural_reply_guard(self) -> None:
+        handler, deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=True,
+                job_id="job792",
+                status="queued",
+            ),
+            is_operator=lambda _user_id: True,
+            allow_talk_direct_mention=lambda _message: False,
+        )
+        message = _FakeMessage(author_id=10, channel_id=20, content="<@9999> 状態を確認して")
+
+        handled = await handler.handle_mention_message(message)  # type: ignore[arg-type]
+
+        self.assertTrue(handled)
+        deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
+        deps.enqueue_codex_job.assert_awaited_once()
 
 
 if __name__ == "__main__":
