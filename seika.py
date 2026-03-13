@@ -15,6 +15,7 @@ from discord import app_commands
 from openai import AsyncOpenAI
 
 from codex_lock_manager import ThreadScopedLockManager
+from codex_conversation_agent import CodexConversationAgent
 from codex_job_queue import CodexJob, CodexJobEnqueueResult, CodexJobQueue
 from codex_restart_notifier import CodexRestartNotifier
 from seika_restart_notifier import SeikaRestartNotifier
@@ -98,6 +99,19 @@ runtime_store = SeikaRuntimeStore(
 )
 state.feature_paused = runtime_store.restore_feature_paused(state.feature_paused)
 usage_tracker = UsageTracker(config.usage_file, retention_days=config.usage_retention_days)
+codex_exec_config = CodexExecConfig(
+    workspace=config.codex_exec_workspace,
+    sandbox=config.codex_exec_sandbox,
+    model=config.codex_exec_model,
+    timeout_seconds=config.codex_exec_timeout_seconds,
+    max_reply_chars=config.codex_exec_max_reply_chars,
+    thread_state_path=config.codex_exec_thread_state_path,
+)
+starter_conversation_agent = CodexConversationAgent(
+    exec_config=codex_exec_config,
+    logger=logger,
+    enabled=config.codex_exec_enabled,
+)
 
 join_feature = JoinFeature(
     config=config,
@@ -114,7 +128,7 @@ starter_feature = StarterFeature(
     config=config,
     state=state,
     usage_tracker=usage_tracker,
-    openai_client=client_openai,
+    conversation_agent=starter_conversation_agent,
     discord_client=client,
 )
 x_link_translation_feature = XLinkTranslationFeature(state=state)
@@ -183,14 +197,6 @@ year_progress_service = YearProgressService(
     state_path=config.year_progress_state_path,
 )
 kintai_execution_lock = asyncio.Lock()
-codex_exec_config = CodexExecConfig(
-    workspace=config.codex_exec_workspace,
-    sandbox=config.codex_exec_sandbox,
-    model=config.codex_exec_model,
-    timeout_seconds=config.codex_exec_timeout_seconds,
-    max_reply_chars=config.codex_exec_max_reply_chars,
-    thread_state_path=config.codex_exec_thread_state_path,
-)
 codex_exec_locks = ThreadScopedLockManager()
 codex_restart_notifier = CodexRestartNotifier(getattr(config, "codex_restart_notice_path", first_env("SEIKA_CODEX_RESTART_NOTICE_PATH", default="data/codex_restart_notices.json")))
 seika_service_name = first_env("SEIKA_SYSTEMD_SERVICE", default="seika")

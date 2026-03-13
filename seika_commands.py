@@ -398,37 +398,21 @@ class SeikaCommandHandlers:
 
         summary_7d = self.deps.usage_tracker.summarize_window(7)
         summary_30d = self.deps.usage_tracker.summarize_window(30)
-        budget = max(1, self.deps.config.join_daily_token_budget)
-        avg7_ratio = summary_7d.average_tokens_per_day / budget
-        avg30_ratio = summary_30d.average_tokens_per_day / budget
-
-        if avg7_ratio >= 1.0:
-            forecast = "直近7日平均では日次予算を超過しています。"
-        elif avg7_ratio >= 0.8:
-            forecast = "直近7日平均では日次予算の80%以上で推移しています。"
-        elif avg30_ratio >= 0.8:
-            forecast = "30日平均では高めです。直近の増加傾向に注意してください。"
-        else:
-            forecast = "現状ペースでは日次予算に余裕があります。"
 
         lines = [
             (
-                "usage_7d: "
+                "openai_usage_7d: "
                 f"total_tokens={summary_7d.total_tokens} total_calls={summary_7d.total_calls} "
                 f"avg_tokens_per_day={summary_7d.average_tokens_per_day:.1f} "
                 f"active_days={summary_7d.active_days}/{summary_7d.days}"
             ),
             (
-                "usage_30d: "
+                "openai_usage_30d: "
                 f"total_tokens={summary_30d.total_tokens} total_calls={summary_30d.total_calls} "
                 f"avg_tokens_per_day={summary_30d.average_tokens_per_day:.1f} "
                 f"active_days={summary_30d.active_days}/{summary_30d.days}"
             ),
-            (
-                "usage_budget: "
-                f"daily_budget={budget} avg7_ratio={avg7_ratio * 100:.0f}% "
-                f"avg30_ratio={avg30_ratio * 100:.0f}% forecast={forecast}"
-            ),
+            "openai_usage_scope: join/direct_mention path only; starter uses codex_exec",
         ]
         self.deps.record_audit(
             user_id=interaction.user.id,

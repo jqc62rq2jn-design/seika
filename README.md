@@ -34,12 +34,14 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 
 - `join` は固定確率ではなく、mention bonus / 会話速度 / 質問らしさ / recent bot penalty / streak penalty / quiet humans penalty を使う score 判定です。
 - `join` / `starter` ともに即時送信を避ける待機時間を持ち、送信前に再判定します。メンション時は短縮、会話が落ち着いている時は長めになります。
+- `starter` の生成は `ConversationAgentPort` 経由で local `codex exec` を使い、feature+channel 単位の thread continuity を持たせます。
 - 生成前に `intent` を選びます。
   - `join`: `empathy` / `ack` / `clarify_question` / `light_opinion` / `tip` / `playful`
   - `starter`: `open_question` / `small_observation` / `shared_context_ping` / `time_based_prompt`
 - `starter` は `time_based` / `context_followup` / `ambient_smalltalk` / `quiet_checkin` の mode を選び、最近話題と無音時間で揺らします。
+- `starter` は stale な文脈を無理に拾わず、時間帯・静けさ・最近の話題を見て mode を切り替えます。
 - `PERSONA_*` と `BOT_MAX_*` 系 env で口調一貫性と話しすぎ抑制を調整できます。
-- `/seika status` には bot behavior summary（`recent_bot_ratio` / `natural_reply_rate`）が出ます。
+- `/seika status` には bot behavior summary（`recent_bot_ratio` / `natural_reply_rate`）と会話 backend / OpenAI usage scope が出ます。
 
 ## Prompt Safety
 
@@ -145,7 +147,7 @@ python3 scripts/smoke_public_feeds.py
 - `STARTER_MODE_TIME_BASED_WEIGHT` (default: `1.0`)
 - `STARTER_MODE_CONTEXT_WEIGHT` (default: `1.2`)
 - `STARTER_MODE_AMBIENT_WEIGHT` (default: `1.0`)
-- `JOIN_DAILY_TOKEN_BUDGET`
+- `JOIN_DAILY_TOKEN_BUDGET` (`join` / direct mention の OpenAI path にのみ適用。`starter` には適用しない)
 - `JOIN_USAGE_FILE` (default: `reply_usage.json`)
 - `JOIN_USAGE_RETENTION_DAYS` (default: `90`)
 
@@ -201,7 +203,7 @@ python3 scripts/smoke_public_feeds.py
 - `SEIKA_RESTART_NOTICE_PATH` (default: `data/seika_restart_notices.json`)
 - `SEIKA_STYLE_RULES_PATH` (default: `AGENTS.md`)
 
-`/seika codex` を使うホストでは、`codex login status` が `Logged in using ChatGPT` になるように
+`starter` または `/seika codex` を使うホストでは、`codex login status` が `Logged in using ChatGPT` になるように
 事前ログインしてください。
 
 ## x_feed Env Vars
