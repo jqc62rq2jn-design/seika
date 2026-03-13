@@ -17,6 +17,7 @@ from features.common import format_prompt_chat_transcript
 from features.common import openai_call_block_reason
 from features.common import record_bot_message_activity
 from features.common import sanitize_generated_chat_text
+from higuchi_seika_voice import HIGUCHI_SEIKA_PERSONA_NAME, higuchi_seika_runtime_guide
 from persona_profile import persona_profile_from_config, persona_prompt_guidance
 from seika_env import SeikaConfig, clamp
 from seika_state import RuntimeState, generation_lock_for_channel
@@ -346,9 +347,7 @@ class StarterFeature:
         return f"starter:{channel_id}"
 
     def _persona_name(self) -> str:
-        notes = str(getattr(self.config, "persona_style_notes", "") or "").strip()
-        base = "seika-custom" if notes else "seika-default"
-        return f"{base}-starter-social"
+        return HIGUCHI_SEIKA_PERSONA_NAME
 
     def _starter_runtime_supplement(self, *, starter_mode: str, intent: str) -> str:
         mode_supplement = STARTER_MODE_SUPPLEMENTS.get(
@@ -393,6 +392,7 @@ class StarterFeature:
         topic_block = "\n".join(topic_lines) if topic_lines else "(なし)"
         persona = persona_profile_from_config(self.config)
         persona_guidance = persona_prompt_guidance(persona)
+        voice_guidance = higuchi_seika_runtime_guide(purpose="starter")
         max_sentences = max(1, min(2, persona.max_sentences))
         sentence_limit_text = "1文" if max_sentences == 1 else f"1〜{max_sentences}文"
         local_now, time_label, _time_bonus = self._starter_time_context()
@@ -407,6 +407,7 @@ class StarterFeature:
         )
         system_guidance = (
             "あなたはDiscordサーバーの参加者です。\n"
+            f"{voice_guidance}\n"
             f"会話のきっかけになる短い話題を、自然に{sentence_limit_text}で投稿してください。\n"
             "質問や軽いネタ振りは可ですが、特定ユーザーへのメンションや指示口調は避けてください。\n"
             "一人で会話を支配せず、軽く返しやすい内容にしてください。\n"
@@ -420,6 +421,7 @@ class StarterFeature:
             f"intent: {intent}\n"
             f"mode方針: {mode_guidance}\n"
             f"intent方針: {intent_guidance}\n"
+            "補助の人格プリセット(voice guide と矛盾しない範囲だけ参考):\n"
             f"{persona_guidance}\n"
             f"{runtime_supplement}\n"
             "直近にあなたが投稿した話題:\n"
