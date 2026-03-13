@@ -3,7 +3,12 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from conversation_agent import ConversationAgentPort, ConversationAgentReply, ConversationAgentRequest
+from conversation_agent import (
+    ConversationAgentPort,
+    ConversationAgentReply,
+    ConversationAgentRequest,
+    render_memory_sections,
+)
 from openai_retry import create_chat_completion_with_retry
 from seika_env import SeikaConfig
 
@@ -25,12 +30,16 @@ class OpenAIConversationAgent(ConversationAgentPort):
         request: ConversationAgentRequest,
     ) -> ConversationAgentReply:
         feature_name = "mention_reply" if request.purpose == "direct_mention" else request.purpose
+        transcript = request.conversation_transcript
+        memory_sections = render_memory_sections(request)
+        if memory_sections:
+            transcript = f"{transcript}\n\nmemory:\n{memory_sections}"
         response = await create_chat_completion_with_retry(
             openai_client=self.openai_client,
             model=self.config.openai_model,
             messages=[
                 {"role": "system", "content": request.system_guidance},
-                {"role": "user", "content": request.conversation_transcript},
+                {"role": "user", "content": transcript},
             ],
             temperature=0.9,
             max_completion_tokens=self.config.join_max_completion_tokens,

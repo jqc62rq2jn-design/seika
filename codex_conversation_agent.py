@@ -3,12 +3,19 @@ from __future__ import annotations
 import logging
 
 from codex_exec import CodexExecConfig, read_saved_thread_id, run_codex_exec
-from conversation_agent import ConversationAgentPort, ConversationAgentReply, ConversationAgentRequest
+from conversation_agent import (
+    ConversationAgentPort,
+    ConversationAgentReply,
+    ConversationAgentRequest,
+    render_memory_sections,
+)
 
 
 def _build_codex_prompt(request: ConversationAgentRequest) -> str:
     transcript = request.conversation_transcript.strip() or "(最近の会話なし)"
     guidance = request.system_guidance.strip() or "(guidance なし)"
+    memory_sections = render_memory_sections(request)
+    memory_block = f"\nmemory:\n{memory_sections}\n" if memory_sections else "\n"
     return (
         "あなたはDiscordサーバーの参加者として、投稿本文を1件だけ作ります。\n"
         "以下の guidance と transcript を踏まえて、実際に送る本文だけを日本語で返してください。\n"
@@ -22,6 +29,7 @@ def _build_codex_prompt(request: ConversationAgentRequest) -> str:
         f"max_reply_chars: {request.max_reply_chars}\n\n"
         "guidance:\n"
         f"{guidance}\n\n"
+        f"{memory_block}"
         "transcript:\n"
         f"{transcript}\n"
     )

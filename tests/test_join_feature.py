@@ -11,6 +11,7 @@ from conversation_agent import ConversationAgentReply
 from features.join_feature import JoinFeature
 from higuchi_seika_voice import HIGUCHI_SEIKA_PERSONA_NAME
 from seika_state import create_runtime_state
+from talk_memory import RetrievedMemory, TalkMemoryContext, WorkingMemorySnapshot
 from tests.test_support import make_config
 
 
@@ -41,6 +42,37 @@ class DummyConversationAgent:
         if isinstance(reply, Exception):
             raise reply
         return reply
+
+
+class DummyTalkMemory:
+    def __init__(self) -> None:
+        self.build_calls: list[dict] = []
+        self.user_messages: list[dict] = []
+        self.bot_replies: list[dict] = []
+
+    def build_context(self, **kwargs) -> TalkMemoryContext:
+        self.build_calls.append(kwargs)
+        return TalkMemoryContext(
+            working_memory=WorkingMemorySnapshot(
+                summary="alice は最近 旅行 と カメラ の話題に触れがち。",
+                recurring_topics=("旅行", "カメラ"),
+            ),
+            retrieved_memories=(
+                RetrievedMemory(
+                    speaker="user",
+                    text="前にも旅行の続きが気になると言っていた",
+                    channel_id=456,
+                    created_at="2026-03-14T09:00:00+00:00",
+                    reason="topic_overlap",
+                ),
+            ),
+        )
+
+    def record_user_message(self, **kwargs) -> None:
+        self.user_messages.append(kwargs)
+
+    def record_bot_reply(self, **kwargs) -> None:
+        self.bot_replies.append(kwargs)
 
 
 class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
@@ -400,6 +432,32 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.response_mode, "answer")
         self.assertIn("応答モード: answer", request.conversation_transcript)
 
+    async def test_generate_join_injects_talk_memory_for_focus_user(self) -> None:
+        talk_memory = DummyTalkMemory()
+        self.feature.talk_memory = talk_memory
+        channel_id = 456
+        context = deque(
+            [
+                {"author_id": 123, "author_name": "alice", "text": "旅行どうしよう"},
+                {"author_id": 999, "author_name": "seika", "text": "前もその話してたね"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+
+        await self.feature.generate_join(
+            "general",
+            channel_id,
+            context,
+            intent="ack",
+            focus_user_id=123,
+            latest_text="旅行の続き",
+        )
+
+        request = self.conversation_agent.requests[-1]
+        self.assertEqual(request.working_memory_summary, "alice は最近 旅行 と カメラ の話題に触れがち。")
+        self.assertIn("旅行", request.retrieved_memories[0])
+        self.assertEqual(talk_memory.build_calls[-1]["user_id"], 123)
+
     async def test_generate_join_accepts_codex_style_usage_note_without_tokens(self) -> None:
         channel_id = 456
         context = deque(
@@ -455,6 +513,8 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         channel_id = 456
         message = self._build_message(channel_id=channel_id)
         message.content = "<@999> こんにちは"
+        talk_memory = DummyTalkMemory()
+        self.feature.talk_memory = talk_memory
 
         with patch.object(
             self.feature,
@@ -476,6 +536,8 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             "こんにちは",
         )
         self.assertIn(channel_id, self.state.pending_bot_reply_at)
+        self.assertEqual(talk_memory.user_messages[-1]["text"], "こんにちは")
+        self.assertEqual(talk_memory.bot_replies[-1]["text"], "やっほ")
 
     async def test_generate_join_uses_conversation_agent(self) -> None:
         channel_id = 456
@@ -540,6 +602,33 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.response_mode, "social")
         self.assertEqual(request.thread_key, "conversation:456")
         self.assertEqual(request.channel_id, channel_id)
+
+    async def test_generate_direct_reply_injects_talk_memory_for_author(self) -> None:
+        talk_memory = DummyTalkMemory()
+        self.feature.talk_memory = talk_memory
+        channel_id = 456
+        context = deque(
+            [
+                {"author_id": 123, "author_name": "alice", "text": "カメラどうしよう"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+
+        await self.feature.generate_direct_reply(
+            "general",
+            channel_id,
+            context,
+            author_id=123,
+            author_name="alice",
+            prompt_text="前の旅行の続き",
+            intent="ack",
+            response_mode="social",
+        )
+
+        request = self.conversation_agent.requests[-1]
+        self.assertEqual(request.purpose, "direct_mention")
+        self.assertIn("旅行", request.retrieved_memories[0])
+        self.assertEqual(talk_memory.build_calls[-1]["latest_text"], "前の旅行の続き")
 
     async def test_handle_direct_mention_reply_question_prompt_uses_answer_mode(self) -> None:
         channel_id = 456

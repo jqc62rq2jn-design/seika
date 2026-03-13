@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from message_pipeline import MessagePipeline
 from seika_state import create_runtime_state
@@ -20,6 +20,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.link_feature = SimpleNamespace(handle_message=AsyncMock())
         self.dm_codex_handler = AsyncMock()
         self.mention_codex_handler = AsyncMock(return_value=False)
+        self.talk_memory = SimpleNamespace(record_user_message=Mock())
         self.pipeline = MessagePipeline(
             config=self.config,
             state=self.state,
@@ -29,6 +30,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
             link_translation_feature=self.link_feature,  # type: ignore[arg-type]
             dm_codex_handler=self.dm_codex_handler,
             mention_codex_handler=self.mention_codex_handler,
+            talk_memory=self.talk_memory,  # type: ignore[arg-type]
         )
 
     def _build_message(self, *, content: str = "hello world") -> SimpleNamespace:
@@ -138,6 +140,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.join_feature.handle_message.assert_awaited_once_with(message, 456)
         self.assertEqual(self.state.messages_since_join[456], 1)
         self.assertEqual(len(self.state.recent_messages[456]), 1)
+        self.talk_memory.record_user_message.assert_called_once()
 
     async def test_pipeline_skips_join_when_join_feature_paused(self) -> None:
         message = self._build_message(content="普通のメッセージです")
