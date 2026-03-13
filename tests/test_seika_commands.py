@@ -50,7 +50,16 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
                 set_channel_policy=Mock(),
                 clear_channel_policy=Mock(),
             ),
-            usage_tracker=SimpleNamespace(tokens_used_today=lambda: 0),
+            usage_tracker=SimpleNamespace(
+                tokens_used_today=lambda: 0,
+                summarize_window=lambda days: SimpleNamespace(
+                    total_tokens=days * 10,
+                    total_calls=days,
+                    average_tokens_per_day=10.0,
+                    active_days=min(days, 3),
+                    days=days,
+                ),
+            ),
             codex_exec_locks=SimpleNamespace(locked_key_count=AsyncMock(return_value=0)),
             codex_handlers=SimpleNamespace(),
             year_progress_service=SimpleNamespace(started=True),
@@ -232,6 +241,25 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             enabled=False,
         )
         interaction.response.send_message.assert_awaited_once()
+
+    async def test_usage_reports_openai_scope_without_budget_forecast(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+
+        await handler.usage(interaction)
+
+        interaction.response.send_message.assert_awaited_once()
+        sent_text = interaction.response.send_message.await_args.args[0]
+        self.assertIn("openai_usage_7d:", sent_text)
+        self.assertIn("openai_usage_30d:", sent_text)
+        self.assertIn("starter uses codex_exec", sent_text)
+        self.assertNotIn("usage_budget:", sent_text)
+        deps.record_audit.assert_called_once_with(
+            user_id=1,
+            command="/seika usage",
+            result="ok",
+            detail="avg7=10.0 avg30=10.0",
+        )
 
 
 if __name__ == "__main__":

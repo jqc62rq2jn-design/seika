@@ -31,7 +31,8 @@ class ConversationAgentPort(Protocol):
     async def generate_reply(
         self,
         request: ConversationAgentRequest,
-    ) -> ConversationAgentReply: ...
+    ) -> ConversationAgentReply:
+        ...
 
 
 _USAGE_TOKENS_RE = re.compile(r"(?:^|\s)tokens=(\d+)(?:\s|$)")
