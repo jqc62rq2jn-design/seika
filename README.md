@@ -185,6 +185,9 @@ python3 scripts/smoke_public_feeds.py
 - `SEIKA_CODEX_EXEC_TIMEOUT_SECONDS` (default: `300`)
 - `SEIKA_CODEX_EXEC_MAX_PROMPT_CHARS` (default: `1200`)
 - `SEIKA_CODEX_EXEC_MAX_REPLY_CHARS` (default: `1800`, max: `1900`)
+- `SEIKA_DIRECT_MENTION_ENABLED` (`true`/`false`, default: `false`)
+  - `@seika` / bot 返信への特別な強制応答経路を有効にします。
+  - `false` のときは、メンションや返信も通常メッセージとして `join` 側の自然参加判定に流れます。
 - `SEIKA_CODEX_EXEC_PUBLIC` (`true`/`false`, default: `true`)
 - `SEIKA_CODEX_EXEC_THREAD_STATE_PATH` (default: `data/codex_exec_threads.json`)
 - `SEIKA_YEAR_PROGRESS_ENABLED` (`true`/`false`, default: `true`)
