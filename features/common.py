@@ -67,6 +67,13 @@ class BotBehaviorMetricsSummary:
     channels: list[BotBehaviorChannelMetrics]
 
 
+@dataclass(frozen=True)
+class PromptSafeModelText:
+    text: str
+    risk_reason: str | None
+    redacted: bool
+
+
 def utc_now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
 
@@ -82,9 +89,10 @@ def in_target_scope(config: SeikaConfig, message: discord.Message) -> bool:
 
 
 def normalize_text(max_chars: int, message: discord.Message) -> str:
-    if message.content and message.content.strip():
-        return " ".join(message.content.split())[:max_chars]
-    if message.attachments:
+    content = str(getattr(message, "content", "") or "")
+    if content and content.strip():
+        return " ".join(content.split())[:max_chars]
+    if getattr(message, "attachments", None):
         return "[添付ファイル]"
     return ""
 
@@ -104,16 +112,53 @@ def prompt_safe_log_snippet(text: str, *, max_chars: int) -> str:
     )
 
 
+def prompt_safe_model_text(
+    text: str,
+    *,
+    extra_keywords: tuple[str, ...] | list[str] = (),
+    max_chars: int | None = None,
+    redaction_text: str | None = None,
+) -> PromptSafeModelText:
+    normalized = prompt_safe_inline_text(text)
+    risk = prompt_injection_risk_reason(
+        normalized,
+        extra_keywords=extra_keywords,
+    )
+    if risk is not None:
+        safe_text = redaction_text or f"[prompt safety redacted: {risk}]"
+        return PromptSafeModelText(
+            text=safe_text,
+            risk_reason=risk,
+            redacted=True,
+        )
+    if max_chars is not None and max_chars >= 0:
+        normalized = normalized[:max_chars]
+    return PromptSafeModelText(
+        text=normalized,
+        risk_reason=None,
+        redacted=False,
+    )
+
+
 def format_prompt_chat_transcript(
     context: list[dict] | tuple[dict, ...] | object,
     *,
     max_messages: int,
+    extra_keywords: tuple[str, ...] | list[str] = (),
 ) -> str:
     items = list(context) if isinstance(context, (list, tuple)) else list(context)  # type: ignore[arg-type]
     lines: list[str] = []
     for idx, item in enumerate(items[-max(1, max_messages) :], start=1):
-        author_name = prompt_safe_inline_text(str(item.get("author_name", "user") or "user"), max_chars=40)
-        text = prompt_safe_inline_text(str(item.get("text", "") or ""))
+        author_name = prompt_safe_model_text(
+            str(item.get("author_name", "user") or "user"),
+            extra_keywords=extra_keywords,
+            max_chars=40,
+            redaction_text="user",
+        ).text
+        text = prompt_safe_model_text(
+            str(item.get("text", "") or ""),
+            extra_keywords=extra_keywords,
+        ).text
         if not text:
             continue
         lines.append(f"[{idx}] {author_name}: {text}")
