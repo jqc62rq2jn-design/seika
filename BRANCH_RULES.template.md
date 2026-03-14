@@ -66,6 +66,12 @@
   - 例: 群全体のラベルを整理する / 完了コメントを残す / ownership を明示的に解放する
 - 実装中に新しい issue 化候補を見つけた時の扱い:
   - 例: 自分では起票せず、証拠と提案だけを司令塔へ返す
+- daily automation で実装してよい issue 条件:
+  - 例: 自分の `agent:*` ラベルに加えて `auto-fix-ok` が付いた issue だけ
+- daily automation でスキップするラベル:
+  - 例: `manual-review` / `breaking-risk` / `ops-risk` / `security-high` / `feature`
+- daily automation で許可する作業範囲:
+  - 例: 既存 issue の安全な修正とテストまで / 新機能の自動実装は禁止 / 司令塔は triage のみ
 
 ## findings 運用（調査レーン向け）
 - findings の記録先:
