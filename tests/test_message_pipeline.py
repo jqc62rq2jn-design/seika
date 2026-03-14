@@ -14,7 +14,10 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.config = make_config(target_guild_id=123, target_channel_ids={456})
         self.state = create_runtime_state(self.config)
-        self.join_feature = SimpleNamespace(handle_message=AsyncMock())
+        self.join_feature = SimpleNamespace(
+            handle_message=AsyncMock(),
+            is_direct_address=Mock(return_value=False),
+        )
         self.starter_feature = SimpleNamespace(maybe_start=AsyncMock())
         self.x_link_feature = SimpleNamespace(handle_message=AsyncMock())
         self.link_feature = SimpleNamespace(handle_message=AsyncMock())
@@ -41,6 +44,8 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
             created_at=dt.datetime.now(dt.timezone.utc),
             content=content,
             attachments=[],
+            mentions=[],
+            reference=None,
         )
 
     def _build_dm_message(self, *, content: str = "deploy先を見て") -> SimpleNamespace:
@@ -145,6 +150,36 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
 
         self.join_feature.handle_message.assert_not_called()
         self.assertEqual(self.state.messages_since_join[456], 0)
+
+    async def test_pipeline_routes_low_signal_direct_mention_to_join_feature(self) -> None:
+        message = self._build_message(content="？")
+        message.mentions = [SimpleNamespace(id=999)]
+        self.join_feature.is_direct_address.return_value = True
+        self.x_link_feature.handle_message = AsyncMock(return_value=False)
+        self.link_feature.handle_message = AsyncMock(return_value=False)
+
+        await self.pipeline.handle_message(message)
+
+        self.join_feature.handle_message.assert_awaited_once_with(message, 456)
+        self.assertEqual(self.state.messages_since_join[456], 1)
+        self.assertEqual(len(self.state.recent_messages[456]), 1)
+        self.talk_memory.record_user_message.assert_called_once()
+
+    async def test_pipeline_routes_low_signal_reply_to_bot_to_join_feature(self) -> None:
+        message = self._build_message(content="うん")
+        message.reference = SimpleNamespace(
+            resolved=SimpleNamespace(author=SimpleNamespace(id=999))
+        )
+        self.join_feature.is_direct_address.return_value = True
+        self.x_link_feature.handle_message = AsyncMock(return_value=False)
+        self.link_feature.handle_message = AsyncMock(return_value=False)
+
+        await self.pipeline.handle_message(message)
+
+        self.join_feature.handle_message.assert_awaited_once_with(message, 456)
+        self.assertEqual(self.state.messages_since_join[456], 1)
+        self.assertEqual(len(self.state.recent_messages[456]), 1)
+        self.talk_memory.record_user_message.assert_called_once()
 
     async def test_pipeline_routes_normal_message_to_join_feature(self) -> None:
         message = self._build_message(content="今日はいい天気ですね")
