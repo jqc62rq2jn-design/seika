@@ -45,6 +45,8 @@
 
 ## JSON出力仕様（推奨）
 - ルートは複数月保持を前提とし、`months` 配列で月ごとのデータを保持する。
+- 正本の保存先は原則 [`ops/kintai/shift_schedule.json`](/Users/tamakuwa/seika/ops/kintai/shift_schedule.json) とし、シフト表を受け取ったらこのファイルを更新する。
+- 明示的に別ファイル出力を依頼されない限り、確認用・一時用を含めて別名の `.json` を新規作成しない。
 - `months` の各要素は少なくとも `target_month`、`shift_templates`、`entries` を持つ。
 - `target_month` は `YYYY-MM` 形式とする。
 - `shift_templates` には画像から再取得した記号ごとの `start_time` / `end_time` を保存する。
@@ -63,9 +65,9 @@
 2. 日付ごとに `Shoto` セル値を取得する。
 3. ルールに従って「勤務」か「休み」を分類する。
 4. PDF入力の場合は、日付ヘッダ件数と `Shoto` セル件数の一致を確認してから判定する。
-5. 勤務日のみを月単位の `.json` データに整形する。
+5. 勤務日のみを月単位の `.json` データに整形し、原則として [`ops/kintai/shift_schedule.json`](/Users/tamakuwa/seika/ops/kintai/shift_schedule.json) へ反映する。
 6. 既存の `months` 配列がある場合は、同月置換または最古月削除ルールを適用して更新する。
-7. 更新後の `.json` をユーザーに確認してもらう。
+7. 更新後の [`ops/kintai/shift_schedule.json`](/Users/tamakuwa/seika/ops/kintai/shift_schedule.json) をユーザーに確認してもらう。
 
 ## 確認観点
 - アルファベット1文字以外を誤って勤務扱いしていないか。
