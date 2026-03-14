@@ -17,7 +17,6 @@ from conversation_agent import (
     usage_tokens_from_reply,
 )
 from features.common import format_prompt_chat_transcript
-from features.common import bot_suppression_reason
 from features.common import is_low_signal
 from features.common import normalize_text
 from features.common import is_reply_to_user_id
@@ -162,21 +161,9 @@ class JoinFeature:
         return 0.08
 
     def _recent_bot_penalty(self, channel_id: int) -> float:
-        window = self.config.join_recent_bot_penalty_window_seconds
-        if window <= 0:
-            return 0.0
-        elapsed = (utc_now() - self.state.last_bot_activity_at[channel_id]).total_seconds()
-        if elapsed >= window:
-            return 0.0
-        progress = clamp(elapsed / window, 0.0, 1.0)
-        return -0.28 * (1.0 - progress)
+        return 0.0
 
     def _streak_penalty(self, channel_id: int) -> float:
-        gap = self.state.messages_since_join[channel_id] - self.config.join_min_messages
-        if gap <= 0:
-            return -0.14
-        if gap <= 2:
-            return -0.08
         return 0.0
 
     def _quiet_humans_penalty(
@@ -187,24 +174,10 @@ class JoinFeature:
         question_signal: bool,
         velocity_bonus: float,
     ) -> float:
-        if mention or question_signal:
-            return 0.0
-        if unique_authors >= 3 and velocity_bonus >= 0.06:
-            return -0.12
         return 0.0
 
     def _join_block_reason(self, channel_id: int, *, direct_address: bool = False) -> str | None:
-        last = self.state.join_openai_last_activity_at[channel_id]
-        if (
-            not direct_address
-            and (utc_now() - last).total_seconds() < self.config.join_cooldown_seconds
-        ):
-            return "cooldown"
-        return bot_suppression_reason(
-            config=self.config,
-            state=self.state,
-            channel_id=channel_id,
-        )
+        return None
 
     def _conversation_thread_key(self, channel_id: int) -> str:
         return f"conversation:{channel_id}"
@@ -320,13 +293,8 @@ class JoinFeature:
         # When direct mention handling is disabled, direct addresses
         # (mentions / replies to the bot) should still be able to route through
         # the normal join path without waiting for a long lead-in.
-        if (not mention) and self.state.messages_since_join[channel_id] < self.config.join_min_messages:
-            return JoinDecision(**{**empty.__dict__, "reason": "min_messages"})
-
         context = self.state.recent_messages[channel_id]
         unique_authors = {item.get("author_id") for item in context if item.get("author_id") is not None}
-        if (not mention) and len(unique_authors) < 2:
-            return JoinDecision(**{**empty.__dict__, "reason": "single_author"})
         question_signal = self._has_question_signal(message, context)
         velocity_bonus = self._conversation_velocity_bonus(context)
         breakdown = {

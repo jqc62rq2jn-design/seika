@@ -142,13 +142,7 @@ class StarterFeature:
         return min_p + (max_p - min_p) * progress
 
     def _human_active_suppressed(self, channel_id: int, *, now: dt.datetime) -> bool:
-        window = self.config.starter_human_active_suppress_seconds
-        if window <= 0:
-            return False
-        last_human = self.state.last_human_message_at.get(channel_id)
-        if last_human is None:
-            return False
-        return (now - last_human).total_seconds() < window
+        return False
 
     def _weighted_choice(self, weights: dict[str, float], fallback: str) -> str:
         total = sum(max(0.0, w) for w in weights.values())

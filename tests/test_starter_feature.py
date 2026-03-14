@@ -198,17 +198,18 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
             dt.datetime.min.replace(tzinfo=dt.timezone.utc),
         )
 
-    async def test_maybe_start_suppressed_when_human_recently_active(self) -> None:
+    async def test_maybe_start_ignores_recent_human_activity(self) -> None:
         channel_id = 456
         now = dt.datetime.now(dt.timezone.utc)
         self.config = replace(self.config, starter_human_active_suppress_seconds=300)
         self.feature.config = self.config
         self.state.last_human_message_at[channel_id] = now - dt.timedelta(seconds=120)
 
-        sent = await self.feature.maybe_start(channel_id)
+        with patch("features.starter_feature.random.random", return_value=0.0):
+            sent = await self.feature.maybe_start(channel_id)
 
-        self.assertFalse(sent)
-        self.channel.send.assert_not_awaited()
+        self.assertTrue(sent)
+        self.channel.send.assert_awaited_once_with("starter text")
 
     async def test_maybe_start_cancels_after_delay_recheck(self) -> None:
         channel_id = 456
@@ -248,7 +249,7 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         generate_starter.assert_not_called()
         self.channel.send.assert_not_awaited()
 
-    async def test_maybe_start_suppressed_when_bot_recent_ratio_too_high(self) -> None:
+    async def test_maybe_start_ignores_bot_recent_ratio_limit(self) -> None:
         channel_id = 456
         now = dt.datetime.now(dt.timezone.utc)
         self.config = replace(
@@ -267,8 +268,8 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         with patch("features.starter_feature.random.random", return_value=0.0):
             sent = await self.feature.maybe_start(channel_id)
 
-        self.assertFalse(sent)
-        self.channel.send.assert_not_awaited()
+        self.assertTrue(sent)
+        self.channel.send.assert_awaited_once_with("starter text")
 
     async def test_maybe_start_ignores_other_channel_generation_lock(self) -> None:
         channel_id = 456
