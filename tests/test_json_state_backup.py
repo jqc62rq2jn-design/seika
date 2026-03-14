@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from json_state_backup import backup_corrupt_json_file
+from json_state_backup import backup_corrupt_json_file, load_json_dict_with_backup
 
 
 class _FrozenDateTime(dt.datetime):
@@ -35,3 +35,39 @@ class JsonStateBackupTests(unittest.TestCase):
         self.assertNotEqual(backup1.name, backup2.name)
         self.assertTrue(backup1.name.startswith("state.json.broken.20260306T120000.123456Z"))
         self.assertTrue(backup2.name.startswith("state.json.broken.20260306T120000.123456Z"))
+
+    def test_load_json_dict_with_backup_moves_corrupted_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "state.json"
+            path.write_text("{broken", encoding="utf-8")
+
+            with self.assertLogs(level="WARNING") as logs:
+                loaded = load_json_dict_with_backup(
+                    path,
+                    default_factory=lambda: {"fallback": True},
+                )
+
+            self.assertEqual(loaded, {"fallback": True})
+            self.assertFalse(path.exists())
+            backups = list(Path(tmp_dir).glob("state.json.broken.*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), "{broken")
+            self.assertIn("state ファイルが壊れていたため", "\n".join(logs.output))
+
+    def test_load_json_dict_with_backup_moves_invalid_root_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "state.json"
+            path.write_text("[]", encoding="utf-8")
+
+            with self.assertLogs(level="WARNING") as logs:
+                loaded = load_json_dict_with_backup(
+                    path,
+                    default_factory=lambda: {"fallback": True},
+                )
+
+            self.assertEqual(loaded, {"fallback": True})
+            self.assertFalse(path.exists())
+            backups = list(Path(tmp_dir).glob("state.json.broken.*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), "[]")
+            self.assertIn("state ファイルのJSONルートが不正なため", "\n".join(logs.output))
