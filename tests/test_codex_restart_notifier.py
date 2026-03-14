@@ -123,6 +123,46 @@ class CodexRestartNotifierTests(unittest.IsolatedAsyncioTestCase):
             saved = json.loads(notice_path.read_text(encoding="utf-8"))
             self.assertIn("req3", saved)
 
+    async def test_notify_pending_restarts_backs_up_corrupted_notice_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            notice_path = Path(tmpdir) / "notices.json"
+            notice_path.write_text("{broken", encoding="utf-8")
+            notifier = CodexRestartNotifier(str(notice_path))
+
+            with self.assertLogs("codex_restart_notifier", level="WARNING") as logs:
+                await notifier.notify_pending_restarts(
+                    client=_FakeClient(),
+                    logger=_FakeLogger(),
+                    instance_role="active",
+                    is_leader=True,
+                )
+
+            self.assertEqual(json.loads(notice_path.read_text(encoding="utf-8")), {})
+            backups = list(Path(tmpdir).glob("notices.json.broken.*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), "{broken")
+            self.assertIn("corrupted notice moved", "\n".join(logs.output))
+
+    async def test_notify_pending_restarts_backs_up_invalid_root_notice_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            notice_path = Path(tmpdir) / "notices.json"
+            notice_path.write_text("[]", encoding="utf-8")
+            notifier = CodexRestartNotifier(str(notice_path))
+
+            with self.assertLogs("codex_restart_notifier", level="WARNING") as logs:
+                await notifier.notify_pending_restarts(
+                    client=_FakeClient(),
+                    logger=_FakeLogger(),
+                    instance_role="active",
+                    is_leader=True,
+                )
+
+            self.assertEqual(json.loads(notice_path.read_text(encoding="utf-8")), {})
+            backups = list(Path(tmpdir).glob("notices.json.broken.*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), "[]")
+            self.assertIn("invalid notice root moved", "\n".join(logs.output))
+
 
 if __name__ == "__main__":
     unittest.main()

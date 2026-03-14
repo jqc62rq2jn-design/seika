@@ -12,6 +12,7 @@ from conversation_agent import (
     ConversationAgentPort,
     ConversationAgentReply,
     ConversationAgentRequest,
+    usage_tokens_from_reply,
 )
 from features.common import format_prompt_chat_transcript
 from features.common import openai_call_block_reason
@@ -677,6 +678,7 @@ class StarterFeature:
             try:
                 starter_text = ""
                 selected_reply: ConversationAgentReply | None = None
+                used_tokens_total = 0
                 for attempt in range(1, self.config.starter_generation_attempts + 1):
                     candidate_reply = await self.generate_starter(
                         getattr(channel, "name", "unknown"),
@@ -687,6 +689,7 @@ class StarterFeature:
                         starter_mode=starter_mode,
                         intent=intent,
                     )
+                    used_tokens_total += usage_tokens_from_reply(candidate_reply)
                     candidate_text = (candidate_reply.text or "").strip()
                     if not candidate_text:
                         self.logger.info(
@@ -728,6 +731,8 @@ class StarterFeature:
                         delay_seconds=delay_seconds,
                         phase="send",
                     )
+                    if used_tokens_total > 0:
+                        self.usage_tracker.add_tokens(used_tokens_total)
                     return False
 
                 safe_starter_text = sanitize_generated_chat_text(starter_text, max_chars=300)
@@ -743,8 +748,12 @@ class StarterFeature:
                         delay_seconds=delay_seconds,
                         phase="send",
                     )
+                    if used_tokens_total > 0:
+                        self.usage_tracker.add_tokens(used_tokens_total)
                     return False
                 await channel.send(safe_starter_text)
+                if used_tokens_total > 0:
+                    self.usage_tracker.add_tokens(used_tokens_total)
                 now_sent = utc_now()
                 self.state.last_bot_activity_at[channel_id] = now_sent
                 self.state.starter_openai_last_activity_at[channel_id] = now_sent
