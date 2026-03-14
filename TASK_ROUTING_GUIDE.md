@@ -92,6 +92,9 @@
 - 未ラベル issue は `fix-proposal-*` の担当対象に含めない。関連しそうに見えても、自分の `agent:fix-proposal-*` ラベルが無い限り着手しない
 - 未ラベル issue を見つけた時は、実装・調査・レビューを始めず、司令塔またはユーザーへ「ラベル付与待ち」として返す
 - 全件確認の結果、blocked、他レーンへ戻すべきもの、後続待ちのものがあっても、1件だけ進めて残りを放置せず、対象 issue 群全体の状態を整理して報告する
+- `fix-proposal-*` がコード変更を伴う実装に着手した時は、その task を原則として `commit + push + PR作成 + masterマージ` まで完了させる
+- 明示指示がない限り、`fix-proposal-*` は実装だけして未マージのまま止めない
+- 再起動やデプロイは `fix-proposal-*` の完了条件に含めず、必要なら司令塔へ返す
 - 明示指示がない限り、`fix-proposal-*` 側から未担当 issue を広く自動 claim しにいかない
 
 ## check-existing の findings 運用
@@ -152,6 +155,7 @@
 - 基本の ownership 付与は司令塔が行う。fix レーン側は、明示指示がない限り自分で未担当 issue を claim しにいかない
 - `fix-proposal-*` が着手指示を受けた時は、その時点で open かつ自分の `agent:fix-proposal-*` ラベルが付いた issue を全件確認し、明示的に除外されたものを除いてまとめて担当する
 - 1件だけ着手して他の自ラベル issue を見ない、という運用にしない。各実装サイクルで、自分の担当 issue 群全体について「対応する / blocked / handoff / 完了」を整理する
+- `fix-proposal-*` が実装を始めた issue 群は、原則としてそのレーン自身が `commit + push + PR作成 + masterマージ` まで進める
 - `fix-proposal-*` は、ラベルの無い issue を担当対象として扱わない。司令塔から雑に依頼が来ても、自分の `agent:fix-proposal-*` ラベルが付いていない issue は未着手のまま司令塔へ戻す
 - ownership は排他的に扱う。1つの issue に同時に複数の `agent:fix-proposal-*` ラベルを載せない
 - あるレーンが関連 issue 群を担当すると判断したら、実装に入る前に候補群の全 issue を最新状態で確認し、他の `agent:fix-proposal-*` ラベルが1つでも無い issue にだけ自分の `agent:fix-proposal-*` ラベルを付ける
