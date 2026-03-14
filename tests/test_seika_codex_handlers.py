@@ -20,6 +20,7 @@ class _FakeChannel:
     def __init__(self, channel_id: int) -> None:
         self.id = channel_id
         self.send = AsyncMock()
+        self.fetch_message = AsyncMock()
 
     def typing(self) -> _TypingContext:
         return _TypingContext()
@@ -236,6 +237,31 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(handled)
         deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
         deps.enqueue_codex_job.assert_awaited_once()
+
+    async def test_handle_mention_message_accepts_unresolved_reply_to_bot(self) -> None:
+        handler, deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=True,
+                job_id="job793",
+                status="queued",
+            ),
+            is_operator=lambda _user_id: False,
+            allow_talk_direct_mention=lambda _message: True,
+        )
+        message = _FakeMessage(author_id=10, channel_id=20, content="これどうしたらいい？")
+        message.reference = SimpleNamespace(resolved=None, message_id=55)
+        message.channel.fetch_message = AsyncMock(
+            return_value=SimpleNamespace(author=SimpleNamespace(id=9999))
+        )
+
+        handled = await handler.handle_mention_message(message)  # type: ignore[arg-type]
+
+        self.assertTrue(handled)
+        message.channel.fetch_message.assert_awaited_once_with(55)
+        deps.join_feature.handle_direct_mention_reply.assert_awaited_once_with(
+            message,
+            prompt_text="これどうしたらいい？",
+        )
 
 
 if __name__ == "__main__":
