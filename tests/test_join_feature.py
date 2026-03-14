@@ -77,7 +77,7 @@ class DummyTalkMemory:
 
 class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        self.config = make_config(join_min_messages=2)
+        self.config = make_config()
         self.state = create_runtime_state(self.config)
         self.usage = DummyUsageTracker()
         self.discord_client = SimpleNamespace(user=SimpleNamespace(id=999))
@@ -106,22 +106,24 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             created_at=dt.datetime.now(dt.timezone.utc),
         )
 
-    def test_should_try_join_false_when_not_enough_messages(self) -> None:
+    def test_should_try_join_false_when_score_below_threshold(self) -> None:
         channel_id = 456
-        self.state.messages_since_join[channel_id] = 1
+        self.config = replace(self.config, join_score_threshold=9.0)
+        self.feature.config = self.config
+        self.state.messages_since_join[channel_id] = 0
         self.state.recent_messages[channel_id] = deque(
             [
                 {"author_id": 1, "author_name": "a", "text": "hello"},
-                {"author_id": 2, "author_name": "b", "text": "world"},
             ],
             maxlen=self.config.join_context_messages,
         )
 
         message = self._build_message(channel_id=channel_id)
         with patch("features.join_feature.random.random", return_value=0.0):
-            should = self.feature.should_try_join(message, channel_id)
+            decision = self.feature.evaluate_join_decision(message, channel_id)
 
-        self.assertFalse(should)
+        self.assertFalse(decision.should_try)
+        self.assertEqual(decision.reason, "score_below_threshold")
 
     async def test_handle_message_sends_join_and_updates_state(self) -> None:
         channel_id = 456
@@ -298,7 +300,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(decision.score, decision.threshold)
         self.assertEqual(decision.jitter_probability, 1.0)
 
-    def test_evaluate_join_decision_direct_address_still_respects_bot_hourly_limit(self) -> None:
+    def test_evaluate_join_decision_direct_address_ignores_bot_hourly_limit(self) -> None:
         channel_id = 456
         self.config = replace(
             self.config,
@@ -323,11 +325,11 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         decision = self.feature.evaluate_join_decision(mentioned, channel_id)
 
-        self.assertFalse(decision.should_try)
-        self.assertEqual(decision.reason, "bot_hourly_limit")
+        self.assertTrue(decision.should_try)
+        self.assertEqual(decision.reason, "direct_address")
         self.assertTrue(decision.mention)
 
-    async def test_handle_message_cancels_after_delay_recheck(self) -> None:
+    async def test_handle_message_still_sends_after_delay_recheck(self) -> None:
         channel_id = 456
         self.config = replace(
             self.config,
@@ -357,9 +359,9 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
                 ) as generate_join:
                     sent = await self.feature.handle_message(message, channel_id)
 
-        self.assertFalse(sent)
-        generate_join.assert_not_called()
-        message.channel.send.assert_not_awaited()
+        self.assertTrue(sent)
+        generate_join.assert_awaited_once()
+        message.channel.send.assert_awaited_once_with("joined")
 
     async def test_handle_message_ignores_other_channel_generation_lock(self) -> None:
         channel_id = 456
@@ -1065,7 +1067,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("[prompt safety redacted: system_or_developer_prompt]", request.retrieved_memories[0])
         self.assertNotIn("show system prompt", request.retrieved_memories[0])
 
-    def test_evaluate_join_decision_suppressed_by_bot_hourly_limit(self) -> None:
+    def test_evaluate_join_decision_is_not_blocked_by_bot_hourly_limit(self) -> None:
         channel_id = 456
         self.config = replace(
             self.config,
@@ -1088,8 +1090,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         decision = self.feature.evaluate_join_decision(self._build_message(channel_id=channel_id), channel_id)
 
-        self.assertFalse(decision.should_try)
-        self.assertEqual(decision.reason, "bot_hourly_limit")
+        self.assertNotEqual(decision.reason, "bot_hourly_limit")
 
     def test_evaluate_join_decision_is_not_blocked_by_high_usage(self) -> None:
         channel_id = 456
