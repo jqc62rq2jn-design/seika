@@ -20,7 +20,7 @@ from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
 from feed_sync import split_startup_sync_items
-from json_state_backup import backup_corrupt_json_file
+from json_state_backup import load_json_dict_with_backup
 
 try:
     import discord
@@ -280,18 +280,14 @@ class JsonStateStore:
     def _load(self) -> dict[str, Any]:
         if not self.path.exists():
             return self._default_state()
-        try:
-            loaded = json.loads(self.path.read_text(encoding="utf-8"))
-            if not isinstance(loaded, dict):
-                return self._default_state()
-            loaded.setdefault("bootstrapped", False)
-            loaded.setdefault("latest_seen_id", None)
-            loaded.setdefault("notified_ids", [])
-            return loaded
-        except json.JSONDecodeError:
-            backup = backup_corrupt_json_file(self.path)
-            logging.warning("state ファイルが壊れていたため %s に退避しました。", backup)
-            return self._default_state()
+        loaded = load_json_dict_with_backup(
+            self.path,
+            default_factory=self._default_state,
+        )
+        loaded.setdefault("bootstrapped", False)
+        loaded.setdefault("latest_seen_id", None)
+        loaded.setdefault("notified_ids", [])
+        return loaded
 
     def is_bootstrapped(self) -> bool:
         return bool(self.state.get("bootstrapped"))
