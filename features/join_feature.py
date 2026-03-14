@@ -101,6 +101,9 @@ class JoinFeature:
             return True
         return False
 
+    def is_direct_address(self, message: discord.Message) -> bool:
+        return self._is_mentioned(message)
+
     def _last_context_text(self, context: deque[dict]) -> str:
         for item in reversed(context):
             text = str(item.get("text", "") or "").strip()
