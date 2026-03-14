@@ -211,11 +211,8 @@ class TalkMemoryStore:
         raw_items = list(bucket.get("raw_memory", []))
         raw_items.append(asdict(entry))
         bucket["raw_memory"] = raw_items[-self.max_raw_entries_per_user :]
-        bucket["working_memory"] = self._build_working_memory_bucket(
-            bucket["raw_memory"],
-            display_name=str(bucket.get("display_name", "") or ""),
-        )
         users[str(user_id)] = bucket
+        payload["version"] = 2
         payload["users"] = users
         payload["updated_at"] = self._isoformat(dt.datetime.now(dt.timezone.utc))
         self._save_payload(payload)
@@ -326,19 +323,6 @@ class TalkMemoryStore:
         ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
         return [token for token, _score in ranked[:4]]
 
-    def _working_memory_from_bucket(self, bucket: Mapping[str, Any]) -> WorkingMemorySnapshot:
-        working = bucket.get("working_memory")
-        if not isinstance(working, Mapping):
-            return WorkingMemorySnapshot()
-        topics = working.get("recurring_topics")
-        recurring_topics = tuple(str(item) for item in topics if str(item).strip()) if isinstance(topics, list) else ()
-        return WorkingMemorySnapshot(
-            summary=str(working.get("summary", "") or ""),
-            recurring_topics=recurring_topics,
-            last_user_message_at=str(working.get("last_user_message_at", "") or ""),
-            last_bot_reply_at=str(working.get("last_bot_reply_at", "") or ""),
-        )
-
     def _raw_entries_from_bucket(self, bucket: Mapping[str, Any]) -> tuple[RawMemoryEntry, ...]:
         raw_memory = bucket.get("raw_memory")
         if not isinstance(raw_memory, list):
@@ -361,12 +345,12 @@ class TalkMemoryStore:
         normalized_guild_id = int(guild_id or 0)
         scoped_entries: list[RawMemoryEntry] = []
         for entry in raw_entries:
-            if normalized_scope_key:
-                if entry.scope_key != normalized_scope_key:
-                    continue
             if entry.channel_id != channel_id:
                 continue
-            if normalized_guild_id > 0 and entry.guild_id != normalized_guild_id:
+            if entry.scope_key:
+                if normalized_scope_key and entry.scope_key != normalized_scope_key:
+                    continue
+            if normalized_guild_id > 0 and entry.guild_id not in {0, normalized_guild_id}:
                 continue
             scoped_entries.append(entry)
         return tuple(scoped_entries)
@@ -394,21 +378,12 @@ class TalkMemoryStore:
         raw_memory = raw.get("raw_memory")
         if isinstance(raw_memory, list):
             bucket["raw_memory"] = [dict(item) for item in raw_memory if isinstance(item, Mapping)]
-        working_memory = raw.get("working_memory")
-        if isinstance(working_memory, Mapping):
-            bucket["working_memory"] = dict(working_memory)
         return bucket
 
     def _default_user_bucket(self) -> dict[str, Any]:
         return {
             "display_name": "",
             "raw_memory": [],
-            "working_memory": {
-                "summary": "",
-                "recurring_topics": [],
-                "last_user_message_at": "",
-                "last_bot_reply_at": "",
-            },
         }
 
     def _default_payload(self) -> dict[str, Any]:
