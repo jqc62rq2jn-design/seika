@@ -102,6 +102,9 @@ class JoinFeature:
             return True
         return False
 
+    def is_direct_address(self, message: discord.Message) -> bool:
+        return self._is_mentioned(message)
+
     def _last_context_text(self, context: deque[dict]) -> str:
         for item in reversed(context):
             text = str(item.get("text", "") or "").strip()
@@ -190,9 +193,12 @@ class JoinFeature:
             return -0.12
         return 0.0
 
-    def _join_block_reason(self, channel_id: int) -> str | None:
+    def _join_block_reason(self, channel_id: int, *, direct_address: bool = False) -> str | None:
         last = self.state.join_openai_last_activity_at[channel_id]
-        if (utc_now() - last).total_seconds() < self.config.join_cooldown_seconds:
+        if (
+            not direct_address
+            and (utc_now() - last).total_seconds() < self.config.join_cooldown_seconds
+        ):
             return "cooldown"
         return bot_suppression_reason(
             config=self.config,
@@ -307,10 +313,10 @@ class JoinFeature:
             mention=False,
             breakdown={},
         )
-        block_reason = self._join_block_reason(channel_id)
-        if block_reason is not None:
-            return JoinDecision(**{**empty.__dict__, "reason": block_reason})
         mention = self._is_mentioned(message)
+        block_reason = self._join_block_reason(channel_id, direct_address=mention)
+        if block_reason is not None:
+            return JoinDecision(**{**empty.__dict__, "reason": block_reason, "mention": mention})
         # When direct mention handling is disabled, direct addresses
         # (mentions / replies to the bot) should still be able to route through
         # the normal join path without waiting for a long lead-in.
@@ -348,6 +354,17 @@ class JoinFeature:
             threshold=threshold,
             mention=mention,
         )
+
+        if mention:
+            return JoinDecision(
+                should_try=True,
+                reason="direct_address",
+                score=score,
+                threshold=threshold,
+                jitter_probability=1.0,
+                mention=True,
+                breakdown=breakdown,
+            )
 
         if score < threshold:
             return JoinDecision(

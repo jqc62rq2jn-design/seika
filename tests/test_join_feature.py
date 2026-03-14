@@ -238,6 +238,95 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(decision.reason, "min_messages")
         self.assertTrue(decision.mention)
 
+    def test_evaluate_join_decision_mention_bypasses_cooldown_score_and_jitter(self) -> None:
+        channel_id = 456
+        self.config = replace(
+            self.config,
+            join_cooldown_seconds=3600,
+            join_score_threshold=9.0,
+        )
+        self.feature.config = self.config
+        self.state.messages_since_join[channel_id] = 0
+        self.state.join_openai_last_activity_at[channel_id] = dt.datetime.now(dt.timezone.utc)
+        self.state.recent_messages[channel_id] = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "seika いる？"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        mentioned = self._build_message(channel_id=channel_id)
+        mentioned.mentions = [SimpleNamespace(id=999)]
+        mentioned.content = "seika これ見て"
+
+        with patch("features.join_feature.random.random", return_value=0.99):
+            decision = self.feature.evaluate_join_decision(mentioned, channel_id)
+
+        self.assertTrue(decision.should_try)
+        self.assertEqual(decision.reason, "direct_address")
+        self.assertTrue(decision.mention)
+        self.assertLess(decision.score, decision.threshold)
+        self.assertEqual(decision.jitter_probability, 1.0)
+
+    def test_evaluate_join_decision_reply_to_bot_bypasses_cooldown_score_and_jitter(self) -> None:
+        channel_id = 456
+        self.config = replace(
+            self.config,
+            join_cooldown_seconds=3600,
+            join_score_threshold=9.0,
+        )
+        self.feature.config = self.config
+        self.state.messages_since_join[channel_id] = 0
+        self.state.join_openai_last_activity_at[channel_id] = dt.datetime.now(dt.timezone.utc)
+        self.state.recent_messages[channel_id] = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "前の続きなんだけど"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        reply = self._build_message(channel_id=channel_id)
+        reply.content = "それでどうしたらいい？"
+        reply.reference = SimpleNamespace(
+            resolved=SimpleNamespace(author=SimpleNamespace(id=999))
+        )
+
+        with patch("features.join_feature.random.random", return_value=0.99):
+            decision = self.feature.evaluate_join_decision(reply, channel_id)
+
+        self.assertTrue(decision.should_try)
+        self.assertEqual(decision.reason, "direct_address")
+        self.assertTrue(decision.mention)
+        self.assertLess(decision.score, decision.threshold)
+        self.assertEqual(decision.jitter_probability, 1.0)
+
+    def test_evaluate_join_decision_direct_address_still_respects_bot_hourly_limit(self) -> None:
+        channel_id = 456
+        self.config = replace(
+            self.config,
+            join_cooldown_seconds=3600,
+            join_score_threshold=9.0,
+            bot_max_messages_per_hour_per_channel=1,
+        )
+        self.feature.config = self.config
+        self.state.messages_since_join[channel_id] = 0
+        self.state.join_openai_last_activity_at[channel_id] = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.timezone.utc)
+        self.state.recent_messages[channel_id] = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "seika いる？", "created_at": now},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        self.state.bot_message_timestamps[channel_id].append(now - dt.timedelta(minutes=10))
+        mentioned = self._build_message(channel_id=channel_id)
+        mentioned.mentions = [SimpleNamespace(id=999)]
+        mentioned.content = "seika これ見て"
+
+        decision = self.feature.evaluate_join_decision(mentioned, channel_id)
+
+        self.assertFalse(decision.should_try)
+        self.assertEqual(decision.reason, "bot_hourly_limit")
+        self.assertTrue(decision.mention)
+
     async def test_handle_message_cancels_after_delay_recheck(self) -> None:
         channel_id = 456
         self.config = replace(
