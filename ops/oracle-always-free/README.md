@@ -77,6 +77,8 @@ codex login status
 ./ops/oracle-always-free/prepare_x_login.sh
 ```
 
+必要な再起動は Discord の運用者アカウントから `/seika restart` を使ってください。
+
 7. systemd 登録と起動（今後の標準）
 
 ```bash
@@ -100,6 +102,8 @@ hardening の崩れをその場で確認できます。
 ./ops/oracle-always-free/acceptance_tests.sh
 journalctl -u seika -f
 ```
+
+`acceptance_tests.sh` は通常、`/seika restart` 実行後の健全性確認用です。
 
 単一構成の確認例:
 

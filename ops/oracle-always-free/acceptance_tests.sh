@@ -4,10 +4,16 @@ set -euo pipefail
 SERVICE_NAME="${1:-seika}"
 APP_DIR="${2:-/home/ubuntu/seika}"
 RUN_CRASH_TEST="${RUN_CRASH_TEST:-0}"
+RUN_DIRECT_SYSTEMCTL_RESTART="${RUN_DIRECT_SYSTEMCTL_RESTART:-0}"
 
-echo "[1/4] restart service"
-sudo systemctl restart "${SERVICE_NAME}"
-sleep 5
+if [[ "${RUN_DIRECT_SYSTEMCTL_RESTART}" == "1" ]]; then
+  echo "[1/4] direct systemctl restart (unsafe-path validation)"
+  sudo systemctl restart "${SERVICE_NAME}"
+  sleep 5
+else
+  echo "[1/4] verify service is active"
+  echo "  Note: standard operations should trigger '/seika restart' from Discord first."
+fi
 sudo systemctl is-active --quiet "${SERVICE_NAME}"
 echo "  OK: ${SERVICE_NAME} is active"
 
@@ -39,6 +45,7 @@ fi
 
 echo "Acceptance checks passed."
 echo "Manual checks:"
+echo "  - Standard restart path uses '/seika restart' (Discord operator command)"
 echo "  - Discord online status"
 echo "  - x_feed notifications"
 echo "  - Budget alert delivery"
