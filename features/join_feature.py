@@ -20,6 +20,7 @@ from features.common import format_prompt_chat_transcript
 from features.common import bot_suppression_reason
 from features.common import is_low_signal
 from features.common import normalize_text
+from features.common import is_reply_to_user_id
 from features.common import prompt_injection_risk_reason
 from features.common import prompt_safe_log_snippet
 from features.common import prompt_safe_model_text
@@ -1205,6 +1206,8 @@ class JoinFeature:
         return reply.text, usage_tokens_from_reply(reply)
 
     async def handle_message(self, message: discord.Message, channel_id: int) -> bool:
+        me = getattr(self.discord_client, "user", None)
+        await is_reply_to_user_id(message, user_id=getattr(me, "id", None))
         jitter_roll = random.random()
         decision = self.evaluate_join_decision(message, channel_id, jitter_roll=jitter_roll)
         if not decision.should_try:
