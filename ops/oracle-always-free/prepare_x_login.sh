@@ -19,4 +19,5 @@ echo "Starting x_feed login preparation. Browser interaction is required."
 "${PYTHON_BIN}" "${APP_DIR}/x_feed.py" --prepare-login
 
 echo "Login session saved."
-echo "Next: sudo systemctl restart seika"
+echo "Next: trigger '/seika restart' from the Discord operator account."
+echo "After restart completes, verify with: sudo systemctl status seika --no-pager"
