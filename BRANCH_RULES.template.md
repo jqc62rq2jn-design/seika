@@ -78,6 +78,8 @@
   - 例: `full-audit` / `high-signal-audit` / `bug-hunt`
 - findings の種別:
   - 例: `bug` / `risk` / `security` / `proposal` / `design` / `test-gap`
+- 削除提案の扱い:
+  - 例: 未使用機能 / dead code / 未参照ファイル / 置き換え済み資産の削除候補も確認してよいが、`proposal` または `design` として記録し、破壊的変更になりうるため証拠を強めに残す
 - 1回の sweep の完了条件:
   - 例: 6分類を一通り確認し、見つかった findings を種別を問わず全部記録してから完了とする
 - distinct finding の単位:
@@ -89,7 +91,7 @@
 - findings 1件ごとの必須項目:
   - 例: `Audit mode` / `Type` / `Title` / `Fingerprint` / `Impact` / `Evidence` / `Suggested next owner` / `Related existing issues` / `Files reviewed` / `Unreviewed areas`
 - 必ず見る観点:
-  - 例: entrypoint / config / state / lock / queue / error handling / external integration / observability / tests / docs / ops / security
+  - 例: entrypoint / config / state / lock / queue / error handling / external integration / observability / tests / docs / ops / unused or dead code / security
 - 見切れなかった範囲の扱い:
   - 例: `Unreviewed areas` に残す / 次レーンへ handoff する
 - findings が無かった分類の扱い:
