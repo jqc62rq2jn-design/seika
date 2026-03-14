@@ -411,7 +411,6 @@ def is_shift_schedule_current_for_run_date(
         return False, "months が 3 か月を超えています。"
 
     months_by_target: dict[str, Mapping[str, object]] = {}
-    max_offset = 0
     for month in months:
         target_month = parse_target_month(month.get("target_month"))
         if target_month is None:
@@ -420,28 +419,9 @@ def is_shift_schedule_current_for_run_date(
             return False, f"target_month={target_month} が重複しています。"
         months_by_target[target_month] = month
 
-        shift_templates = month.get("shift_templates")
-        if isinstance(shift_templates, Mapping):
-            for template in shift_templates.values():
-                if isinstance(template, Mapping):
-                    max_offset = max(max_offset, derive_effective_apply_offset_days(template))
-
-    required_months = {
-        run_date.strftime("%Y-%m"),
-        add_months_to_target_month(run_date.strftime("%Y-%m"), 1),
-    }
-    for offset in range(1, max_offset + 1):
-        required_months.add((run_date - dt.timedelta(days=offset)).strftime("%Y-%m"))
-
-    missing_months = sorted(required_months - months_by_target.keys())
-    if missing_months:
-        return (
-            False,
-            "最新シフト未反映です。"
-            f" run_date={run_date.isoformat()} required={sorted(required_months)} available={sorted(months_by_target)} missing={missing_months}",
-        )
-
-    for target_month in sorted(required_months):
+    # Auto-run should depend on whether the schedule can identify the work date
+    # for the specific run date, not on whether future months are already loaded.
+    for target_month in sorted(months_by_target):
         reason = _validate_shift_schedule_month(months_by_target[target_month], target_month=target_month)
         if reason:
             return False, reason
@@ -659,7 +639,7 @@ def resolve_kintai_preflight(
         return KintaiPreflightDecision(
             skipped=True,
             reason=(
-                "最新シフト未反映のため自動処理を停止しました。"
+                "シフトJSONが自動実行要件を満たしていないため停止しました。"
                 f" {current_reason} run_date={run_date.isoformat()}"
             ),
             run_date=run_date,
