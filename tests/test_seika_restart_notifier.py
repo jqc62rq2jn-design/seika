@@ -135,6 +135,48 @@ class SeikaRestartNotifierTests(unittest.IsolatedAsyncioTestCase):
             saved = json.loads(notice_path.read_text(encoding="utf-8"))
             self.assertIn("req-keep", saved)
 
+    async def test_notify_pending_backs_up_corrupted_notice_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            notice_path = Path(tmpdir) / "restart_notices.json"
+            notice_path.write_text("{broken", encoding="utf-8")
+            style_path = Path(tmpdir) / "AGENTS.md"
+            style_path.write_text("", encoding="utf-8")
+            notifier = SeikaRestartNotifier(
+                notice_path=str(notice_path),
+                style_path=str(style_path),
+                service_name="seika",
+            )
+
+            with self.assertLogs("seika_restart_notifier", level="WARNING") as logs:
+                await notifier.notify_pending(client=_FakeClient(), logger=_FakeLogger())
+
+            self.assertEqual(json.loads(notice_path.read_text(encoding="utf-8")), {})
+            backups = list(Path(tmpdir).glob("restart_notices.json.broken.*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), "{broken")
+            self.assertIn("corrupted notice moved", "\n".join(logs.output))
+
+    async def test_notify_pending_backs_up_invalid_root_notice_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            notice_path = Path(tmpdir) / "restart_notices.json"
+            notice_path.write_text("[]", encoding="utf-8")
+            style_path = Path(tmpdir) / "AGENTS.md"
+            style_path.write_text("", encoding="utf-8")
+            notifier = SeikaRestartNotifier(
+                notice_path=str(notice_path),
+                style_path=str(style_path),
+                service_name="seika",
+            )
+
+            with self.assertLogs("seika_restart_notifier", level="WARNING") as logs:
+                await notifier.notify_pending(client=_FakeClient(), logger=_FakeLogger())
+
+            self.assertEqual(json.loads(notice_path.read_text(encoding="utf-8")), {})
+            backups = list(Path(tmpdir).glob("restart_notices.json.broken.*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), "[]")
+            self.assertIn("invalid notice root moved", "\n".join(logs.output))
+
 
 if __name__ == "__main__":
     unittest.main()
