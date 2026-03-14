@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -58,7 +59,8 @@ class TalkMemoryStoreTests(unittest.TestCase):
             payload = store._load_payload()
             user_bucket = payload["users"]["123"]
             self.assertEqual(len(user_bucket["raw_memory"]), 3)
-            self.assertIn("旅行", user_bucket["working_memory"]["summary"])
+            self.assertNotIn("working_memory", user_bucket)
+            self.assertIn("旅行", context.working_memory.summary)
             self.assertTrue(context.retrieved_memories)
             self.assertLessEqual(len(context.retrieved_memories), store.max_retrieved_entries)
             self.assertIn("旅行", " ".join(context.retrieved_prompt_lines()))
@@ -114,7 +116,55 @@ class TalkMemoryStoreTests(unittest.TestCase):
             prompt_lines = " ".join(context.retrieved_prompt_lines())
             self.assertIn("福岡", prompt_lines)
             self.assertNotIn("北海道", prompt_lines)
+
+    def test_build_context_reads_legacy_v1_same_channel_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "talk_memory.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "updated_at": "",
+                        "users": {
+                            "123": {
+                                "display_name": "alice",
+                                "raw_memory": [
+                                    {
+                                        "speaker": "user",
+                                        "speaker_name": "alice",
+                                        "text": "旅行なら福岡の屋台を回りたい",
+                                        "channel_id": 456,
+                                        "created_at": "2026-03-14T09:00:00+00:00",
+                                    }
+                                ],
+                                "working_memory": {
+                                    "summary": "legacy",
+                                    "recurring_topics": ["旅行"],
+                                    "last_user_message_at": "2026-03-14T09:00:00+00:00",
+                                    "last_bot_reply_at": "",
+                                },
+                            }
+                        },
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            store = TalkMemoryStore(path)
+            scope_key = TalkMemoryStore.talk_scope_key(channel_id=456, guild_id=111)
+
+            context = store.build_context(
+                user_id=123,
+                channel_id=456,
+                guild_id=111,
+                scope_key=scope_key,
+                latest_text="旅行の続きどうする",
+            )
+
             self.assertIn("福岡", context.working_memory.summary)
+            self.assertTrue(context.retrieved_memories)
+            self.assertIn("福岡", " ".join(context.retrieved_prompt_lines()))
             self.assertNotIn("北海道", context.working_memory.summary)
 
     def test_build_context_does_not_reuse_other_guild_scope(self) -> None:
