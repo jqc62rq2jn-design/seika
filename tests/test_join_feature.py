@@ -95,6 +95,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             id=channel_id,
             name="general",
             send=AsyncMock(),
+            fetch_message=AsyncMock(),
         )
         return SimpleNamespace(
             channel=channel,
@@ -323,6 +324,35 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(sent)
         message.channel.send.assert_awaited_once_with("joined")
+
+    async def test_handle_message_unresolved_reply_to_bot_fetches_reference(self) -> None:
+        channel_id = 456
+        self.state.messages_since_join[channel_id] = 0
+        self.state.recent_messages[channel_id] = deque(
+            [
+                {"author_id": 1, "author_name": "a", "text": "前の続きなんだけど"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+        message = self._build_message(channel_id=channel_id)
+        message.content = "それでどうしたらいい？"
+        message.reference = SimpleNamespace(resolved=None, message_id=321)
+        message.channel.fetch_message = AsyncMock(
+            return_value=SimpleNamespace(author=SimpleNamespace(id=999))
+        )
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            with patch.object(
+                self.feature,
+                "generate_join",
+                new=AsyncMock(return_value=("joined", 42)),
+            ):
+                sent = await self.feature.handle_message(message, channel_id)
+
+        self.assertTrue(sent)
+        message.channel.fetch_message.assert_awaited_once_with(321)
+        message.channel.send.assert_awaited_once_with("joined")
+        self.assertIsNotNone(message.reference.resolved)
 
     def test_build_prompt_includes_intent_guidance(self) -> None:
         self.config = replace(

@@ -88,6 +88,43 @@ def in_target_scope(config: SeikaConfig, message: discord.Message) -> bool:
     return True
 
 
+async def resolve_reply_author_id(message: discord.Message) -> int | None:
+    reference = getattr(message, "reference", None)
+    if reference is None:
+        return None
+
+    resolved = getattr(reference, "resolved", None)
+    author = getattr(resolved, "author", None)
+    author_id = getattr(author, "id", None)
+    if author_id is not None:
+        return author_id
+
+    referenced_message_id = getattr(reference, "message_id", None)
+    channel = getattr(message, "channel", None)
+    if not referenced_message_id or not hasattr(channel, "fetch_message"):
+        return None
+
+    try:
+        referenced_message = await channel.fetch_message(referenced_message_id)
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+        return None
+    if referenced_message is None:
+        return None
+
+    try:
+        reference.resolved = referenced_message
+    except (AttributeError, TypeError):
+        pass
+
+    return getattr(getattr(referenced_message, "author", None), "id", None)
+
+
+async def is_reply_to_user_id(message: discord.Message, *, user_id: int | None) -> bool:
+    if user_id is None:
+        return False
+    return await resolve_reply_author_id(message) == user_id
+
+
 def normalize_text(max_chars: int, message: discord.Message) -> str:
     content = str(getattr(message, "content", "") or "")
     if content and content.strip():

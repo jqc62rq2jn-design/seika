@@ -12,6 +12,7 @@ from codex_mention import extract_mention_or_reply_codex_prompt
 from codex_request import run_codex_request, validate_codex_prompt
 from sensitive_masking import mask_sensitive_ids
 from codex_exec import reset_saved_thread_id
+from features.common import is_reply_to_user_id
 
 
 @dataclass(frozen=True)
@@ -474,23 +475,7 @@ class SeikaCodexHandlers:
         if client_user is None:
             return None
 
-        is_reply_to_bot = False
-        reference = getattr(message, "reference", None)
-        resolved = getattr(reference, "resolved", None)
-        if resolved is not None:
-            author = getattr(resolved, "author", None)
-            resolved_author_id = getattr(author, "id", None)
-            is_reply_to_bot = resolved_author_id == client_user.id
-        elif reference is not None:
-            referenced_message_id = getattr(reference, "message_id", None)
-            if referenced_message_id and hasattr(message.channel, "fetch_message"):
-                try:
-                    referenced_message = await message.channel.fetch_message(referenced_message_id)
-                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                    referenced_message = None
-                if referenced_message is not None and referenced_message.author is not None:
-                    is_reply_to_bot = referenced_message.author.id == client_user.id
-
+        is_reply_to_bot = await is_reply_to_user_id(message, user_id=client_user.id)
         return extract_mention_or_reply_codex_prompt(
             message.content or "",
             client_user.id,
