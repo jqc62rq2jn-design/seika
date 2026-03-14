@@ -33,6 +33,20 @@
   - ラベル: `agent:fix-proposal-3`
   - パス: `/Users/tamakuwa/.codex/worktrees/fix-proposal-3/seika`
 
+## Daily Automation 運用
+- `master` の daily automation は司令塔処理だけを行う
+  - やること: `#188` / `#189` / open issue の確認、formalize、ownership ラベル付与、handoff コメント
+  - やらないこと: tracked file 編集、PR 作成、PR マージ、コード実装
+- `check-existing` の daily automation は `full-audit` を前提に repo 全体を確認し、findings を `#188` に残す
+- `fix-proposal-*` の daily automation は、自分の `agent:fix-proposal-*` ラベルに加えて `auto-fix-ok` が付いた issue だけを実装対象にする
+- `fix-proposal-*` の daily automation は、次のいずれかのラベルが付いた issue を自動実装しない
+  - `manual-review`
+  - `breaking-risk`
+  - `ops-risk`
+  - `security-high`
+  - `feature`
+- `feature-main` は daily automation の自動実装レーンとしては使わない。自動化する場合でも `#189` への提案コメントまでに留める
+
 ## inbox issue 運用
 - 固定 inbox issue を持つのは `master` / `check-existing` / `feature-main` の3レーンだけとする
 - 司令塔がこの3レーンへ仕事を渡す時は、原則として対象レーンの inbox issue にコメントを残す
@@ -47,6 +61,8 @@
 - `check-existing` / `feature-main` / `fix-proposal-*` は、明示指示がない限り product issue を直接起票しない
 - 各レーンが新しい不具合、提案、follow-up task を見つけた時は、まず既存 issue または inbox issue に evidence と提案を残し、正式 issue 化は司令塔へ返す
 - 司令塔が新しい product issue を起票して `fix-proposal-*` に渡す時は、起票と同時、または直後に担当レーンの `agent:fix-proposal-*` ラベルを付ける
+- 司令塔が daily automation に回したい既存機能修正 issue には、`agent:fix-proposal-*` に加えて `auto-fix-ok` を付ける
+- `auto-fix-ok` は、小さく可逆で高確度な修正にだけ付ける。大きい変更、判断が割れる変更、レビュー前提の変更には付けない
 - 司令塔は、issue 起票時にできるだけ `担当レーン`、`関連 issue 群`、`やらないこと` を本文または初回コメントで明示する
 - `fix-proposal-*` や `feature-main` が実装中に追加 issue 化したくなる論点を見つけた時も、自分で新規 issue を切らず、司令塔へ返して起票判断を仰ぐ
 - `agent:feature-main` ラベルは、本当に新機能そのものを表す product issue にだけ付ける
@@ -91,6 +107,8 @@
 - 明示的に除外された issue がない限り、そのレーンは自分のラベル付き open issue をすべて今回の対応対象として扱う
 - 未ラベル issue は `fix-proposal-*` の担当対象に含めない。関連しそうに見えても、自分の `agent:fix-proposal-*` ラベルが無い限り着手しない
 - 未ラベル issue を見つけた時は、実装・調査・レビューを始めず、司令塔またはユーザーへ「ラベル付与待ち」として返す
+- daily automation で実装する時は、自分の `agent:fix-proposal-*` ラベルに加えて `auto-fix-ok` が付いた issue だけを実装対象にする
+- daily automation では `manual-review` / `breaking-risk` / `ops-risk` / `security-high` / `feature` のいずれかが付いた issue をスキップする
 - 全件確認の結果、blocked、他レーンへ戻すべきもの、後続待ちのものがあっても、1件だけ進めて残りを放置せず、対象 issue 群全体の状態を整理して報告する
 - `fix-proposal-*` がコード変更を伴う実装に着手した時は、その task を原則として `commit + push + PR作成 + masterマージ` まで完了させる
 - 明示指示がない限り、`fix-proposal-*` は実装だけして未マージのまま止めない
@@ -189,6 +207,7 @@
 - fix レーンへ雑な依頼を投げる時も、司令塔が先に担当レーンを1つに決めて claim してから handoff する
 - fix レーンで抱えきれない規模の issue でも、それが既存機能の改善なら原則 fix-proposal 側で ownership を維持し、必要なら新しい fix レーンや追加 issue 群で分割する
 - `feature-main` へ再振り分けしてよいのは、その作業が明確に net-new feature 実装へ変質した時だけ
+- 毎日自動で回す対象は原則 `master` / `check-existing` / `fix-proposal-*` とし、`feature-main` は提案止まりを除き自動実装対象にしない
 
 ## 司令塔で完結してよいタスク
 - 情報収集
