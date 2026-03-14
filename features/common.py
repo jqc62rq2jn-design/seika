@@ -324,23 +324,9 @@ def bot_suppression_reason(
     channel_id: int,
     now: dt.datetime | None = None,
 ) -> str | None:
-    current = now or utc_now()
-
-    hourly_limit = getattr(config, "bot_max_messages_per_hour_per_channel", 0)
-    if hourly_limit > 0:
-        _prune_old_bot_messages(state=state, channel_id=channel_id, now=current)
-        if len(state.bot_message_timestamps[channel_id]) >= hourly_limit:
-            return "bot_hourly_limit"
-
-    ratio_limit = clamp(getattr(config, "bot_max_recent_message_ratio", 1.0), 0.0, 1.0)
-    if ratio_limit < 1.0:
-        recent = state.recent_channel_speakers_are_bot[channel_id]
-        total = len(recent)
-        if total >= 6:
-            bot_count = sum(1 for is_bot in recent if is_bot)
-            if bot_count >= 2 and (bot_count / total) > ratio_limit:
-                return "bot_recent_ratio"
-
+    # Talk should no longer self-throttle based on hourly or recent-ratio
+    # suppression. We keep collecting the metrics above for status/doctor, but
+    # generation is not blocked by them anymore.
     return None
 
 
@@ -443,17 +429,6 @@ def openai_call_block_reason(
     channel_id: int,
     feature_name: str = "join",
 ) -> str | None:
-    if feature_name == "starter":
-        last = state.starter_openai_last_activity_at[channel_id]
-    else:
-        last = state.join_openai_last_activity_at[channel_id]
-    if (utc_now() - last).total_seconds() < config.join_cooldown_seconds:
-        return "cooldown"
-    suppression = bot_suppression_reason(
-        config=config,
-        state=state,
-        channel_id=channel_id,
-    )
-    if suppression:
-        return suppression
+    # Automatic talk throttles are disabled. Explicit operator controls such as
+    # target channels, pause/resume, and quiet hours still live elsewhere.
     return None

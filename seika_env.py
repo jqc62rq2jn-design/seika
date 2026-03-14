@@ -382,8 +382,8 @@ def _load_join_config() -> dict[str, object]:
     return {
         "join_probability": env_float("JOIN_PROBABILITY", 0.07),
         "join_mention_boost": env_float("JOIN_MENTION_BOOST", 2.5),
-        "join_cooldown_seconds": env_int("JOIN_COOLDOWN_SECONDS", 200),
-        "join_min_messages": env_int("JOIN_MIN_MESSAGES", 20),
+        "join_cooldown_seconds": env_int("JOIN_COOLDOWN_SECONDS", 0),
+        "join_min_messages": env_int("JOIN_MIN_MESSAGES", 0),
         "join_score_threshold": clamp(env_float("JOIN_SCORE_THRESHOLD", 0.55), 0.0, 2.0),
         "join_delay_min_seconds": join_delay_min_seconds,
         "join_delay_max_seconds": join_delay_max_seconds,
@@ -391,7 +391,7 @@ def _load_join_config() -> dict[str, object]:
         "join_delay_mention_max_seconds": join_delay_mention_max_seconds,
         "join_recent_bot_penalty_window_seconds": env_int(
             "JOIN_RECENT_BOT_PENALTY_WINDOW_SECONDS",
-            180,
+            0,
             minimum=0,
         ),
         "join_log_decision_details": env_bool("JOIN_LOG_DECISION_DETAILS", True),
@@ -400,11 +400,11 @@ def _load_join_config() -> dict[str, object]:
         "join_max_completion_tokens": env_int("JOIN_MAX_COMPLETION_TOKENS", 90),
         "bot_max_messages_per_hour_per_channel": env_int(
             "BOT_MAX_MESSAGES_PER_HOUR_PER_CHANNEL",
-            8,
+            0,
             minimum=0,
         ),
         "bot_max_recent_message_ratio": clamp(
-            env_float("BOT_MAX_RECENT_MESSAGE_RATIO", 0.45),
+            env_float("BOT_MAX_RECENT_MESSAGE_RATIO", 1.0),
             0.0,
             1.0,
         ),
@@ -466,7 +466,7 @@ def _load_starter_config() -> dict[str, object]:
         "starter_delay_max_seconds": starter_delay_max_seconds,
         "starter_human_active_suppress_seconds": env_int(
             "STARTER_HUMAN_ACTIVE_SUPPRESS_SECONDS",
-            120,
+            0,
             minimum=0,
         ),
         "starter_mode_time_based_weight": max(
