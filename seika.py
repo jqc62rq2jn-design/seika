@@ -1292,15 +1292,13 @@ def _log_boot_configuration() -> None:
     )
     logger.info("[boot] logged in user=%s user_id=%s", client.user, client.user.id)
     logger.info(
-        "[join] config guild=%s channels=%s cooldown=%ss min_msgs=%s",
+        "[join] config guild=%s channels=%s automatic_limits=disabled",
         config.target_guild_id or "ALL",
         sorted(config.target_channel_ids) if config.target_channel_ids else "ALL",
-        config.join_cooldown_seconds,
-        config.join_min_messages,
     )
     logger.info(
         (
-            "[starter] config idle_start=%ss idle_max=%ss p_min=%s p_max=%s "
+            "[starter] config human_activity_suppression=disabled idle_start=%ss idle_max=%ss p_min=%s p_max=%s "
             "similarity=%s attempts=%s check=%ss"
         ),
         config.starter_idle_start_seconds,

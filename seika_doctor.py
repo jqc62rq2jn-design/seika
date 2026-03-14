@@ -105,18 +105,11 @@ def generate_doctor_checks(
             )
         )
 
-    bot_hourly_limit = int(getattr(config, "bot_max_messages_per_hour_per_channel", 0) or 0)
-    bot_ratio_limit = float(getattr(config, "bot_max_recent_message_ratio", 1.0) or 0.0)
-    suppression_level = "OK"
-    if bot_hourly_limit == 0:
-        suppression_level = "WARN"
-    if not (0.0 <= bot_ratio_limit <= 1.0):
-        suppression_level = "WARN"
     checks.append(
         DoctorCheck(
-            suppression_level,
+            "OK",
             "config.bot_suppression",
-            f"hourly_limit={bot_hourly_limit} recent_ratio_limit={bot_ratio_limit:.2f}",
+            "talk automatic suppression is disabled",
         )
     )
 
