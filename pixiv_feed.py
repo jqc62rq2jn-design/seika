@@ -15,7 +15,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from feed_target_status import TargetHealth, log_target_exception, summarize_degraded_targets
-from json_state_backup import backup_corrupt_json_file
+from json_state_backup import load_json_dict_with_backup
 from feed_sync import split_startup_sync_items
 
 try:
@@ -208,17 +208,12 @@ class JsonStateStore:
     def _load(self) -> dict[str, Any]:
         if not self.path.exists():
             return self._default_state()
-
-        try:
-            loaded = json.loads(self.path.read_text(encoding="utf-8"))
-            if not isinstance(loaded, dict):
-                return self._default_state()
-            loaded.setdefault("users", {})
-            return loaded
-        except json.JSONDecodeError:
-            backup = backup_corrupt_json_file(self.path)
-            logging.warning("state ファイルが壊れていたため %s に退避しました。", backup)
-            return self._default_state()
+        loaded = load_json_dict_with_backup(
+            self.path,
+            default_factory=self._default_state,
+        )
+        loaded.setdefault("users", {})
+        return loaded
 
     def ensure_user(self, user_id: str) -> dict[str, Any]:
         users = self.state.setdefault("users", {})

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from json_state_backup import backup_corrupt_json_file
+from json_state_backup import load_json_dict_with_backup
 
 
 @dataclass
@@ -33,17 +33,12 @@ class JsonStateStore:
     def _load(self) -> dict[str, Any]:
         if not self.path.exists():
             return self._default_state()
-
-        try:
-            loaded = json.loads(self.path.read_text(encoding="utf-8"))
-            if not isinstance(loaded, dict):
-                return self._default_state()
-            loaded.setdefault("accounts", {})
-            return loaded
-        except json.JSONDecodeError:
-            backup = backup_corrupt_json_file(self.path)
-            logging.warning("state ファイルが壊れていたため %s に退避しました。", backup)
-            return self._default_state()
+        loaded = load_json_dict_with_backup(
+            self.path,
+            default_factory=self._default_state,
+        )
+        loaded.setdefault("accounts", {})
+        return loaded
 
     def ensure_account(self, handle: str) -> dict[str, Any]:
         accounts = self.state.setdefault("accounts", {})
