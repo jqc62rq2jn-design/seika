@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -91,8 +92,7 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
             schedule,
             run_date=dt.date(2026, 2, 2),
         )
-        self.assertFalse(ok)
-        self.assertIn("missing=['2026-03']", reason)
+        self.assertTrue(ok, reason)
 
         stale_schedule = dict(schedule)
         stale_schedule["target_month"] = "2026-01"
@@ -101,7 +101,7 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
             run_date=dt.date(2026, 2, 2),
         )
         self.assertFalse(stale_ok)
-        self.assertIn("最新シフト未反映", stale_reason)
+        self.assertIn("target_month=2026-01", stale_reason)
 
     def test_is_shift_schedule_current_for_run_date_accepts_multi_month_schedule(self) -> None:
         schedule = {
@@ -138,7 +138,7 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
         ok, reason = is_shift_schedule_current_for_run_date(schedule, run_date=dt.date(2026, 3, 1))
         self.assertTrue(ok, reason)
 
-    def test_is_shift_schedule_current_for_run_date_requires_next_month(self) -> None:
+    def test_is_shift_schedule_current_for_run_date_does_not_require_next_month(self) -> None:
         schedule = {
             "months": [
                 {
@@ -160,8 +160,7 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
             ]
         }
         ok, reason = is_shift_schedule_current_for_run_date(schedule, run_date=dt.date(2026, 3, 1))
-        self.assertFalse(ok)
-        self.assertIn("missing=['2026-04']", reason)
+        self.assertTrue(ok, reason)
 
     def test_select_shift_schedule_for_run_date_resolves_times(self) -> None:
         schedule = {
@@ -375,3 +374,33 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
 
         self.assertTrue(decision.skipped)
         self.assertIn("シフトJSONが未設定", decision.reason)
+
+    def test_resolve_kintai_preflight_allows_single_month_schedule_when_run_date_matches(self) -> None:
+        schedule = {
+            "version": 1,
+            "timezone": "Asia/Tokyo",
+            "owner": "Shoto",
+            "target_month": "2026-03",
+            "shift_templates": {
+                "H": {"label": "20:00-08:00", "start_time": "2000", "end_time": "3200"}
+            },
+            "entries": [{"work_date": "2026-03-13", "shift": "H"}],
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            schedule_path = Path(tmp_dir) / "shift_schedule.json"
+            schedule_path.write_text(json.dumps(schedule), encoding="utf-8")
+            decision = resolve_kintai_preflight(
+                KintaiAutomationConfig(
+                    login_url="https://example.com",
+                    corp_id="corp",
+                    user_id="user",
+                    password="pw",
+                    shift_schedule_path=str(schedule_path),
+                ),
+                run_date=dt.date(2026, 3, 14),
+                require_schedule=True,
+            )
+
+        self.assertFalse(decision.skipped, decision.reason)
+        self.assertEqual(decision.target_date, dt.date(2026, 3, 13))
+        self.assertEqual(decision.target_work_dates, ("2026-03-13",))
