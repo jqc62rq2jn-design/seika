@@ -51,10 +51,13 @@ codex login status
 codex login
 ```
 
-### 1-5. サービス再起動
+### 1-5. 安全な再起動予約
+
+Discord の運用者アカウントから `/seika restart` を実行してください。
+
+反映確認:
 
 ```bash
-sudo systemctl restart seika
 sudo systemctl status seika --no-pager
 ```
 
@@ -87,11 +90,11 @@ sudo systemctl is-active seika
 sudo systemctl status seika --no-pager
 ```
 
-### 2-2. まず再起動
+### 2-2. まず安全な再起動を予約
+
+Discord の運用者アカウントから `/seika restart` を実行し、反映後に状態を確認します。
 
 ```bash
-sudo systemctl restart seika
-sleep 5
 sudo systemctl status seika --no-pager
 ```
 
@@ -109,8 +112,9 @@ cd /home/ubuntu/seika
 ```bash
 cd /home/ubuntu/seika
 ./ops/oracle-always-free/prepare_x_login.sh
-sudo systemctl restart seika
 ```
+
+その後、Discord の運用者アカウントから `/seika restart` を実行します。
 
 ### 2-5. 受け入れ確認
 
@@ -211,7 +215,7 @@ cd /home/ubuntu/seika
 
 - コマンドはブラウザ操作前提です（GUI セッションが必要）
 - ログイン完了後に Enter を押してセッションを保存
-- 完了後に `sudo systemctl restart seika` で反映
+- 完了後に Discord の運用者アカウントから `/seika restart` を実行して反映
 
 ---
 
@@ -242,7 +246,7 @@ open vnc://localhost:5900
 
 ### 5-3. seika側をheadfulで起動
 
-`.env` に以下を追加し、`sudo systemctl restart seika` してください。
+`.env` に以下を追加し、Discord の運用者アカウントから `/seika restart` を実行してください。
 
 - `DISPLAY=:99`
 - `KINTAI_HEADLESS=false`
@@ -256,7 +260,7 @@ open vnc://localhost:5900
 ## 受け入れ基準（実運用）
 
 1. `./ops/oracle-always-free/run_unit_tests.sh` が成功する
-2. `systemctl restart seika` 後に `active (running)` を維持
+2. `/seika restart` 実行後に `active (running)` を維持
 3. `RUN_CRASH_TEST=1 ./ops/oracle-always-free/acceptance_tests.sh` で自動復旧
 4. VM 再起動後 5 分以内に Discord でオンライン化
 5. `x_feed` の新規投稿通知が 1 件以上通る
