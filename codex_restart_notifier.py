@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from json_state_backup import backup_corrupt_json_file
 
 
 class CodexRestartNotifier:
@@ -17,6 +20,7 @@ class CodexRestartNotifier:
     def __init__(self, notice_path: str) -> None:
         self._path = Path(notice_path).expanduser()
         self._lock = asyncio.Lock()
+        self._logger = logging.getLogger(__name__)
 
     async def mark_started(
         self,
@@ -156,8 +160,10 @@ class CodexRestartNotifier:
             try:
                 payload = json.loads(raw)
             except json.JSONDecodeError:
+                self._recover_invalid_notice_file(reason="corrupted notice moved")
                 return {}
             if not isinstance(payload, dict):
+                self._recover_invalid_notice_file(reason="invalid notice root moved")
                 return {}
             result: dict[str, dict[str, Any]] = {}
             for key, value in payload.items():
@@ -167,6 +173,21 @@ class CodexRestartNotifier:
             return result
 
         return await asyncio.to_thread(_read)
+
+    def _recover_invalid_notice_file(self, *, reason: str) -> None:
+        backup = backup_corrupt_json_file(self._path)
+        if backup is not None:
+            self._logger.warning(
+                "[codex_restart] %s path=%s backup=%s",
+                reason,
+                self._path,
+                backup,
+            )
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            self._path.write_text("{}", encoding="utf-8")
+        except OSError:
+            return
 
     async def _save(self, data: dict[str, dict[str, Any]]) -> None:
         def _write() -> None:
