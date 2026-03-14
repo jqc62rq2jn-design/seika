@@ -81,7 +81,7 @@ class MessagePipeline:
             return
 
         text = normalize_text(self.config.join_max_message_chars, message)
-        if is_low_signal(text):
+        if is_low_signal(text) and not self.join_feature.is_direct_address(message):
             return
 
         self.state.recent_messages[channel_id].append(
