@@ -185,18 +185,127 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.state.recent_messages[channel_id].append(
             {"author_id": 1, "author_name": "alice", "text": "hello", "created_at": now}
         )
+        self.conversation_agent.reply = ConversationAgentReply(
+            text="starter text",
+            backend="codex_exec:gpt-5.4",
+            thread_id="thread-1",
+            usage_note="tokens=55",
+        )
 
         with patch("features.starter_feature.random.random", return_value=0.0):
             sent = await self.feature.maybe_start(channel_id)
 
         self.assertTrue(sent)
         self.channel.send.assert_awaited_once_with("starter text")
-        self.assertEqual(self.usage.tokens_used_today(), 0)
+        self.assertEqual(self.usage.tokens_used_today(), 55)
         self.assertEqual(self.conversation_agent.requests[-1].thread_key, "starter:456")
         self.assertGreater(
             self.state.starter_openai_last_activity_at[channel_id],
             dt.datetime.min.replace(tzinfo=dt.timezone.utc),
         )
+
+    async def test_maybe_start_counts_usage_across_rejected_and_selected_candidates(self) -> None:
+        channel_id = 456
+        now = dt.datetime.now(dt.timezone.utc)
+        self.state.last_human_message_at[channel_id] = now - dt.timedelta(seconds=200)
+        self.state.recent_messages[channel_id].append(
+            {"author_id": 1, "author_name": "alice", "text": "hello", "created_at": now}
+        )
+        self.state.starter_recent_topics[channel_id].append("same topic")
+
+        with patch("features.starter_feature.random.random", return_value=0.0):
+            with patch.object(
+                self.feature,
+                "generate_starter",
+                new=AsyncMock(
+                    side_effect=[
+                        ConversationAgentReply(
+                            text="same topic",
+                            backend="codex_exec:gpt-5.4",
+                            thread_id="thread-1",
+                            usage_note="tokens=10",
+                        ),
+                        ConversationAgentReply(
+                            text="fresh topic",
+                            backend="codex_exec:gpt-5.4",
+                            thread_id="thread-2",
+                            usage_note="tokens=20",
+                        ),
+                    ]
+                ),
+            ):
+                sent = await self.feature.maybe_start(channel_id)
+
+        self.assertTrue(sent)
+        self.channel.send.assert_awaited_once_with("fresh topic")
+        self.assertEqual(self.usage.tokens_used_today(), 30)
+
+    async def test_maybe_start_counts_usage_when_all_candidates_are_rejected(self) -> None:
+        channel_id = 456
+        now = dt.datetime.now(dt.timezone.utc)
+        self.state.last_human_message_at[channel_id] = now - dt.timedelta(seconds=200)
+        self.state.recent_messages[channel_id].append(
+            {"author_id": 1, "author_name": "alice", "text": "hello", "created_at": now}
+        )
+        self.state.starter_recent_topics[channel_id].append("same topic")
+
+        with patch("features.starter_feature.random.random", return_value=0.0):
+            with patch.object(
+                self.feature,
+                "generate_starter",
+                new=AsyncMock(
+                    side_effect=[
+                        ConversationAgentReply(
+                            text="",
+                            backend="codex_exec:gpt-5.4",
+                            thread_id="thread-1",
+                            usage_note="tokens=11",
+                        ),
+                        ConversationAgentReply(
+                            text="same topic",
+                            backend="codex_exec:gpt-5.4",
+                            thread_id="thread-2",
+                            usage_note="tokens=13",
+                        ),
+                    ]
+                ),
+            ):
+                sent = await self.feature.maybe_start(channel_id)
+
+        self.assertFalse(sent)
+        self.channel.send.assert_not_awaited()
+        self.assertEqual(self.usage.tokens_used_today(), 24)
+
+    async def test_maybe_start_counts_usage_when_sanitize_makes_text_empty(self) -> None:
+        channel_id = 456
+        now = dt.datetime.now(dt.timezone.utc)
+        self.state.last_human_message_at[channel_id] = now - dt.timedelta(seconds=200)
+        self.state.recent_messages[channel_id].append(
+            {"author_id": 1, "author_name": "alice", "text": "hello", "created_at": now}
+        )
+
+        with patch("features.starter_feature.random.random", return_value=0.0):
+            with patch(
+                "features.starter_feature.sanitize_generated_chat_text",
+                return_value="",
+            ):
+                with patch.object(
+                    self.feature,
+                    "generate_starter",
+                    new=AsyncMock(
+                        return_value=ConversationAgentReply(
+                            text="starter text",
+                            backend="codex_exec:gpt-5.4",
+                            thread_id="thread-1",
+                            usage_note="tokens=7",
+                        )
+                    ),
+                ):
+                    sent = await self.feature.maybe_start(channel_id)
+
+        self.assertFalse(sent)
+        self.channel.send.assert_not_awaited()
+        self.assertEqual(self.usage.tokens_used_today(), 7)
 
     async def test_maybe_start_ignores_recent_human_activity(self) -> None:
         channel_id = 456
