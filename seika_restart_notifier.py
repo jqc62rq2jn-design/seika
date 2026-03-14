@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from json_state_backup import backup_corrupt_json_file
 
 
 _SENTENCE_SUFFIX_PATTERN = re.compile(r"文末は原則[「\"](.+?)[」\"]で統一")
@@ -82,6 +85,7 @@ class SeikaRestartNotifier:
         self._style_path = Path(style_path).expanduser()
         self._service_name = service_name
         self._lock = asyncio.Lock()
+        self._logger = logging.getLogger(__name__)
 
     def build_scheduled_message(self, *, delay_seconds: int) -> str:
         style = load_restart_style(self._style_path)
@@ -208,8 +212,10 @@ class SeikaRestartNotifier:
             try:
                 payload = json.loads(raw)
             except json.JSONDecodeError:
+                self._recover_invalid_notice_file(reason="corrupted notice moved")
                 return {}
             if not isinstance(payload, dict):
+                self._recover_invalid_notice_file(reason="invalid notice root moved")
                 return {}
             result: dict[str, dict[str, Any]] = {}
             for key, value in payload.items():
@@ -219,6 +225,21 @@ class SeikaRestartNotifier:
             return result
 
         return await asyncio.to_thread(_read)
+
+    def _recover_invalid_notice_file(self, *, reason: str) -> None:
+        backup = backup_corrupt_json_file(self._notice_path)
+        if backup is not None:
+            self._logger.warning(
+                "[restart] %s path=%s backup=%s",
+                reason,
+                self._notice_path,
+                backup,
+            )
+        try:
+            self._notice_path.parent.mkdir(parents=True, exist_ok=True)
+            self._notice_path.write_text("{}", encoding="utf-8")
+        except OSError:
+            return
 
     async def _save(self, data: dict[str, dict[str, Any]]) -> None:
         def _write() -> None:
