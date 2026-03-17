@@ -7,7 +7,8 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from conversation_agent import ConversationAgentReply
+from conversation_agent import ConversationAgentReply, ConversationImageInput
+from conversation_images import PreparedConversationImages
 from features.join_feature import JoinFeature
 from higuchi_seika_voice import HIGUCHI_SEIKA_PERSONA_NAME
 from seika_state import create_runtime_state
@@ -846,6 +847,40 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.response_mode, "social")
         self.assertEqual(request.thread_key, "conversation:456")
         self.assertEqual(request.channel_id, channel_id)
+
+    async def test_handle_message_passes_images_into_join_request(self) -> None:
+        channel_id = 456
+        self.state.messages_since_join[channel_id] = 1
+        self.state.recent_messages[channel_id].extend(
+            [
+                {"author_id": 1, "author_name": "a", "text": "これ見て"},
+            ]
+        )
+        message = self._build_message(channel_id=channel_id)
+        message.content = "これ見て"
+        message.attachments = [self._build_attachment()]
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            with patch(
+                "features.join_feature.prepare_conversation_images",
+                new=AsyncMock(
+                    return_value=PreparedConversationImages(
+                        image_inputs=(
+                            ConversationImageInput(
+                                source_label="同じメッセージの添付画像",
+                                filename="photo.png",
+                                local_path="/tmp/photo.png",
+                            ),
+                        ),
+                        notes=("返信先画像の一部は読み取れませんでした。",),
+                    )
+                ),
+            ):
+                await self.feature.handle_message(message, channel_id)
+
+        request = self.conversation_agent.requests[-1]
+        self.assertEqual(request.image_inputs[0].filename, "photo.png")
+        self.assertIn("読み取れませんでした", request.image_notes[0])
 
     async def test_generate_direct_reply_injects_talk_memory_for_author(self) -> None:
         talk_memory = DummyTalkMemory()
