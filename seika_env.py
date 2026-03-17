@@ -490,6 +490,7 @@ def _load_starter_config() -> dict[str, object]:
 
 def _load_feature_flags() -> dict[str, object]:
     return {
+        "apple_music_presence_enabled": env_bool("APPLE_MUSIC_PRESENCE_ENABLED", False),
         "x_feed_enabled": env_bool("X_FEED_ENABLED", True),
         "pixiv_feed_enabled": env_bool("PIXIV_FEED_ENABLED", True),
         "youtube_feed_enabled": env_bool("YOUTUBE_FEED_ENABLED", True),
@@ -601,6 +602,7 @@ class SeikaConfig:
     kintai_auto_run_plan_path: str
     kintai_auto_run_history_retention_days: int
     kintai_auto_run_poll_seconds: int
+    apple_music_presence_enabled: bool
     x_feed_enabled: bool
     pixiv_feed_enabled: bool
     youtube_feed_enabled: bool
@@ -720,6 +722,7 @@ def load_config() -> SeikaConfig:
         kintai_auto_run_plan_path=kintai_auto_run_config["kintai_auto_run_plan_path"],  # type: ignore[arg-type]
         kintai_auto_run_history_retention_days=kintai_auto_run_config["kintai_auto_run_history_retention_days"],  # type: ignore[arg-type]
         kintai_auto_run_poll_seconds=kintai_auto_run_config["kintai_auto_run_poll_seconds"],  # type: ignore[arg-type]
+        apple_music_presence_enabled=feature_flags["apple_music_presence_enabled"],  # type: ignore[arg-type]
         x_feed_enabled=feature_flags["x_feed_enabled"],  # type: ignore[arg-type]
         pixiv_feed_enabled=feature_flags["pixiv_feed_enabled"],  # type: ignore[arg-type]
         youtube_feed_enabled=feature_flags["youtube_feed_enabled"],  # type: ignore[arg-type]

@@ -73,6 +73,16 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
                     "next_scheduled_for=-, last_result=-, last_reason=-)"
                 ),
             ),
+            apple_music_presence_service=SimpleNamespace(
+                started=False,
+                last_status_error=lambda: "",
+                status_line=lambda feature_state=None: (
+                    "apple_music_presence: "
+                    f"{feature_state or 'running'} "
+                    "(started=False, enabled=False, last_track=-, duration=-s, "
+                    "last_success_at=-, last_error=-, disabled_reason=-)"
+                ),
+            ),
             x_feed_service=SimpleNamespace(
                 started=False,
                 loop_failure_count=lambda: 0,
@@ -120,6 +130,12 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
         await handler.status(interaction)
 
         interaction.response.send_message.assert_awaited_once()
+        sent_text = interaction.response.send_message.await_args.args[0]
+        self.assertIn(
+            "apple_music_presence: running (started=False, enabled=False, last_track=-, duration=-s, "
+            "last_success_at=-, last_error=-, disabled_reason=-)",
+            sent_text,
+        )
         self.assertTrue(interaction.response.send_message.await_args.kwargs["ephemeral"])
         deps.record_audit.assert_called_once_with(
             user_id=1,
@@ -192,6 +208,23 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
         deps.resume_feature.assert_awaited_once_with("openai_release_feed")
         interaction.followup.send.assert_awaited_once_with(
             "openai_release_feed の起動を再試行しました。",
+            ephemeral=False,
+        )
+
+    async def test_resume_retries_failed_optional_apple_music_presence_even_when_not_paused(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+        object.__setattr__(
+            deps,
+            "apple_music_presence_service",
+            SimpleNamespace(started=False, last_status_error=lambda: "RuntimeError: boom"),
+        )
+
+        await handler.resume(interaction, feature="apple_music_presence")
+
+        deps.resume_feature.assert_awaited_once_with("apple_music_presence")
+        interaction.followup.send.assert_awaited_once_with(
+            "apple_music_presence の起動を再試行しました。",
             ephemeral=False,
         )
 

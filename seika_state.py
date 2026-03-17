@@ -58,6 +58,7 @@ def create_runtime_state(config: SeikaConfig) -> RuntimeState:
             "starter": False,
             "year_progress": False,
             "kintai_auto_run": False,
+            "apple_music_presence": False,
             "x_feed": False,
             "pixiv_feed": False,
             "youtube_feed": False,

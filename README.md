@@ -10,6 +10,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
   - `talk.response_mode`: `social` / `answer` を文脈で切り替え
   - `talk.continuity`: feature+channel 単位の thread continuity を維持
 - `year_progress`: 1年の経過率を 5% 刻みで通知
+- `apple_music_presence`: Apple Music ライブラリからランダム曲を選び、曲長ぶん Discord presence を更新
 - `x_feed`: X(Twitter) の監視通知（`seika.py` 起動時に同時起動）
 - `pixiv_feed`: Pixiv の新規投稿監視通知（`seika.py` 起動時に同時起動）
 - `youtube_feed`: YouTube の新着動画監視通知（`seika.py` 起動時に同時起動）
@@ -31,7 +32,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 4. `talk.join`
 
 `talk.starter` は定期ループで別途判定されます。  
-`x_feed` / `pixiv_feed` / `youtube_feed` / `cover_feed` / `coveredge_feed` / `apple_newsroom_feed` / `white_house_feed` / `openai_release_feed` は `on_ready` で起動されます。
+`apple_music_presence` / `x_feed` / `pixiv_feed` / `youtube_feed` / `cover_feed` / `coveredge_feed` / `apple_newsroom_feed` / `white_house_feed` / `openai_release_feed` は `on_ready` で起動されます。
 
 ## Talk Behavior
 
@@ -200,6 +201,9 @@ python3 scripts/smoke_public_feeds.py
 - `SEIKA_YEAR_PROGRESS_CHECK_INTERVAL_SECONDS` (default: `3600`, min: `60`, ローカル時刻境界に揃えて判定)
 - `SEIKA_YEAR_PROGRESS_TIMEZONE` (default: `Asia/Tokyo`)
 - `SEIKA_YEAR_PROGRESS_STATE_PATH` (default: `data/year_progress_state.json`)
+- `APPLE_MUSIC_PRESENCE_ENABLED` (`true`/`false`, default: `false`)
+  - macOS の `Music.app` ライブラリからランダム曲を選び、曲長ぶん listening presence を表示します。
+  - `/usr/bin/osascript` で metadata だけを読みます。実音声の再生制御はしません。
 - `SEIKA_CODEX_WORKER_ENABLED` (`true`/`false`, default: `true`)
 - `SEIKA_CODEX_JOB_QUEUE_PATH` (default: `data/codex_jobs.sqlite3`)
 - `SEIKA_CODEX_WORKER_STALE_SECONDS` (default: `120`)

@@ -55,6 +55,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.kintai_auto_run_plan_path, "data/kintai_auto_run_plan.json")
         self.assertEqual(config.kintai_auto_run_history_retention_days, 90)
         self.assertEqual(config.kintai_auto_run_poll_seconds, 15)
+        self.assertFalse(config.apple_music_presence_enabled)
         self.assertTrue(config.pixiv_feed_enabled)
         self.assertTrue(config.youtube_feed_enabled)
         self.assertTrue(config.cover_feed_enabled)
@@ -128,6 +129,7 @@ class SeikaEnvTests(unittest.TestCase):
             "KINTAI_AUTO_RUN_PLAN_PATH": "/tmp/kintai_auto_run_plan.json",
             "KINTAI_AUTO_RUN_HISTORY_RETENTION_DAYS": "45",
             "KINTAI_AUTO_RUN_POLL_SECONDS": "25",
+            "APPLE_MUSIC_PRESENCE_ENABLED": "true",
         }
         with patch.dict("os.environ", env, clear=True):
             with patch("seika_env.load_dotenv", return_value=True):
@@ -189,6 +191,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.kintai_auto_run_plan_path, "/tmp/kintai_auto_run_plan.json")
         self.assertEqual(config.kintai_auto_run_history_retention_days, 45)
         self.assertEqual(config.kintai_auto_run_poll_seconds, 25)
+        self.assertTrue(config.apple_music_presence_enabled)
         self.assertTrue(config.youtube_feed_enabled)
         self.assertTrue(config.cover_feed_enabled)
         self.assertTrue(config.coveredge_feed_enabled)
