@@ -123,6 +123,53 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(released, [("channel:1", lock)])
 
+    async def test_run_codex_request_passes_image_paths_to_exec_runner(self) -> None:
+        sent: list[str] = []
+        released: list[tuple[str, object]] = []
+        lock = object()
+
+        async def send_text(text: str) -> None:
+            sent.append(text)
+
+        async def try_acquire(_: str) -> object | None:
+            return lock
+
+        async def release(key: str, acquired_lock: object) -> None:
+            released.append((key, acquired_lock))
+
+        async def exec_runner(**kwargs: object) -> CodexExecResult:
+            self.assertEqual(kwargs["image_paths"], ("/tmp/photo.png",))
+            return CodexExecResult(
+                run_id="run-image",
+                ok=True,
+                final_message="final",
+                progress_message_count=0,
+                progress_agent_message_count=0,
+                return_code=0,
+                timed_out=False,
+            )
+
+        await run_codex_request(
+            log_key="test",
+            user_id=1,
+            prompt="hello",
+            thread_key="channel:1",
+            lock_busy_message="busy",
+            send_text=send_text,
+            split_message=lambda text, _: [text],
+            max_reply_chars=1800,
+            output_mode="stream",
+            lock_try_acquire=try_acquire,
+            lock_release=release,
+            exec_config=self.config,
+            logger=self.logger,
+            exec_runner=exec_runner,
+            image_paths=("/tmp/photo.png",),
+        )
+
+        self.assertEqual(sent, ["[最終報告] final"])
+        self.assertEqual(released, [("channel:1", lock)])
+
     async def test_run_codex_request_final_only_suppresses_progress(self) -> None:
         sent: list[str] = []
         released: list[tuple[str, object]] = []
