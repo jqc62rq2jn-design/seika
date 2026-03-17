@@ -275,7 +275,7 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
         )
         interaction.response.send_message.assert_awaited_once()
 
-    async def test_usage_reports_openai_scope_without_budget_forecast(self) -> None:
+    async def test_usage_reports_talk_scope_without_budget_forecast(self) -> None:
         handler, deps = self._build_handler()
         interaction = _FakeInteraction(user_id=1, channel_id=10)
 
@@ -283,9 +283,9 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
 
         interaction.response.send_message.assert_awaited_once()
         sent_text = interaction.response.send_message.await_args.args[0]
-        self.assertIn("talk_openai_usage_7d:", sent_text)
-        self.assertIn("talk_openai_usage_30d:", sent_text)
-        self.assertIn("talk.starter uses codex_exec", sent_text)
+        self.assertIn("talk_usage_7d:", sent_text)
+        self.assertIn("talk_usage_30d:", sent_text)
+        self.assertIn("generated reply paths", sent_text)
         self.assertNotIn("usage_budget:", sent_text)
         deps.record_audit.assert_called_once_with(
             user_id=1,

@@ -544,9 +544,9 @@ class JoinFeature:
         self.state.last_bot_activity_at[channel_id] = now_sent
         self.state.starter_last_activity_at[channel_id] = now_sent
         if feature_name == "starter":
-            self.state.starter_openai_last_activity_at[channel_id] = now_sent
+            self.state.starter_talk_last_activity_at[channel_id] = now_sent
         elif feature_name == "join":
-            self.state.join_openai_last_activity_at[channel_id] = now_sent
+            self.state.join_talk_last_activity_at[channel_id] = now_sent
         if reset_join_streak:
             self.state.messages_since_join[channel_id] = 0
         record_bot_message_activity(

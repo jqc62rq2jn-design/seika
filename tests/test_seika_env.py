@@ -15,7 +15,6 @@ class SeikaEnvTests(unittest.TestCase):
             with patch("seika_env.load_dotenv", return_value=True):
                 config = load_config()
 
-        self.assertEqual(config.openai_api_key, "")
         self.assertEqual(config.operator_user_ids, {743527170604924939})
         self.assertTrue(config.codex_exec_enabled)
         self.assertFalse(config.direct_mention_enabled)
@@ -64,16 +63,10 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertTrue(config.white_house_feed_enabled)
         self.assertTrue(config.openai_release_feed_enabled)
 
-    def test_load_config_parses_openai_retry_and_operator_ids(self) -> None:
+    def test_load_config_parses_operator_and_runtime_settings(self) -> None:
         env = {
             "TOKEN": "token",
-            "OPENAI_API_KEY": "key",
             "SEIKA_OPERATOR_USER_IDS": "1,2,2",
-            "SEIKA_OPENAI_TIMEOUT_SECONDS": "12.5",
-            "SEIKA_OPENAI_RETRY_COUNT": "5",
-            "SEIKA_OPENAI_RETRY_BACKOFF_BASE_SECONDS": "0.3",
-            "SEIKA_OPENAI_RETRY_MAX_BACKOFF_SECONDS": "2.0",
-            "SEIKA_OPENAI_RATE_LIMIT_WAIT_SECONDS": "9",
             "JOIN_USAGE_RETENTION_DAYS": "30",
             "SEIKA_CODEX_EXEC_ENABLED": "false",
             "SEIKA_CODEX_EXEC_WORKSPACE": "/tmp/workspace",
@@ -136,11 +129,6 @@ class SeikaEnvTests(unittest.TestCase):
                 config = load_config()
 
         self.assertEqual(config.operator_user_ids, {1, 2})
-        self.assertEqual(config.openai_timeout_seconds, 12.5)
-        self.assertEqual(config.openai_retry_count, 5)
-        self.assertEqual(config.openai_retry_backoff_base_seconds, 0.3)
-        self.assertEqual(config.openai_retry_max_backoff_seconds, 2.0)
-        self.assertEqual(config.openai_rate_limit_wait_seconds, 9.0)
         self.assertEqual(config.usage_retention_days, 30)
         self.assertFalse(config.codex_exec_enabled)
         self.assertTrue(config.direct_mention_enabled)

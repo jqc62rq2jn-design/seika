@@ -149,28 +149,6 @@ def _load_quiet_hours_rules() -> dict[str, tuple[tuple[int, int], ...]]:
     }
 
 
-def _load_openai_config() -> dict[str, object]:
-    openai_retry_backoff_base_seconds = max(
-        0.2, env_float("SEIKA_OPENAI_RETRY_BACKOFF_BASE_SECONDS", 1.0)
-    )
-    openai_retry_max_backoff_seconds = max(
-        openai_retry_backoff_base_seconds,
-        env_float("SEIKA_OPENAI_RETRY_MAX_BACKOFF_SECONDS", 8.0),
-    )
-    return {
-        "openai_api_key": first_env("OPENAI_API_KEY"),
-        "openai_org_id": first_env("OPENAI_ORG_ID"),
-        "openai_model": first_env("JOIN_OPENAI_MODEL", default="gpt-4.1-mini-2025-04-14"),
-        "openai_timeout_seconds": max(3.0, env_float("SEIKA_OPENAI_TIMEOUT_SECONDS", 20.0)),
-        "openai_retry_count": env_int("SEIKA_OPENAI_RETRY_COUNT", 3, minimum=1),
-        "openai_retry_backoff_base_seconds": openai_retry_backoff_base_seconds,
-        "openai_retry_max_backoff_seconds": openai_retry_max_backoff_seconds,
-        "openai_rate_limit_wait_seconds": max(
-            0.5, env_float("SEIKA_OPENAI_RATE_LIMIT_WAIT_SECONDS", 10.0)
-        ),
-    }
-
-
 def _load_runtime_control_config() -> dict[str, object]:
     return {
         "runtime_state_path": first_env(
@@ -520,14 +498,6 @@ def _load_prompt_safety_config() -> dict[str, object]:
 @dataclass(frozen=True)
 class SeikaConfig:
     bot_token: str
-    openai_api_key: str
-    openai_org_id: str
-    openai_model: str
-    openai_timeout_seconds: float
-    openai_retry_count: int
-    openai_retry_backoff_base_seconds: float
-    openai_retry_max_backoff_seconds: float
-    openai_rate_limit_wait_seconds: float
     target_guild_id: int
     target_channel_ids: set[int]
     join_probability: float
@@ -620,7 +590,6 @@ def load_config() -> SeikaConfig:
     load_dotenv()
 
     bot_token = first_env("JOIN_TOKEN", "TOKEN")
-    openai_config = _load_openai_config()
     codex_config = _load_codex_config()
     targeting_config = _load_targeting_config()
     runtime_control_config = _load_runtime_control_config()
@@ -638,14 +607,6 @@ def load_config() -> SeikaConfig:
 
     return SeikaConfig(
         bot_token=bot_token,
-        openai_api_key=openai_config["openai_api_key"],  # type: ignore[arg-type]
-        openai_org_id=openai_config["openai_org_id"],  # type: ignore[arg-type]
-        openai_model=openai_config["openai_model"],  # type: ignore[arg-type]
-        openai_timeout_seconds=openai_config["openai_timeout_seconds"],  # type: ignore[arg-type]
-        openai_retry_count=openai_config["openai_retry_count"],  # type: ignore[arg-type]
-        openai_retry_backoff_base_seconds=openai_config["openai_retry_backoff_base_seconds"],  # type: ignore[arg-type]
-        openai_retry_max_backoff_seconds=openai_config["openai_retry_max_backoff_seconds"],  # type: ignore[arg-type]
-        openai_rate_limit_wait_seconds=openai_config["openai_rate_limit_wait_seconds"],  # type: ignore[arg-type]
         target_guild_id=targeting_config["target_guild_id"],  # type: ignore[arg-type]
         target_channel_ids=targeting_config["target_channel_ids"],  # type: ignore[arg-type]
         join_probability=join_config["join_probability"],  # type: ignore[arg-type]
