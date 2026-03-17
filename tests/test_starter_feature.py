@@ -39,6 +39,19 @@ class FakeConversationAgent:
         return self.reply
 
 
+class _TypingContext:
+    def __init__(self) -> None:
+        self.entered = False
+        self.exited = False
+
+    async def __aenter__(self) -> "_TypingContext":
+        self.entered = True
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        self.exited = True
+
+
 class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.config = make_config(
@@ -447,6 +460,32 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(sent)
         self.channel.send.assert_awaited_once_with("starter text")
+
+    async def test_maybe_start_splits_messages_and_uses_typing(self) -> None:
+        channel_id = 456
+        now = dt.datetime.now(dt.timezone.utc)
+        self.state.last_human_message_at[channel_id] = now - dt.timedelta(seconds=240)
+        self.state.recent_messages[channel_id].append(
+            {"author_id": 1, "author_name": "alice", "text": "hello", "created_at": now}
+        )
+        typing_context = _TypingContext()
+        self.channel.typing = lambda: typing_context
+        self.conversation_agent.reply = ConversationAgentReply(
+            text="一文。二文。",
+            backend="codex_exec:gpt-5.4",
+            thread_id="thread-1",
+            usage_note="tokens=4",
+        )
+
+        with patch("features.starter_feature.random.random", return_value=0.0):
+            sent = await self.feature.maybe_start(channel_id)
+
+        self.assertTrue(sent)
+        self.assertTrue(typing_context.entered)
+        self.assertTrue(typing_context.exited)
+        self.assertEqual(len(self.channel.send.await_args_list), 2)
+        self.assertEqual(self.channel.send.await_args_list[0].args, ("一文。",))
+        self.assertEqual(self.channel.send.await_args_list[1].args, ("二文。",))
 
     async def test_maybe_start_skips_when_codex_exec_disabled(self) -> None:
         channel_id = 456
