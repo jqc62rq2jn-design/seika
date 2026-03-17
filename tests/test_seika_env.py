@@ -10,12 +10,12 @@ class SeikaEnvTests(unittest.TestCase):
     def test_load_config_uses_default_operator_id(self) -> None:
         env = {
             "TOKEN": "token",
-            "OPENAI_API_KEY": "key",
         }
         with patch.dict("os.environ", env, clear=True):
             with patch("seika_env.load_dotenv", return_value=True):
                 config = load_config()
 
+        self.assertEqual(config.openai_api_key, "")
         self.assertEqual(config.operator_user_ids, {743527170604924939})
         self.assertTrue(config.codex_exec_enabled)
         self.assertFalse(config.direct_mention_enabled)
@@ -202,7 +202,6 @@ class SeikaEnvTests(unittest.TestCase):
     def test_load_config_downgrades_danger_full_access_without_explicit_allow(self) -> None:
         env = {
             "TOKEN": "token",
-            "OPENAI_API_KEY": "key",
             "SEIKA_CODEX_EXEC_SANDBOX": "danger-full-access",
         }
         with patch.dict("os.environ", env, clear=True):
@@ -214,7 +213,6 @@ class SeikaEnvTests(unittest.TestCase):
     def test_load_config_keeps_danger_full_access_when_explicitly_allowed(self) -> None:
         env = {
             "TOKEN": "token",
-            "OPENAI_API_KEY": "key",
             "SEIKA_CODEX_EXEC_SANDBOX": "danger-full-access",
             "SEIKA_CODEX_EXEC_ALLOW_DANGER_FULL_ACCESS": "true",
         }

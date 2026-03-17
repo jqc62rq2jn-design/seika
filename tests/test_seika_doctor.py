@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from feed_health import FeedHealthSnapshot
 from seika_state import create_runtime_state
@@ -79,6 +80,22 @@ class SeikaDoctorTests(unittest.TestCase):
         by_name = {check.name: check for check in checks}
         self.assertEqual(by_name["file.thread_state_dir"].level, "OK")
         self.assertEqual(by_name["file.usage_dir"].level, "OK")
+
+    def test_generate_doctor_checks_treats_openai_key_as_optional(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = self._config(tmp_dir)
+
+            with patch.dict("os.environ", {}, clear=True):
+                checks = generate_doctor_checks(
+                    config,
+                    x_feed_started=False,
+                    which=lambda _: "/usr/bin/codex",
+                    run_command=lambda _cmd, _timeout: (0, "ok", ""),
+                )
+
+        by_name = {check.name: check for check in checks}
+        self.assertEqual(by_name["env.openai_api_key"].level, "OK")
+        self.assertIn("optional unless OpenAI backend is used", by_name["env.openai_api_key"].detail)
 
     def test_generate_doctor_checks_includes_runtime_bot_metrics(self) -> None:
         config = make_config()

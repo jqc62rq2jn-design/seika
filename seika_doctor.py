@@ -88,9 +88,13 @@ def generate_doctor_checks(
     )
     checks.append(
         DoctorCheck(
-            "OK" if openai_key else "ERROR",
+            "OK",
             "env.openai_api_key",
-            "OPENAI_API_KEY is set" if openai_key else "OPENAI_API_KEY is missing",
+            (
+                "OPENAI_API_KEY is set"
+                if openai_key
+                else "OPENAI_API_KEY is not set (optional unless OpenAI backend is used)"
+            ),
         )
     )
 
