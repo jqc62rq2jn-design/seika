@@ -268,7 +268,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
             prompt_text="これどうしたらいい？",
         )
 
-    async def test_handle_mention_message_routes_image_only_mention_to_natural_reply(self) -> None:
+    async def test_handle_mention_message_routes_image_only_empty_mention_to_natural_reply(self) -> None:
         handler, deps = self._build_handler(
             enqueue_result=CodexJobEnqueueResult(
                 accepted=True,
@@ -310,7 +310,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(handled)
         deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
 
-    async def test_handle_mention_message_routes_image_only_mention_to_natural_reply(self) -> None:
+    async def test_handle_mention_message_routes_image_only_explicit_mention_to_natural_reply(self) -> None:
         handler, deps = self._build_handler(
             enqueue_result=CodexJobEnqueueResult(
                 accepted=True,
@@ -338,6 +338,36 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
             message,
             prompt_text="",
         )
+
+    async def test_handle_mention_message_operator_image_mention_bypasses_worker_queue(self) -> None:
+        handler, deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=True,
+                job_id="job796",
+                status="queued",
+            ),
+            is_operator=lambda _user_id: True,
+        )
+        handler._run_direct_request = AsyncMock()  # type: ignore[method-assign]
+        message = _FakeMessage(author_id=10, channel_id=20, content="<@9999> 画像を見て")
+        message.attachments = [
+            SimpleNamespace(
+                filename="photo.png",
+                content_type="image/png",
+                read=AsyncMock(return_value=b"image"),
+                url="https://cdn.example.com/photo.png",
+                proxy_url="https://cdn.example.com/photo.png",
+            )
+        ]
+
+        handled = await handler.handle_mention_message(message)  # type: ignore[arg-type]
+
+        self.assertTrue(handled)
+        deps.enqueue_codex_job.assert_not_awaited()
+        handler._run_direct_request.assert_awaited_once()  # type: ignore[attr-defined]
+        kwargs = handler._run_direct_request.await_args.kwargs  # type: ignore[attr-defined]
+        self.assertEqual(kwargs["image_paths"], tuple(str(path) for path in kwargs["image_paths"]))
+        self.assertEqual(len(kwargs["image_paths"]), 1)
 
 
 if __name__ == "__main__":
