@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 from codex_conversation_agent import CodexConversationAgent
 from codex_exec import CodexExecConfig, CodexExecResult
-from conversation_agent import ConversationAgentRequest
+from conversation_agent import ConversationAgentRequest, ConversationImageInput
 
 
 class CodexConversationAgentTests(unittest.IsolatedAsyncioTestCase):
@@ -125,6 +125,49 @@ class CodexConversationAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("retrieved_memory:", prompt)
         self.assertIn("working_memory:", prompt)
         self.assertIn("旅行 と カメラ", prompt)
+
+    async def test_generate_reply_passes_image_paths_and_image_context(self) -> None:
+        request = ConversationAgentRequest(
+            channel_id=456,
+            thread_key="conversation:456",
+            purpose="direct_mention",
+            response_mode="answer",
+            persona_name="seika-default",
+            system_guidance="画像も見て自然に返す",
+            conversation_transcript="```chatlog\n[1] alice: これどう？\n```",
+            max_reply_chars=300,
+            image_inputs=(
+                ConversationImageInput(
+                    source_label="同じメッセージの添付画像",
+                    filename="photo.png",
+                    local_path="/tmp/photo.png",
+                ),
+            ),
+            image_notes=("返信先画像の一部は読み取れませんでした。",),
+        )
+
+        with patch(
+            "codex_conversation_agent.run_codex_exec",
+            new=AsyncMock(
+                return_value=CodexExecResult(
+                    run_id="run-image",
+                    ok=True,
+                    final_message="画像だと青っぽい雰囲気に見えるね",
+                    progress_message_count=0,
+                    progress_agent_message_count=0,
+                    return_code=0,
+                    timed_out=False,
+                )
+            ),
+        ) as run_codex_exec:
+            with patch("codex_conversation_agent.read_saved_thread_id", return_value="thread-image"):
+                await self.agent.generate_reply(request)
+
+        kwargs = run_codex_exec.await_args.kwargs
+        self.assertEqual(kwargs["image_paths"], ("/tmp/photo.png",))
+        self.assertIn("image_context:", kwargs["prompt"])
+        self.assertIn("同じメッセージの添付画像 / photo.png", kwargs["prompt"])
+        self.assertIn("image_read_notes:", kwargs["prompt"])
 
 
 if __name__ == "__main__":

@@ -103,7 +103,25 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             author=SimpleNamespace(id=123, display_name="alice"),
             mentions=[],
             content="",
+            attachments=[],
+            reference=None,
             created_at=dt.datetime.now(dt.timezone.utc),
+        )
+
+    @staticmethod
+    def _build_attachment(
+        *,
+        filename: str = "photo.png",
+        content_type: str = "image/png",
+        payload: bytes = b"image-bytes",
+        url: str = "https://cdn.example.com/photo.png",
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            filename=filename,
+            content_type=content_type,
+            url=url,
+            proxy_url=url,
+            read=AsyncMock(return_value=payload),
         )
 
     def test_should_try_join_false_when_score_below_threshold(self) -> None:
@@ -914,6 +932,62 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         generate_direct_reply.assert_not_called()
         message.channel.send.assert_awaited_once_with("うん、どうした？")
         self.assertEqual(self.usage.tokens_used_today(), 0)
+
+    async def test_handle_direct_mention_reply_image_only_still_generates_reply(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.attachments = [self._build_attachment()]
+
+        handled = await self.feature.handle_direct_mention_reply(
+            message,
+            prompt_text="",
+        )
+
+        self.assertTrue(handled)
+        request = self.conversation_agent.requests[-1]
+        self.assertEqual(request.image_inputs[0].source_label, "同じメッセージの添付画像")
+        self.assertEqual(request.image_inputs[0].filename, "photo.png")
+        self.assertIn("(本文なしの返信 / 呼びかけ)", request.conversation_transcript)
+        message.channel.send.assert_awaited_once_with("ok")
+
+    async def test_handle_direct_mention_reply_includes_reply_target_images(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.content = "これどう思う？"
+        message.reference = SimpleNamespace(
+            resolved=SimpleNamespace(
+                attachments=[self._build_attachment(filename="reply.png")],
+                author=SimpleNamespace(id=999),
+            ),
+            message_id=55,
+        )
+
+        handled = await self.feature.handle_direct_mention_reply(
+            message,
+            prompt_text="これどう思う？",
+        )
+
+        self.assertTrue(handled)
+        request = self.conversation_agent.requests[-1]
+        self.assertEqual(request.image_inputs[0].source_label, "返信先メッセージの添付画像")
+        self.assertEqual(request.image_inputs[0].filename, "reply.png")
+
+    async def test_handle_direct_mention_reply_includes_image_read_failure_note(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        broken_attachment = self._build_attachment()
+        broken_attachment.read = AsyncMock(side_effect=RuntimeError("boom"))
+        message.attachments = [broken_attachment]
+
+        handled = await self.feature.handle_direct_mention_reply(
+            message,
+            prompt_text="見える？",
+        )
+
+        self.assertTrue(handled)
+        request = self.conversation_agent.requests[-1]
+        self.assertEqual(request.image_inputs, ())
+        self.assertIn("読み取れませんでした", request.image_notes[0])
 
     async def test_handle_direct_mention_reply_still_generates_reply_with_high_usage(self) -> None:
         channel_id = 456

@@ -116,7 +116,12 @@ def _is_fd_exhaustion_error(exc: BaseException) -> bool:
     return False
 
 
-def _build_exec_command(prompt: str, config: CodexExecConfig) -> list[str]:
+def _build_exec_command(
+    prompt: str,
+    config: CodexExecConfig,
+    *,
+    image_paths: tuple[str, ...] = (),
+) -> list[str]:
     command = [
         "codex",
         "exec",
@@ -129,11 +134,20 @@ def _build_exec_command(prompt: str, config: CodexExecConfig) -> list[str]:
     ]
     if config.model:
         command.extend(["--model", config.model])
+    for image_path in image_paths:
+        if image_path:
+            command.extend(["--image", image_path])
     command.append(prompt)
     return command
 
 
-def _build_resume_command(prompt: str, thread_id: str, config: CodexExecConfig) -> list[str]:
+def _build_resume_command(
+    prompt: str,
+    thread_id: str,
+    config: CodexExecConfig,
+    *,
+    image_paths: tuple[str, ...] = (),
+) -> list[str]:
     command = [
         "codex",
         "exec",
@@ -147,6 +161,9 @@ def _build_resume_command(prompt: str, thread_id: str, config: CodexExecConfig) 
     ]
     if config.model:
         command.extend(["--model", config.model])
+    for image_path in image_paths:
+        if image_path:
+            command.extend(["--image", image_path])
     command.append(thread_id)
     command.append(prompt)
     return command
@@ -417,10 +434,18 @@ def _select_initial_command(
     config: CodexExecConfig,
     thread_state_path: Path,
     thread_key: str,
+    image_paths: tuple[str, ...],
 ) -> tuple[list[str], str]:
     known_thread_id = _read_thread_id(thread_state_path, thread_key)
     if known_thread_id:
+        if image_paths:
+            return (
+                _build_resume_command(prompt, known_thread_id, config, image_paths=image_paths),
+                known_thread_id,
+            )
         return _build_resume_command(prompt, known_thread_id, config), known_thread_id
+    if image_paths:
+        return _build_exec_command(prompt, config, image_paths=image_paths), ""
     return _build_exec_command(prompt, config), ""
 
 
@@ -453,6 +478,7 @@ async def _retry_resume_as_exec_if_needed(
     on_agent_message: Callable[[str], Awaitable[None]] | None,
     logger: logging.Logger,
     run_id: str,
+    image_paths: tuple[str, ...],
 ) -> tuple[int, bool, str, str, int, int]:
     return_code, timed_out, _, _, _, _ = result
     if not is_resume or timed_out or return_code == 0:
@@ -476,7 +502,11 @@ async def _retry_resume_as_exec_if_needed(
             return_code,
         )
     return await _run_codex_phase(
-        command=_build_exec_command(prompt, config),
+        command=(
+            _build_exec_command(prompt, config, image_paths=image_paths)
+            if image_paths
+            else _build_exec_command(prompt, config)
+        ),
         stderr_path=stderr_path,
         timeout_seconds=first_phase_timeout,
         on_agent_message=on_agent_message,
@@ -498,6 +528,7 @@ async def _run_task_handoff_if_needed(
     config: CodexExecConfig,
     on_agent_message: Callable[[str], Awaitable[None]] | None,
     logger: logging.Logger,
+    image_paths: tuple[str, ...],
 ) -> tuple[int, bool, str, str, int, int]:
     if not timed_out or second_phase_timeout <= 0:
         return return_code, timed_out, thread_id, parsed_message, message_count, agent_message_count
@@ -520,10 +551,19 @@ async def _run_task_handoff_if_needed(
         handoff_message_count,
         handoff_agent_message_count,
     ) = await _run_codex_phase(
-        command=_build_resume_command(
-            _build_task_handoff_prompt(),
-            handoff_thread_id,
-            config,
+        command=(
+            _build_resume_command(
+                _build_task_handoff_prompt(),
+                handoff_thread_id,
+                config,
+                image_paths=image_paths,
+            )
+            if image_paths
+            else _build_resume_command(
+                _build_task_handoff_prompt(),
+                handoff_thread_id,
+                config,
+            )
         ),
         stderr_path=stderr_path,
         timeout_seconds=second_phase_timeout,
@@ -729,6 +769,7 @@ async def run_codex_exec(
     prompt: str,
     config: CodexExecConfig,
     thread_key: str = "",
+    image_paths: tuple[str, ...] = (),
     logger: logging.Logger | None = None,
     on_agent_message: Callable[[str], Awaitable[None]] | None = None,
 ) -> CodexExecResult:
@@ -746,6 +787,7 @@ async def run_codex_exec(
             config=normalized_config,
             thread_state_path=thread_state_path,
             thread_key=thread_key,
+            image_paths=tuple(path for path in image_paths if path),
         )
         is_resume = bool(known_thread_id)
         safe_thread_key = mask_sensitive_ids(thread_key) if thread_key else "-"
@@ -816,6 +858,7 @@ async def run_codex_exec(
             on_agent_message=on_agent_message,
             logger=active_logger,
             run_id=run_id,
+            image_paths=tuple(path for path in image_paths if path),
         )
 
         (
@@ -838,6 +881,7 @@ async def run_codex_exec(
             config=normalized_config,
             on_agent_message=on_agent_message,
             logger=active_logger,
+            image_paths=tuple(path for path in image_paths if path),
         )
 
         if not thread_id and known_thread_id:
