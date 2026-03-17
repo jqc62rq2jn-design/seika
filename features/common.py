@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import random
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import discord
@@ -72,6 +74,16 @@ class PromptSafeModelText:
     text: str
     risk_reason: str | None
     redacted: bool
+
+
+@dataclass(frozen=True)
+class DeliveredChatResponse:
+    messages: tuple[str, ...]
+    replied: bool
+
+    @property
+    def combined_text(self) -> str:
+        return " ".join(message for message in self.messages if message)
 
 
 def utc_now() -> dt.datetime:
@@ -237,6 +249,71 @@ def sanitize_generated_chat_text(text: str, *, max_chars: int) -> str:
     if max_chars >= 0:
         return escaped[:max_chars]
     return escaped
+
+
+def split_chat_response(text: str, *, max_messages: int = 3) -> tuple[str, ...]:
+    normalized = " ".join((text or "").split())
+    if not normalized:
+        return ()
+    if max_messages <= 1:
+        return (normalized,)
+
+    parts: list[str] = []
+    cursor = 0
+    for index, char in enumerate(normalized):
+        if char not in "。！？!?":
+            continue
+        segment = normalized[cursor : index + 1].strip()
+        cursor = index + 1
+        if segment:
+            parts.append(segment)
+    tail = normalized[cursor:].strip()
+    if tail:
+        parts.append(tail)
+    if not parts:
+        return (normalized,)
+
+    grouped: list[str] = []
+    for part in parts:
+        if len(grouped) >= max_messages:
+            grouped[-1] = f"{grouped[-1]} {part}".strip()
+            continue
+        grouped.append(part)
+    return tuple(grouped)
+
+
+async def send_chat_response(
+    channel: object,
+    text: str,
+    *,
+    max_chars: int,
+    reply_target: discord.Message | None = None,
+    reply_probability: float = 0.0,
+    random_func: Callable[[], float] | None = None,
+    max_messages: int = 3,
+) -> DeliveredChatResponse:
+    safe_text = sanitize_generated_chat_text(text, max_chars=max_chars)
+    chunks = split_chat_response(safe_text, max_messages=max_messages)
+    if not chunks:
+        return DeliveredChatResponse(messages=(), replied=False)
+
+    send_method = getattr(channel, "send", None)
+    if not callable(send_method):
+        raise RuntimeError("channel.send is unavailable")
+
+    should_reply = False
+    message_id = getattr(reply_target, "id", None) if reply_target is not None else None
+    if isinstance(message_id, int) and reply_probability > 0.0:
+        roll = (random_func or random.random)()
+        should_reply = roll < clamp(reply_probability, 0.0, 1.0)
+
+    for index, chunk in enumerate(chunks):
+        kwargs: dict[str, object] = {}
+        if index == 0 and should_reply and reply_target is not None:
+            kwargs["reference"] = reply_target
+            kwargs["mention_author"] = False
+        await send_method(chunk, **kwargs)
+    return DeliveredChatResponse(messages=chunks, replied=should_reply)
 
 
 def is_low_signal(text: str) -> bool:
