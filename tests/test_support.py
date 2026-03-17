@@ -6,14 +6,6 @@ from seika_env import SeikaConfig
 def make_config(**overrides) -> SeikaConfig:
     data = {
         "bot_token": "token",
-        "openai_api_key": "key",
-        "openai_org_id": "",
-        "openai_model": "gpt-4.1-mini-2025-04-14",
-        "openai_timeout_seconds": 20.0,
-        "openai_retry_count": 3,
-        "openai_retry_backoff_base_seconds": 1.0,
-        "openai_retry_max_backoff_seconds": 8.0,
-        "openai_rate_limit_wait_seconds": 10.0,
         "target_guild_id": 123,
         "target_channel_ids": {456},
         "join_probability": 0.5,

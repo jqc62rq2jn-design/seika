@@ -18,8 +18,8 @@ class RuntimeState:
     bot_reply_outcomes: dict[int, deque[bool]]
     messages_since_join: dict[int, int]
     last_bot_activity_at: dict[int, dt.datetime]
-    join_openai_last_activity_at: dict[int, dt.datetime]
-    starter_openai_last_activity_at: dict[int, dt.datetime]
+    join_talk_last_activity_at: dict[int, dt.datetime]
+    starter_talk_last_activity_at: dict[int, dt.datetime]
     last_human_message_at: dict[int, dt.datetime]
     starter_last_activity_at: dict[int, dt.datetime]
     starter_recent_topics: dict[int, deque[str]]
@@ -42,10 +42,10 @@ def create_runtime_state(config: SeikaConfig) -> RuntimeState:
         last_bot_activity_at=defaultdict(
             lambda: dt.datetime.min.replace(tzinfo=dt.timezone.utc)
         ),
-        join_openai_last_activity_at=defaultdict(
+        join_talk_last_activity_at=defaultdict(
             lambda: dt.datetime.min.replace(tzinfo=dt.timezone.utc)
         ),
-        starter_openai_last_activity_at=defaultdict(
+        starter_talk_last_activity_at=defaultdict(
             lambda: dt.datetime.min.replace(tzinfo=dt.timezone.utc)
         ),
         last_human_message_at={},
