@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from apple_music_presence_service import (
+    APPLE_MUSIC_RETRY_SECONDS,
+    AppleMusicPresenceService,
+    AppleMusicTrack,
+    parse_apple_music_track,
+)
+
+
+class _FakeDiscordClient:
+    def __init__(self) -> None:
+        self.wait_until_ready = AsyncMock()
+        self.change_presence = AsyncMock()
+
+
+class AppleMusicPresenceServiceTests(unittest.IsolatedAsyncioTestCase):
+    def test_parse_apple_music_track_extracts_name_and_duration(self) -> None:
+        track = parse_apple_music_track("Blindfold Surgery\t171.240005493164")
+
+        self.assertEqual(track, AppleMusicTrack(name="Blindfold Surgery", duration_seconds=171))
+
+    def test_parse_apple_music_track_returns_none_for_invalid_payload(self) -> None:
+        self.assertIsNone(parse_apple_music_track(""))
+        self.assertIsNone(parse_apple_music_track("title-only"))
+        self.assertIsNone(parse_apple_music_track("Song\t0"))
+
+    async def test_refresh_once_updates_presence_and_returns_track_duration(self) -> None:
+        discord_client = _FakeDiscordClient()
+        library_client = SimpleNamespace(
+            choose_random_track=AsyncMock(
+                return_value=AppleMusicTrack(name="Blindfold Surgery", duration_seconds=171)
+            )
+        )
+        service = AppleMusicPresenceService(
+            discord_client=discord_client,
+            enabled=True,
+            library_client=library_client,
+        )
+
+        delay_seconds = await service.refresh_once()
+
+        self.assertEqual(delay_seconds, 171.0)
+        discord_client.change_presence.assert_awaited_once()
+        activity = discord_client.change_presence.await_args.kwargs["activity"]
+        self.assertEqual(activity.name, "Blindfold Surgery")
+        self.assertEqual(service.current_track_name, "Blindfold Surgery")
+        self.assertEqual(service.current_track_duration_seconds, 171)
+        self.assertEqual(service.last_status_error(), "")
+
+    async def test_refresh_once_retries_when_no_track_is_available(self) -> None:
+        discord_client = _FakeDiscordClient()
+        library_client = SimpleNamespace(choose_random_track=AsyncMock(return_value=None))
+        service = AppleMusicPresenceService(
+            discord_client=discord_client,
+            enabled=True,
+            library_client=library_client,
+        )
+
+        delay_seconds = await service.refresh_once()
+
+        self.assertEqual(delay_seconds, float(APPLE_MUSIC_RETRY_SECONDS))
+        discord_client.change_presence.assert_not_awaited()
+
+    async def test_stop_clears_owned_presence(self) -> None:
+        discord_client = _FakeDiscordClient()
+        service = AppleMusicPresenceService(
+            discord_client=discord_client,
+            enabled=True,
+            library_client=SimpleNamespace(
+                choose_random_track=AsyncMock(
+                    return_value=AppleMusicTrack(name="Blindfold Surgery", duration_seconds=171)
+                )
+            ),
+        )
+        await service.refresh_once()
+
+        await service.stop()
+
+        self.assertEqual(discord_client.change_presence.await_count, 2)
+        self.assertIsNone(discord_client.change_presence.await_args.kwargs["activity"])
+
+    async def test_start_is_noop_when_disabled(self) -> None:
+        discord_client = _FakeDiscordClient()
+        service = AppleMusicPresenceService(
+            discord_client=discord_client,
+            enabled=False,
+        )
+
+        await service.start()
+
+        self.assertFalse(service.started)
+        self.assertEqual(service.disabled_reason, "feature disabled")
+
+    async def test_start_is_noop_on_unsupported_platform(self) -> None:
+        discord_client = _FakeDiscordClient()
+        service = AppleMusicPresenceService(
+            discord_client=discord_client,
+            enabled=True,
+        )
+
+        with patch("apple_music_presence_service.platform.system", return_value="Linux"):
+            await service.start()
+
+        self.assertFalse(service.started)
+        self.assertEqual(service.disabled_reason, "unsupported platform: Linux")
