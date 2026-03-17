@@ -46,10 +46,19 @@ class DummyConversationAgent:
 
 
 class DummyTalkMemory:
-    def __init__(self) -> None:
+    def __init__(self, *, retrieved_memories: tuple[RetrievedMemory, ...] | None = None) -> None:
         self.build_calls: list[dict] = []
         self.user_messages: list[dict] = []
         self.bot_replies: list[dict] = []
+        self.retrieved_memories = retrieved_memories or (
+            RetrievedMemory(
+                speaker="user",
+                text="前にも旅行の続きが気になると言っていた",
+                channel_id=456,
+                created_at="2026-03-14T09:00:00+00:00",
+                reason="topic_overlap",
+            ),
+        )
 
     def build_context(self, **kwargs) -> TalkMemoryContext:
         self.build_calls.append(kwargs)
@@ -58,15 +67,7 @@ class DummyTalkMemory:
                 summary="alice は最近 旅行 と カメラ の話題に触れがち。",
                 recurring_topics=("旅行", "カメラ"),
             ),
-            retrieved_memories=(
-                RetrievedMemory(
-                    speaker="user",
-                    text="前にも旅行の続きが気になると言っていた",
-                    channel_id=456,
-                    created_at="2026-03-14T09:00:00+00:00",
-                    reason="topic_overlap",
-                ),
-            ),
+            retrieved_memories=self.retrieved_memories,
         )
 
     def record_user_message(self, **kwargs) -> None:
@@ -468,6 +469,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.config = replace(
             self.config,
             persona_style_notes="語尾はやわらかめ",
+            persona_stance_notes="価格に厳しめで、中身の薄い刷新には懐疑的",
             persona_max_sentences=1,
         )
         self.feature.config = self.config
@@ -489,6 +491,9 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("応答モード: social", text)
         self.assertIn("人格プリセット:", text)
         self.assertIn("口調メモ: 語尾はやわらかめ", text)
+        self.assertIn("判断スタンス:", text)
+        self.assertIn("相手に話を合わせるためだけに結論を寄せない", text)
+        self.assertIn("個別スタンス: 価格に厳しめで、中身の薄い刷新には懐疑的", text)
         self.assertIn("樋口聖華 voice runtime guide", text)
         self.assertIn("一人称は「私」", text)
         self.assertIn("join では、相づちだけで終えず", text)
@@ -546,6 +551,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.config = replace(
             self.config,
             persona_style_notes="語尾はやわらかめ",
+            persona_stance_notes="相手の意見で見方が変わる時は理由がにじむようにする",
             persona_max_sentences=1,
         )
         self.feature.config = self.config
@@ -569,6 +575,9 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("人格プリセット:", text)
         self.assertIn("応答モード: social", text)
         self.assertIn("口調メモ: 語尾はやわらかめ", text)
+        self.assertIn("判断スタンス:", text)
+        self.assertIn("見方が少し変わってよい", text)
+        self.assertIn("個別スタンス: 相手の意見で見方が変わる時は理由がにじむようにする", text)
         self.assertIn("樋口聖華 voice runtime guide", text)
         self.assertIn("基本は常体で話す", text)
         self.assertIn("direct_mention では、相手に直接返しつつも", text)
@@ -908,6 +917,50 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.purpose, "direct_mention")
         self.assertIn("旅行", request.retrieved_memories[0])
         self.assertEqual(talk_memory.build_calls[-1]["latest_text"], "前の旅行の続き")
+
+    async def test_generate_direct_reply_excludes_bot_retrieved_memories(self) -> None:
+        talk_memory = DummyTalkMemory(
+            retrieved_memories=(
+                RetrievedMemory(
+                    speaker="bot",
+                    text="その価格なら初代USB-Cで十分かも",
+                    channel_id=456,
+                    created_at="2026-03-14T09:01:00+00:00",
+                    reason="same_channel",
+                ),
+                RetrievedMemory(
+                    speaker="user",
+                    text="前にも旅行の続きが気になると言っていた",
+                    channel_id=456,
+                    created_at="2026-03-14T09:00:00+00:00",
+                    reason="topic_overlap",
+                ),
+            )
+        )
+        self.feature.talk_memory = talk_memory
+        channel_id = 456
+        context = deque(
+            [
+                {"author_id": 123, "author_name": "alice", "text": "カメラどうしよう"},
+            ],
+            maxlen=self.config.join_context_messages,
+        )
+
+        await self.feature.generate_direct_reply(
+            "general",
+            channel_id,
+            context,
+            author_id=123,
+            author_name="alice",
+            prompt_text="前の旅行の続き",
+            intent="ack",
+            response_mode="social",
+        )
+
+        request = self.conversation_agent.requests[-1]
+        self.assertEqual(len(request.retrieved_memories), 1)
+        self.assertIn("[user]", request.retrieved_memories[0])
+        self.assertNotIn("初代USB-Cで十分", request.retrieved_memories[0])
 
     async def test_handle_direct_mention_reply_question_prompt_uses_answer_mode(self) -> None:
         channel_id = 456

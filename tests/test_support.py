@@ -31,6 +31,7 @@ def make_config(**overrides) -> SeikaConfig:
         "persona_question_rate": 0.35,
         "persona_max_sentences": 2,
         "persona_style_notes": "",
+        "persona_stance_notes": "",
         "usage_file": "reply_usage.json",
         "usage_retention_days": 90,
         "starter_idle_start_seconds": 60,
