@@ -14,6 +14,7 @@ class PersonaProfile:
     question_rate: float
     max_sentences: int
     style_notes: str
+    stance_notes: str
 
 
 def persona_profile_from_config(config: SeikaConfig) -> PersonaProfile:
@@ -25,6 +26,7 @@ def persona_profile_from_config(config: SeikaConfig) -> PersonaProfile:
         question_rate=clamp(config.persona_question_rate, 0.0, 1.0),
         max_sentences=max(1, config.persona_max_sentences),
         style_notes=(config.persona_style_notes or "").strip(),
+        stance_notes=(config.persona_stance_notes or "").strip(),
     )
 
 
@@ -48,4 +50,19 @@ def persona_prompt_guidance(profile: PersonaProfile) -> str:
     ]
     if profile.style_notes:
         lines.append(f"- 口調メモ: {profile.style_notes}")
+    if profile.stance_notes:
+        lines.append(f"- 判断軸メモ: {profile.stance_notes}")
+    return "\n".join(lines)
+
+
+def persona_stance_prompt_guidance(profile: PersonaProfile) -> str:
+    lines = [
+        "判断スタンス:",
+        "- 相手に話を合わせるためだけに結論を寄せない。",
+        "- まず自分の観察や理由で考える。",
+        "- ただし、相手の意見が筋が通っていたり、新しい情報や観点が増えた時は、見方が少し変わってよい。",
+        "- スタンスが動く時は、迎合ではなく、どの点で見方が変わったかがにじむ返し方にする。",
+    ]
+    if profile.stance_notes:
+        lines.append(f"- 個別スタンス: {profile.stance_notes}")
     return "\n".join(lines)

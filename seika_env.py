@@ -406,6 +406,7 @@ def _load_persona_config() -> dict[str, object]:
         ),
         "persona_max_sentences": env_int("PERSONA_MAX_SENTENCES", 2, minimum=1),
         "persona_style_notes": first_env("PERSONA_STYLE_NOTES"),
+        "persona_stance_notes": first_env("PERSONA_STANCE_NOTES"),
     }
 
 
@@ -523,6 +524,7 @@ class SeikaConfig:
     persona_question_rate: float
     persona_max_sentences: int
     persona_style_notes: str
+    persona_stance_notes: str
     usage_file: str
     usage_retention_days: int
     starter_idle_start_seconds: int
@@ -632,6 +634,7 @@ def load_config() -> SeikaConfig:
         persona_question_rate=persona_config["persona_question_rate"],  # type: ignore[arg-type]
         persona_max_sentences=persona_config["persona_max_sentences"],  # type: ignore[arg-type]
         persona_style_notes=persona_config["persona_style_notes"],  # type: ignore[arg-type]
+        persona_stance_notes=persona_config["persona_stance_notes"],  # type: ignore[arg-type]
         usage_file=usage_config["usage_file"],  # type: ignore[arg-type]
         usage_retention_days=usage_config["usage_retention_days"],  # type: ignore[arg-type]
         starter_idle_start_seconds=starter_config["starter_idle_start_seconds"],  # type: ignore[arg-type]

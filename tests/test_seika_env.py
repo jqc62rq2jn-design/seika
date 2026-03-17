@@ -42,6 +42,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertAlmostEqual(config.persona_question_rate, 0.35)
         self.assertEqual(config.persona_max_sentences, 2)
         self.assertEqual(config.persona_style_notes, "")
+        self.assertEqual(config.persona_stance_notes, "")
         self.assertEqual(config.starter_delay_min_seconds, 10.0)
         self.assertEqual(config.starter_human_active_suppress_seconds, 0)
         self.assertFalse(config.kintai_auto_run_enabled)
@@ -100,6 +101,7 @@ class SeikaEnvTests(unittest.TestCase):
             "PERSONA_QUESTION_RATE": "0.8",
             "PERSONA_MAX_SENTENCES": "3",
             "PERSONA_STYLE_NOTES": "語尾はやわらかめ、絵文字は控えめ",
+            "PERSONA_STANCE_NOTES": "価格には厳しめ。迎合は避けるが、筋が通れば見方は少し変わる。",
             "STARTER_DELAY_MIN_SECONDS": "5",
             "STARTER_DELAY_MAX_SECONDS": "15",
             "STARTER_HUMAN_ACTIVE_SUPPRESS_SECONDS": "180",
@@ -162,6 +164,10 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertAlmostEqual(config.persona_question_rate, 0.8)
         self.assertEqual(config.persona_max_sentences, 3)
         self.assertEqual(config.persona_style_notes, "語尾はやわらかめ、絵文字は控えめ")
+        self.assertEqual(
+            config.persona_stance_notes,
+            "価格には厳しめ。迎合は避けるが、筋が通れば見方は少し変わる。",
+        )
         self.assertEqual(config.starter_delay_min_seconds, 5.0)
         self.assertEqual(config.starter_delay_max_seconds, 15.0)
         self.assertEqual(config.starter_human_active_suppress_seconds, 180)

@@ -143,6 +143,7 @@ python3 scripts/smoke_public_feeds.py
 - `PERSONA_QUESTION_RATE` (default: `0.35`)
 - `PERSONA_MAX_SENTENCES` (default: `2`)
 - `PERSONA_STYLE_NOTES` (default: empty)
+- `PERSONA_STANCE_NOTES` (default: empty)
 - `STARTER_IDLE_START_SECONDS`
 - `STARTER_IDLE_MAX_SECONDS`
 - `STARTER_CHECK_INTERVAL_SECONDS`
