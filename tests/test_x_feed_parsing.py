@@ -22,6 +22,10 @@ class XFeedParsingTests(unittest.TestCase):
         parsed = parse_status_href("https://twitter.com/UserA/status/999")
         self.assertEqual(parsed, ("usera", "999", "https://x.com/usera/status/999"))
 
+    def test_parse_status_href_with_fxtwitter_domain(self) -> None:
+        parsed = parse_status_href("https://fxtwitter.com/UserA/status/999")
+        self.assertEqual(parsed, ("usera", "999", "https://x.com/usera/status/999"))
+
     def test_convert_to_fxtwitter(self) -> None:
         self.assertEqual(
             x_to_fxtwitter("https://x.com/user/status/1"),

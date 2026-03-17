@@ -8,6 +8,7 @@ import re
 from collections import deque
 from zoneinfo import ZoneInfo
 
+from codex_typing import maybe_typing
 from conversation_agent import (
     ConversationAgentPort,
     ConversationAgentReply,
@@ -18,6 +19,7 @@ from features.common import format_prompt_chat_transcript
 from features.common import talk_call_block_reason
 from features.common import prompt_safe_model_text
 from features.common import record_bot_message_activity
+from features.common import send_chat_response
 from features.common import sanitize_generated_chat_text
 from higuchi_seika_voice import HIGUCHI_SEIKA_PERSONA_NAME, higuchi_seika_runtime_guide
 from persona_profile import (
@@ -64,6 +66,7 @@ STARTER_INTENT_SUPPLEMENTS = {
     "time_based_prompt": "時間帯ネタを入口にしつつ、説明役やQA役には寄らない。",
     "quiet_checkin": "静かさへの短い様子見に留め、返答を強制しない。",
 }
+_MAX_RESPONSE_MESSAGES = 3
 
 
 class StarterFeature:
@@ -418,7 +421,7 @@ class StarterFeature:
         persona_guidance = persona_prompt_guidance(persona)
         stance_guidance = persona_stance_prompt_guidance(persona)
         voice_guidance = higuchi_seika_runtime_guide(purpose="starter")
-        max_sentences = max(1, min(2, persona.max_sentences))
+        max_sentences = max(1, min(3, persona.max_sentences))
         sentence_limit_text = "1文" if max_sentences == 1 else f"1〜{max_sentences}文"
         local_now, time_label, _time_bonus = self._starter_time_context()
         mode_guidance = STARTER_MODE_GUIDANCE.get(starter_mode, STARTER_MODE_GUIDANCE["ambient_smalltalk"])
@@ -685,86 +688,94 @@ class StarterFeature:
                 starter_text = ""
                 selected_reply: ConversationAgentReply | None = None
                 used_tokens_total = 0
-                for attempt in range(1, self.config.starter_generation_attempts + 1):
-                    candidate_reply = await self.generate_starter(
-                        getattr(channel, "name", "unknown"),
-                        channel_id,
-                        self.state.recent_messages[channel_id],
-                        silence_seconds,
-                        list(self.state.starter_recent_topics[channel_id]),
-                        starter_mode=starter_mode,
-                        intent=intent,
-                    )
-                    used_tokens_total += usage_tokens_from_reply(candidate_reply)
-                    candidate_text = (candidate_reply.text or "").strip()
-                    if not candidate_text:
-                        self.logger.info(
-                            "[starter] empty candidate channel=%s attempt=%s/%s backend=%s usage_note=%s",
+                async with maybe_typing(channel):
+                    for attempt in range(1, self.config.starter_generation_attempts + 1):
+                        candidate_reply = await self.generate_starter(
+                            getattr(channel, "name", "unknown"),
                             channel_id,
-                            attempt,
-                            self.config.starter_generation_attempts,
-                            candidate_reply.backend,
-                            candidate_reply.usage_note or "-",
+                            self.state.recent_messages[channel_id],
+                            silence_seconds,
+                            list(self.state.starter_recent_topics[channel_id]),
+                            starter_mode=starter_mode,
+                            intent=intent,
                         )
-                        continue
-                    if self.is_similar_to_recent_topic(
-                        candidate_text,
-                        self.state.starter_recent_topics[channel_id],
-                    ):
-                        self.logger.info(
-                            "[starter] similar topic skipped channel=%s attempt=%s/%s mode=%s intent=%s backend=%s",
-                            channel_id,
-                            attempt,
-                            self.config.starter_generation_attempts,
-                            starter_mode,
-                            intent,
-                            candidate_reply.backend,
+                        used_tokens_total += usage_tokens_from_reply(candidate_reply)
+                        candidate_text = (candidate_reply.text or "").strip()
+                        if not candidate_text:
+                            self.logger.info(
+                                "[starter] empty candidate channel=%s attempt=%s/%s backend=%s usage_note=%s",
+                                channel_id,
+                                attempt,
+                                self.config.starter_generation_attempts,
+                                candidate_reply.backend,
+                                candidate_reply.usage_note or "-",
+                            )
+                            continue
+                        if self.is_similar_to_recent_topic(
+                            candidate_text,
+                            self.state.starter_recent_topics[channel_id],
+                        ):
+                            self.logger.info(
+                                "[starter] similar topic skipped channel=%s attempt=%s/%s mode=%s intent=%s backend=%s",
+                                channel_id,
+                                attempt,
+                                self.config.starter_generation_attempts,
+                                starter_mode,
+                                intent,
+                                candidate_reply.backend,
+                            )
+                            continue
+                        starter_text = candidate_text
+                        selected_reply = candidate_reply
+                        break
+
+                    if not starter_text:
+                        self._log_starter_decision(
+                            channel_id=channel_id,
+                            result="cancelled",
+                            reason="empty_or_similar",
+                            silence_seconds=silence_seconds,
+                            probability=probability,
+                            starter_mode=starter_mode,
+                            intent=intent,
+                            delay_seconds=delay_seconds,
+                            phase="send",
                         )
-                        continue
-                    starter_text = candidate_text
-                    selected_reply = candidate_reply
-                    break
+                        if used_tokens_total > 0:
+                            self.usage_tracker.add_tokens(used_tokens_total)
+                        return False
 
-                if not starter_text:
-                    self._log_starter_decision(
-                        channel_id=channel_id,
-                        result="cancelled",
-                        reason="empty_or_similar",
-                        silence_seconds=silence_seconds,
-                        probability=probability,
-                        starter_mode=starter_mode,
-                        intent=intent,
-                        delay_seconds=delay_seconds,
-                        phase="send",
+                    safe_starter_text = sanitize_generated_chat_text(starter_text, max_chars=300)
+                    if not safe_starter_text:
+                        self._log_starter_decision(
+                            channel_id=channel_id,
+                            result="cancelled",
+                            reason="sanitized_empty",
+                            silence_seconds=silence_seconds,
+                            probability=probability,
+                            starter_mode=starter_mode,
+                            intent=intent,
+                            delay_seconds=delay_seconds,
+                            phase="send",
+                        )
+                        if used_tokens_total > 0:
+                            self.usage_tracker.add_tokens(used_tokens_total)
+                        return False
+                    delivery = await send_chat_response(
+                        channel,
+                        starter_text,
+                        max_chars=300,
+                        max_messages=_MAX_RESPONSE_MESSAGES,
                     )
-                    if used_tokens_total > 0:
-                        self.usage_tracker.add_tokens(used_tokens_total)
-                    return False
-
-                safe_starter_text = sanitize_generated_chat_text(starter_text, max_chars=300)
-                if not safe_starter_text:
-                    self._log_starter_decision(
-                        channel_id=channel_id,
-                        result="cancelled",
-                        reason="sanitized_empty",
-                        silence_seconds=silence_seconds,
-                        probability=probability,
-                        starter_mode=starter_mode,
-                        intent=intent,
-                        delay_seconds=delay_seconds,
-                        phase="send",
-                    )
-                    if used_tokens_total > 0:
-                        self.usage_tracker.add_tokens(used_tokens_total)
-                    return False
-                await channel.send(safe_starter_text)
                 if used_tokens_total > 0:
                     self.usage_tracker.add_tokens(used_tokens_total)
                 now_sent = utc_now()
                 self.state.last_bot_activity_at[channel_id] = now_sent
                 self.state.starter_talk_last_activity_at[channel_id] = now_sent
                 self.state.starter_last_activity_at[channel_id] = now_sent
-                self.state.starter_recent_topics[channel_id].append(safe_starter_text)
+                self.state.starter_recent_topics[channel_id].append(
+                    delivery.combined_text or safe_starter_text
+                )
                 record_bot_message_activity(
                     state=self.state,
                     channel_id=channel_id,

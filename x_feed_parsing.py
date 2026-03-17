@@ -5,7 +5,7 @@ from urllib.parse import urljoin
 
 
 STATUS_URL_RE = re.compile(
-    r"https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/([^/]+)/status/(\d+)"
+    r"https?://(?:www\.|mobile\.)?(?:x|twitter|fxtwitter|fixupx)\.com/([^/]+)/status/(\d+)"
 )
 REPLY_HINT_RE = re.compile(r"(replying to|in reply to|返信先)", re.IGNORECASE)
 PINNED_HINTS = ("pinned", "固定", "固定された")
