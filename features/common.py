@@ -89,15 +89,20 @@ def in_target_scope(config: SeikaConfig, message: discord.Message) -> bool:
 
 
 async def resolve_reply_author_id(message: discord.Message) -> int | None:
+    referenced_message = await resolve_referenced_message(message)
+    if referenced_message is None:
+        return None
+    return getattr(getattr(referenced_message, "author", None), "id", None)
+
+
+async def resolve_referenced_message(message: discord.Message) -> discord.Message | None:
     reference = getattr(message, "reference", None)
     if reference is None:
         return None
 
     resolved = getattr(reference, "resolved", None)
-    author = getattr(resolved, "author", None)
-    author_id = getattr(author, "id", None)
-    if author_id is not None:
-        return author_id
+    if resolved is not None:
+        return resolved
 
     referenced_message_id = getattr(reference, "message_id", None)
     channel = getattr(message, "channel", None)
@@ -116,7 +121,7 @@ async def resolve_reply_author_id(message: discord.Message) -> int | None:
     except (AttributeError, TypeError):
         pass
 
-    return getattr(getattr(referenced_message, "author", None), "id", None)
+    return referenced_message
 
 
 async def is_reply_to_user_id(message: discord.Message, *, user_id: int | None) -> bool:

@@ -48,7 +48,7 @@ async def create_chat_completion_with_retry(
     *,
     openai_client: Any,
     model: str,
-    messages: list[dict[str, str]],
+    messages: list[dict[str, Any]],
     temperature: float,
     max_completion_tokens: int,
     timeout_seconds: float,

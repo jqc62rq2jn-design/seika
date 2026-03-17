@@ -12,7 +12,7 @@ from codex_mention import extract_mention_or_reply_codex_prompt
 from codex_request import run_codex_request, validate_codex_prompt
 from sensitive_masking import mask_sensitive_ids
 from codex_exec import reset_saved_thread_id
-from features.common import is_reply_to_user_id
+from features.common import is_reply_to_user_id, resolve_referenced_message
 
 
 @dataclass(frozen=True)
@@ -39,6 +39,20 @@ class SeikaCodexHandlerDeps:
 
 
 class SeikaCodexHandlers:
+    _IMAGE_EXTENSIONS = (
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".bmp",
+        ".tif",
+        ".tiff",
+        ".heic",
+        ".heif",
+        ".avif",
+    )
+
     def __init__(self, deps: SeikaCodexHandlerDeps) -> None:
         self.deps = deps
 
@@ -103,10 +117,15 @@ class SeikaCodexHandlers:
         if not getattr(self.deps.config, "direct_mention_enabled", False):
             return False
         prompt = await self._extract_mention_prompt(message)
+        is_operator = self.deps.is_operator(message.author.id)
         if prompt is None:
-            return False
+            if not await self._has_image_only_direct_address(message):
+                return False
+            if is_operator:
+                return False
+            prompt = ""
 
-        if not self.deps.is_operator(message.author.id):
+        if not is_operator:
             if (
                 self.deps.allow_talk_direct_mention is not None
                 and not self.deps.allow_talk_direct_mention(message)
@@ -130,6 +149,9 @@ class SeikaCodexHandlers:
                     "ごめん、今ちょっと反応できないかも。また少ししてから話しかけて。"
                 )
             return True
+
+        if prompt is None:
+            return False
 
         if not self.deps.config.codex_exec_enabled:
             await message.channel.send("codex実行は無効化されています。")
@@ -481,6 +503,36 @@ class SeikaCodexHandlers:
             client_user.id,
             is_reply_to_bot=is_reply_to_bot,
         )
+
+    async def _has_image_only_direct_address(self, message: discord.Message) -> bool:
+        client_user = self.deps.client.user
+        if client_user is None:
+            return False
+
+        mentioned = any(
+            mention is client_user or getattr(mention, "id", None) == getattr(client_user, "id", None)
+            for mention in (getattr(message, "mentions", None) or [])
+        )
+        is_reply = await is_reply_to_user_id(message, user_id=getattr(client_user, "id", None))
+        if not mentioned and not is_reply:
+            return False
+
+        if self._contains_image_attachment(getattr(message, "attachments", None) or ()):
+            return True
+
+        referenced_message = await resolve_referenced_message(message)
+        return self._contains_image_attachment(getattr(referenced_message, "attachments", None) or ())
+
+    @classmethod
+    def _contains_image_attachment(cls, attachments: Any) -> bool:
+        for attachment in attachments or ():
+            content_type = str(getattr(attachment, "content_type", "") or "").lower()
+            if content_type.startswith("image/"):
+                return True
+            filename = str(getattr(attachment, "filename", "") or "").lower()
+            if filename.endswith(cls._IMAGE_EXTENSIONS):
+                return True
+        return False
 
     async def _run_direct_request(
         self,
