@@ -60,6 +60,7 @@ async def run_codex_request(
     exec_runner: ExecRunner = run_codex_exec,
     on_started: LifecycleHook | None = None,
     on_finished: LifecycleHook | None = None,
+    image_paths: tuple[str, ...] = (),
 ) -> None:
     def with_tag(tag: str, text: str) -> str:
         return f"{tag} {text}"
@@ -106,6 +107,7 @@ async def run_codex_request(
                     prompt=prompt,
                     config=exec_config,
                     thread_key=thread_key,
+                    image_paths=image_paths,
                     logger=logger,
                     on_agent_message=on_progress,
                 )

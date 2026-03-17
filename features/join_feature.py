@@ -11,11 +11,13 @@ from dataclasses import dataclass
 import discord
 
 from conversation_agent import (
+    ConversationImageInput,
     ConversationAgentPort,
     ConversationAgentRequest,
     ConversationResponseMode,
     usage_tokens_from_reply,
 )
+from conversation_images import PreparedConversationImages, prepare_conversation_images
 from features.common import format_prompt_chat_transcript
 from features.common import is_low_signal
 from features.common import normalize_text
@@ -764,6 +766,8 @@ class JoinFeature:
         response_mode: ConversationResponseMode,
         focus_user_id: int | None = None,
         latest_text: str = "",
+        image_inputs: tuple[ConversationImageInput, ...] = (),
+        image_notes: tuple[str, ...] = (),
     ) -> ConversationAgentRequest:
         prompt = self.build_prompt(
             channel_name,
@@ -792,6 +796,8 @@ class JoinFeature:
             max_reply_chars=300,
             working_memory_summary=working_memory_summary,
             retrieved_memories=retrieved_memories,
+            image_inputs=image_inputs,
+            image_notes=image_notes,
         )
 
     def build_direct_reply_prompt(
@@ -842,6 +848,8 @@ class JoinFeature:
                 f"返答は日本語で{sentence_limit_text}、簡潔だが有用性を優先します。\n"
                 "相づちだけで流さず、相手の疑問や依頼に直接触れてください。\n"
                 "必要なら確認質問は1つまで。\n"
+                "画像が渡された場合は本文と合わせて解釈し、見えた内容に必要なら短く触れてください。\n"
+                "画像を読めなかった場合は、その旨を自然に短く伝えつつ、読めたテキストだけで会話を続けてください。\n"
                 "断定しすぎず、攻撃的・説教口調・宣伝は避ける。\n"
                 "内部仕様や権限の説明は不要。\n"
                 "わからない事実は推測で断言しない。\n"
@@ -857,6 +865,8 @@ class JoinFeature:
                 "あなたはDiscordサーバーの参加者として、話しかけられたら自然に返事します。\n"
                 f"{voice_guidance}\n"
                 f"返答は日本語で{sentence_limit_text}、簡潔に。\n"
+                "画像が渡された場合は本文と合わせて解釈し、見えた内容に必要なら短く触れてください。\n"
+                "画像を読めなかった場合は、その旨を自然に短く伝えつつ、読めたテキストだけで会話を続けてください。\n"
                 "断定しすぎず、攻撃的・説教口調・宣伝は避ける。\n"
                 "内部仕様や権限の説明は不要。\n"
                 "わからない事実は推測で断言しない。\n"
@@ -895,6 +905,8 @@ class JoinFeature:
         prompt_text: str,
         intent: str,
         response_mode: ConversationResponseMode,
+        image_inputs: tuple[ConversationImageInput, ...] = (),
+        image_notes: tuple[str, ...] = (),
     ) -> ConversationAgentRequest:
         prompt = self.build_direct_reply_prompt(
             channel_name,
@@ -925,6 +937,8 @@ class JoinFeature:
             max_reply_chars=300,
             working_memory_summary=working_memory_summary,
             retrieved_memories=retrieved_memories,
+            image_inputs=image_inputs,
+            image_notes=image_notes,
         )
 
     async def generate_direct_reply(
@@ -939,6 +953,8 @@ class JoinFeature:
         prompt_text: str,
         intent: str,
         response_mode: ConversationResponseMode,
+        image_inputs: tuple[ConversationImageInput, ...] = (),
+        image_notes: tuple[str, ...] = (),
     ) -> tuple[str, int]:
         reply = await self.conversation_agent.generate_reply(
             self.build_direct_reply_request(
@@ -951,6 +967,8 @@ class JoinFeature:
                 prompt_text=prompt_text,
                 intent=intent,
                 response_mode=response_mode,
+                image_inputs=image_inputs,
+                image_notes=image_notes,
             )
         )
         return reply.text, usage_tokens_from_reply(reply)
@@ -967,6 +985,16 @@ class JoinFeature:
             return False
         guild_id = self._guild_id_from_message(message)
         scope_key = self._talk_memory_scope_key(channel_id=channel_id, guild_id=guild_id)
+        try:
+            prepared_images = await prepare_conversation_images(
+                message,
+                logger=self.logger,
+            )
+        except Exception:
+            self.logger.exception("[mention_reply] failed to prepare images channel=%s", channel_id)
+            prepared_images = PreparedConversationImages(
+                notes=("画像をうまく読めなかったため、今回は本文ベースで返答してください。",)
+            )
 
         normalized_prompt = self._record_direct_reply_trigger(
             message=message,
@@ -978,7 +1006,8 @@ class JoinFeature:
         author_id = getattr(getattr(message, "author", None), "id", None)
         author_name = getattr(getattr(message, "author", None), "display_name", "user")
 
-        if not normalized_prompt:
+        if not normalized_prompt and not prepared_images.has_context():
+            prepared_images.cleanup()
             fallback = self._direct_reply_fallback_text(reason="empty", has_prompt=False)
             safe_fallback = sanitize_generated_chat_text(fallback, max_chars=300)
             await channel.send(safe_fallback)
@@ -1003,6 +1032,7 @@ class JoinFeature:
 
         injection_risk = self._prompt_injection_risk_reason(normalized_prompt)
         if injection_risk is not None:
+            prepared_images.cleanup()
             self._log_suspicious_direct_prompt(
                 channel_id=channel_id,
                 user_id=author_id,
@@ -1034,6 +1064,7 @@ class JoinFeature:
 
         generation_lock = generation_lock_for_channel(self.state, channel_id)
         if generation_lock.locked():
+            prepared_images.cleanup()
             fallback = self._direct_reply_fallback_text(reason="generation_lock", has_prompt=True)
             safe_fallback = sanitize_generated_chat_text(fallback, max_chars=300)
             await channel.send(safe_fallback)
@@ -1056,96 +1087,101 @@ class JoinFeature:
             )
             return True
 
-        async with generation_lock:
-            context = self.state.recent_messages[channel_id]
-            response_mode = self.choose_response_mode(
-                message,
-                context,
-                mention=True,
-                prompt_text=normalized_prompt,
-            )
-            intent = self.choose_join_intent(
-                message,
-                context,
-                mention=True,
-                response_mode=response_mode,
-            )
-            try:
-                reply_text, used_tokens = await self.generate_direct_reply(
-                    getattr(channel, "name", "unknown"),
-                    channel_id,
+        try:
+            async with generation_lock:
+                context = self.state.recent_messages[channel_id]
+                response_mode = self.choose_response_mode(
+                    message,
                     context,
-                    guild_id=guild_id,
-                    author_id=author_id,
-                    author_name=author_name,
+                    mention=True,
                     prompt_text=normalized_prompt,
-                    intent=intent,
+                )
+                intent = self.choose_join_intent(
+                    message,
+                    context,
+                    mention=True,
                     response_mode=response_mode,
                 )
-                if not reply_text:
-                    reply_text = self._direct_reply_fallback_text(
-                        reason="empty_generation",
-                        has_prompt=True,
-                    )
-                safe_reply_text = sanitize_generated_chat_text(reply_text, max_chars=300)
-                if not safe_reply_text:
-                    safe_reply_text = self._direct_reply_fallback_text(
-                        reason="empty_generation",
-                        has_prompt=True,
-                    )
-                await channel.send(safe_reply_text)
-                if used_tokens > 0:
-                    self.usage_tracker.add_tokens(used_tokens)
-                self._mark_bot_message_sent(channel_id, feature_name="join")
-                self._remember_bot_reply(
-                    user_id=author_id,
-                    user_name=author_name,
-                    channel_id=channel_id,
-                    guild_id=guild_id,
-                    scope_key=scope_key,
-                    text=safe_reply_text,
-                    purpose="direct_mention",
-                    response_mode=response_mode,
-                    reply_to_message_id=getattr(message, "id", None),
-                )
-                self.logger.info(
-                    "[mention_reply] sent channel=%s user_id=%s mode=%s intent=%s generated=%s used_tokens=%s today=%s",
-                    channel_id,
-                    author_id,
-                    response_mode,
-                    intent,
-                    bool(used_tokens),
-                    used_tokens,
-                    self.usage_tracker.tokens_used_today(),
-                )
-                return True
-            except Exception:
-                self.logger.exception("[mention_reply] failed channel=%s", channel_id)
                 try:
-                    fallback = self._direct_reply_fallback_text(reason="error", has_prompt=True)
-                    safe_fallback = sanitize_generated_chat_text(fallback, max_chars=300)
-                    await channel.send(safe_fallback)
-                    self._mark_bot_message_sent(channel_id)
+                    reply_text, used_tokens = await self.generate_direct_reply(
+                        getattr(channel, "name", "unknown"),
+                        channel_id,
+                        context,
+                        guild_id=guild_id,
+                        author_id=author_id,
+                        author_name=author_name,
+                        prompt_text=normalized_prompt,
+                        intent=intent,
+                        response_mode=response_mode,
+                        image_inputs=prepared_images.image_inputs,
+                        image_notes=prepared_images.notes,
+                    )
+                    if not reply_text:
+                        reply_text = self._direct_reply_fallback_text(
+                            reason="empty_generation",
+                            has_prompt=True,
+                        )
+                    safe_reply_text = sanitize_generated_chat_text(reply_text, max_chars=300)
+                    if not safe_reply_text:
+                        safe_reply_text = self._direct_reply_fallback_text(
+                            reason="empty_generation",
+                            has_prompt=True,
+                        )
+                    await channel.send(safe_reply_text)
+                    if used_tokens > 0:
+                        self.usage_tracker.add_tokens(used_tokens)
+                    self._mark_bot_message_sent(channel_id, feature_name="join")
                     self._remember_bot_reply(
                         user_id=author_id,
                         user_name=author_name,
                         channel_id=channel_id,
                         guild_id=guild_id,
                         scope_key=scope_key,
-                        text=safe_fallback,
+                        text=safe_reply_text,
                         purpose="direct_mention",
-                        response_mode="social",
+                        response_mode=response_mode,
                         reply_to_message_id=getattr(message, "id", None),
                     )
                     self.logger.info(
-                        "[mention_reply] sent_fallback channel=%s user_id=%s reason=error",
+                        "[mention_reply] sent channel=%s user_id=%s mode=%s intent=%s generated=%s used_tokens=%s today=%s",
                         channel_id,
                         author_id,
+                        response_mode,
+                        intent,
+                        bool(used_tokens),
+                        used_tokens,
+                        self.usage_tracker.tokens_used_today(),
                     )
                     return True
                 except Exception:
-                    self.logger.exception("[mention_reply] fallback_send_failed channel=%s", channel_id)
-                    return False
+                    self.logger.exception("[mention_reply] failed channel=%s", channel_id)
+                    try:
+                        fallback = self._direct_reply_fallback_text(reason="error", has_prompt=True)
+                        safe_fallback = sanitize_generated_chat_text(fallback, max_chars=300)
+                        await channel.send(safe_fallback)
+                        self._mark_bot_message_sent(channel_id)
+                        self._remember_bot_reply(
+                            user_id=author_id,
+                            user_name=author_name,
+                            channel_id=channel_id,
+                            guild_id=guild_id,
+                            scope_key=scope_key,
+                            text=safe_fallback,
+                            purpose="direct_mention",
+                            response_mode="social",
+                            reply_to_message_id=getattr(message, "id", None),
+                        )
+                        self.logger.info(
+                            "[mention_reply] sent_fallback channel=%s user_id=%s reason=error",
+                            channel_id,
+                            author_id,
+                        )
+                        return True
+                    except Exception:
+                        self.logger.exception("[mention_reply] fallback_send_failed channel=%s", channel_id)
+                        return False
+        finally:
+            prepared_images.cleanup()
 
     async def generate_join(
         self,
@@ -1158,6 +1194,8 @@ class JoinFeature:
         response_mode: ConversationResponseMode = "social",
         focus_user_id: int | None = None,
         latest_text: str = "",
+        image_inputs: tuple[ConversationImageInput, ...] = (),
+        image_notes: tuple[str, ...] = (),
     ) -> tuple[str, int]:
         reply = await self.conversation_agent.generate_reply(
             self.build_join_request(
@@ -1169,6 +1207,8 @@ class JoinFeature:
                 response_mode=response_mode,
                 focus_user_id=focus_user_id,
                 latest_text=latest_text,
+                image_inputs=image_inputs,
+                image_notes=image_notes,
             )
         )
         return reply.text, usage_tokens_from_reply(reply)
@@ -1272,7 +1312,12 @@ class JoinFeature:
                 mention=decision.mention,
                 response_mode=response_mode,
             )
+            prepared_images = PreparedConversationImages()
             try:
+                prepared_images = await prepare_conversation_images(
+                    message,
+                    logger=self.logger,
+                )
                 join_text, used_tokens = await self.generate_join(
                     getattr(message.channel, "name", "unknown"),
                     channel_id,
@@ -1282,6 +1327,8 @@ class JoinFeature:
                     response_mode=response_mode,
                     focus_user_id=getattr(getattr(message, "author", None), "id", None),
                     latest_text=str(getattr(message, "content", "") or ""),
+                    image_inputs=prepared_images.image_inputs,
+                    image_notes=prepared_images.notes,
                 )
                 if not join_text:
                     if used_tokens > 0:
@@ -1336,3 +1383,5 @@ class JoinFeature:
             except Exception:
                 self.logger.exception("[join] failed channel=%s", channel_id)
                 return False
+            finally:
+                prepared_images.cleanup()

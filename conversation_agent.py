@@ -10,6 +10,15 @@ ConversationResponseMode = Literal["social", "answer"]
 
 
 @dataclass(frozen=True)
+class ConversationImageInput:
+    source_label: str
+    filename: str
+    image_url: str = ""
+    local_path: str = ""
+    mime_type: str = ""
+
+
+@dataclass(frozen=True)
 class ConversationAgentRequest:
     channel_id: int
     thread_key: str
@@ -21,6 +30,8 @@ class ConversationAgentRequest:
     max_reply_chars: int
     working_memory_summary: str = ""
     retrieved_memories: tuple[str, ...] = ()
+    image_inputs: tuple[ConversationImageInput, ...] = ()
+    image_notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -60,4 +71,24 @@ def render_memory_sections(request: ConversationAgentRequest) -> str:
     working_summary = str(request.working_memory_summary or "").strip()
     if working_summary:
         parts.append("working_memory:\n" + working_summary)
+    return "\n\n".join(parts)
+
+
+def render_image_sections(request: ConversationAgentRequest) -> str:
+    parts: list[str] = []
+    image_inputs = tuple(
+        item
+        for item in request.image_inputs
+        if str(item.source_label or "").strip() or str(item.filename or "").strip()
+    )
+    if image_inputs:
+        lines = ["image_context:"]
+        for index, item in enumerate(image_inputs, start=1):
+            label = " ".join((item.source_label or "").split()) or "画像"
+            filename = " ".join((item.filename or "").split()) or f"image_{index}"
+            lines.append(f"- image_{index}: {label} / {filename}")
+        parts.append("\n".join(lines))
+    notes = tuple(note for note in request.image_notes if str(note).strip())
+    if notes:
+        parts.append("image_read_notes:\n" + "\n".join(f"- {note}" for note in notes))
     return "\n\n".join(parts)

@@ -58,6 +58,46 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("thread-123", command)
         self.assertEqual(command[-1], "hello")
 
+    def test_build_exec_command_includes_images_when_present(self) -> None:
+        config = CodexExecConfig(
+            workspace="/tmp/workspace",
+            sandbox="read-only",
+            model="gpt-5.3-codex",
+            timeout_seconds=30,
+            max_reply_chars=1800,
+            thread_state_path="/tmp/threads.json",
+        )
+
+        command = _build_exec_command(
+            "hello",
+            config=config,
+            image_paths=("/tmp/one.png", "/tmp/two.jpg"),
+        )
+
+        self.assertIn("--image", command)
+        self.assertIn("/tmp/one.png", command)
+        self.assertIn("/tmp/two.jpg", command)
+
+    def test_build_resume_command_includes_images_when_present(self) -> None:
+        config = CodexExecConfig(
+            workspace="/tmp/workspace",
+            sandbox="read-only",
+            model="gpt-5.3-codex",
+            timeout_seconds=30,
+            max_reply_chars=1800,
+            thread_state_path="/tmp/threads.json",
+        )
+
+        command = _build_resume_command(
+            "hello",
+            "thread-123",
+            config=config,
+            image_paths=("/tmp/one.png",),
+        )
+
+        self.assertIn("--image", command)
+        self.assertIn("/tmp/one.png", command)
+
     def test_reset_saved_thread_id_deletes_only_target_channel(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             thread_state_path = Path(tmp_dir) / "threads.json"
