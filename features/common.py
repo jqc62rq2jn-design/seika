@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import random
 import re
@@ -8,6 +9,7 @@ from dataclasses import dataclass
 
 import discord
 
+from codex_typing import maybe_typing
 from seika_env import SeikaConfig, clamp
 from seika_state import RuntimeState
 
@@ -291,6 +293,8 @@ async def send_chat_response(
     reply_probability: float = 0.0,
     random_func: Callable[[], float] | None = None,
     max_messages: int = 3,
+    inter_message_delay_seconds: float = 0.0,
+    typing_between_messages: bool = False,
 ) -> DeliveredChatResponse:
     safe_text = sanitize_generated_chat_text(text, max_chars=max_chars)
     chunks = split_chat_response(safe_text, max_messages=max_messages)
@@ -312,6 +316,15 @@ async def send_chat_response(
         if index == 0 and should_reply and reply_target is not None:
             kwargs["reference"] = reply_target
             kwargs["mention_author"] = False
+        if index > 0 and inter_message_delay_seconds > 0:
+            if typing_between_messages:
+                async with maybe_typing(channel):
+                    await asyncio.sleep(inter_message_delay_seconds)
+                    await send_method(chunk, **kwargs)
+            else:
+                await asyncio.sleep(inter_message_delay_seconds)
+                await send_method(chunk, **kwargs)
+            continue
         await send_method(chunk, **kwargs)
     return DeliveredChatResponse(messages=chunks, replied=should_reply)
 
