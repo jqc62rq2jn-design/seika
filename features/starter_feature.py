@@ -67,6 +67,7 @@ STARTER_INTENT_SUPPLEMENTS = {
     "quiet_checkin": "静かさへの短い様子見に留め、返答を強制しない。",
 }
 _MAX_RESPONSE_MESSAGES = 3
+_INTER_MESSAGE_TYPING_SECONDS = 5.0
 
 
 class StarterFeature:
@@ -761,12 +762,14 @@ class StarterFeature:
                         if used_tokens_total > 0:
                             self.usage_tracker.add_tokens(used_tokens_total)
                         return False
-                    delivery = await send_chat_response(
-                        channel,
-                        starter_text,
-                        max_chars=300,
-                        max_messages=_MAX_RESPONSE_MESSAGES,
-                    )
+                delivery = await send_chat_response(
+                    channel,
+                    starter_text,
+                    max_chars=300,
+                    max_messages=_MAX_RESPONSE_MESSAGES,
+                    inter_message_delay_seconds=_INTER_MESSAGE_TYPING_SECONDS,
+                    typing_between_messages=True,
+                )
                 if used_tokens_total > 0:
                     self.usage_tracker.add_tokens(used_tokens_total)
                 now_sent = utc_now()
