@@ -12,6 +12,7 @@ from codex_mention import extract_mention_or_reply_codex_prompt
 from codex_request import run_codex_request, validate_codex_prompt
 from sensitive_masking import mask_sensitive_ids
 from codex_exec import reset_saved_thread_id
+from conversation_images import prepare_conversation_images
 from features.common import is_reply_to_user_id, resolve_referenced_message
 
 
@@ -150,65 +151,86 @@ class SeikaCodexHandlers:
                 )
             return True
 
-        if prompt is None:
-            return False
+        prepared_images = await prepare_conversation_images(message, logger=self.deps.logger)
+        try:
+            if prompt is None and not prepared_images.has_context():
+                return False
 
-        if not self.deps.config.codex_exec_enabled:
-            await message.channel.send("codex実行は無効化されています。")
-            return True
+            if not self.deps.config.codex_exec_enabled:
+                await message.channel.send("codex実行は無効化されています。")
+                return True
 
-        validated_prompt, error = validate_codex_prompt(
-            prompt_raw=prompt,
-            max_prompt_chars=self.deps.config.codex_exec_max_prompt_chars,
-            empty_message="prompt が空です。",
-        )
-        if error:
-            await message.channel.send(error)
-            return True
+            operator_prompt = (prompt or "").strip()
+            if prepared_images.has_context():
+                if not operator_prompt:
+                    operator_prompt = "添付画像や返信先画像を見て、内容に触れながら自然に返答してください。"
+                if prepared_images.image_inputs:
+                    operator_prompt = f"{operator_prompt}\n\n添付画像も参照してください。"
+                if prepared_images.notes:
+                    operator_prompt = (
+                        f"{operator_prompt}\n\n画像補足:\n- " + "\n- ".join(prepared_images.notes)
+                    )
 
-        channel_id = getattr(message.channel, "id", None)
-        thread_key = self.deps.resolve_codex_thread_key(
-            channel_id=channel_id,
-            user_id=getattr(message.author, "id", None),
-        )
+            validated_prompt, error = validate_codex_prompt(
+                prompt_raw=operator_prompt,
+                max_prompt_chars=self.deps.config.codex_exec_max_prompt_chars,
+                empty_message="prompt が空です。",
+            )
+            if error:
+                await message.channel.send(error)
+                return True
 
-        if self.deps.codex_worker_enabled:
-            await self._enqueue_worker_request(
+            channel_id = getattr(message.channel, "id", None)
+            thread_key = self.deps.resolve_codex_thread_key(
+                channel_id=channel_id,
+                user_id=getattr(message.author, "id", None),
+            )
+            image_paths = tuple(
+                item.local_path
+                for item in prepared_images.image_inputs
+                if str(item.local_path or "").strip()
+            )
+
+            if self.deps.codex_worker_enabled and not image_paths and not prepared_images.notes:
+                await self._enqueue_worker_request(
+                    source="mention",
+                    restart_source="mention",
+                    user_id=message.author.id,
+                    channel_id=message.channel.id,
+                    prompt=validated_prompt or "",
+                    thread_key=thread_key,
+                    output_mode=self.deps.resolve_codex_output_mode(
+                        channel_id=channel_id,
+                        override_mode=None,
+                    ),
+                    destination="channel",
+                    restart_channel_id=channel_id,
+                    send_text=message.channel.send,
+                )
+                return True
+
+            await self._run_direct_request(
+                log_key="mention",
                 source="mention",
                 restart_source="mention",
                 user_id=message.author.id,
-                channel_id=message.channel.id,
                 prompt=validated_prompt or "",
                 thread_key=thread_key,
+                lock_busy_message="このチャンネルでは現在codexジョブを実行中です。完了後に再実行してください。",
+                send_text=message.channel.send,
                 output_mode=self.deps.resolve_codex_output_mode(
                     channel_id=channel_id,
                     override_mode=None,
                 ),
+                typing_cm=message.channel.typing(),
                 destination="channel",
-                restart_channel_id=channel_id,
-                send_text=message.channel.send,
+                channel_id=channel_id,
+                task_name=f"seika-codex-mention-{thread_key or 'unknown'}",
+                image_paths=image_paths,
             )
             return True
-
-        await self._run_direct_request(
-            log_key="mention",
-            source="mention",
-            restart_source="mention",
-            user_id=message.author.id,
-            prompt=validated_prompt or "",
-            thread_key=thread_key,
-            lock_busy_message="このチャンネルでは現在codexジョブを実行中です。完了後に再実行してください。",
-            send_text=message.channel.send,
-            output_mode=self.deps.resolve_codex_output_mode(
-                channel_id=channel_id,
-                override_mode=None,
-            ),
-            typing_cm=message.channel.typing(),
-            destination="channel",
-            channel_id=channel_id,
-            task_name=f"seika-codex-mention-{thread_key or 'unknown'}",
-        )
-        return True
+        finally:
+            prepared_images.cleanup()
 
     async def handle_slash_command(
         self,
@@ -550,6 +572,7 @@ class SeikaCodexHandlers:
         destination: str,
         channel_id: int | None,
         task_name: str,
+        image_paths: tuple[str, ...] = (),
     ) -> None:
         async def on_started(request_id: str) -> None:
             await self.deps.codex_restart_notifier.mark_started(
@@ -581,6 +604,7 @@ class SeikaCodexHandlers:
                 typing_cm=typing_cm,
                 on_started=on_started,
                 on_finished=on_finished,
+                image_paths=image_paths,
             ),
             name=task_name,
         )
