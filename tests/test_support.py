@@ -92,6 +92,7 @@ def make_config(**overrides) -> SeikaConfig:
         "kintai_auto_run_plan_path": "data/kintai_auto_run_plan.json",
         "kintai_auto_run_history_retention_days": 90,
         "kintai_auto_run_poll_seconds": 15,
+        "apple_music_presence_enabled": False,
         "x_feed_enabled": False,
         "pixiv_feed_enabled": False,
         "youtube_feed_enabled": False,

@@ -22,6 +22,7 @@ FeatureName = Literal[
     "starter",
     "year_progress",
     "kintai_auto_run",
+    "apple_music_presence",
     "x_feed",
     "pixiv_feed",
     "youtube_feed",
@@ -77,6 +78,7 @@ class SeikaCommandDeps:
     codex_handlers: Any
     year_progress_service: Any
     kintai_auto_run_service: Any
+    apple_music_presence_service: Any
     x_feed_service: Any
     pixiv_feed_service: Any
     youtube_feed_service: Any
@@ -120,6 +122,7 @@ class SeikaCommandHandlers:
             return False
         service_by_feature = {
             "kintai_auto_run": self.deps.kintai_auto_run_service,
+            "apple_music_presence": self.deps.apple_music_presence_service,
             "x_feed": self.deps.x_feed_service,
             "pixiv_feed": self.deps.pixiv_feed_service,
             "youtube_feed": self.deps.youtube_feed_service,
@@ -382,6 +385,11 @@ class SeikaCommandHandlers:
         status_lines.append(
             self.deps.kintai_auto_run_service.status_line(
                 feature_state=self.deps.feature_state_text("kintai_auto_run")
+            )
+        )
+        status_lines.append(
+            self.deps.apple_music_presence_service.status_line(
+                feature_state=self.deps.feature_state_text("apple_music_presence")
             )
         )
         self.deps.record_audit(
