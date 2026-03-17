@@ -12,7 +12,6 @@
 - デプロイ元: `/Users/tamakuwa/seika`
 - 実行先: `/home/ubuntu/seika`
 - Oracle 側の Budget Alert と Quota は事前設定済み
-- OpenAI API の課金上限は別途管理する
 
 ---
 

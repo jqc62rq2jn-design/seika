@@ -166,7 +166,7 @@ class SeikaStatusTests(unittest.TestCase):
             "talk_backends: join=codex_conversation starter=codex_conversation direct_mention=disabled",
             text,
         )
-        self.assertIn("talk_openai_usage_today: 100 tokens (talk.join path only)", text)
+        self.assertIn("talk_usage_today: 100 tokens (talk.join/starter generated reply paths)", text)
         self.assertIn(
             "runtime_git: branch=master head=a456f5ce3a71 tracked_dirty=False untracked_count=2",
             text,

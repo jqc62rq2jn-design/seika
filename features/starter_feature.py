@@ -15,7 +15,7 @@ from conversation_agent import (
     usage_tokens_from_reply,
 )
 from features.common import format_prompt_chat_transcript
-from features.common import openai_call_block_reason
+from features.common import talk_call_block_reason
 from features.common import prompt_safe_model_text
 from features.common import record_bot_message_activity
 from features.common import sanitize_generated_chat_text
@@ -540,7 +540,7 @@ class StarterFeature:
             return False
         if attempt_roll >= probability:
             return False
-        block_reason = openai_call_block_reason(
+        block_reason = talk_call_block_reason(
             config=self.config,
             state=self.state,
             channel_id=channel_id,
@@ -639,7 +639,7 @@ class StarterFeature:
                     phase="recheck",
                 )
                 return False
-            block_reason = openai_call_block_reason(
+            block_reason = talk_call_block_reason(
                 config=self.config,
                 state=self.state,
                 channel_id=channel_id,
@@ -756,7 +756,7 @@ class StarterFeature:
                     self.usage_tracker.add_tokens(used_tokens_total)
                 now_sent = utc_now()
                 self.state.last_bot_activity_at[channel_id] = now_sent
-                self.state.starter_openai_last_activity_at[channel_id] = now_sent
+                self.state.starter_talk_last_activity_at[channel_id] = now_sent
                 self.state.starter_last_activity_at[channel_id] = now_sent
                 self.state.starter_recent_topics[channel_id].append(safe_starter_text)
                 record_bot_message_activity(

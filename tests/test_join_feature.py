@@ -168,7 +168,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.usage.tokens_used_today(), 42)
         self.assertEqual(self.state.messages_since_join[channel_id], 0)
         self.assertGreater(
-            self.state.join_openai_last_activity_at[channel_id],
+            self.state.join_talk_last_activity_at[channel_id],
             dt.datetime.min.replace(tzinfo=dt.timezone.utc),
         )
 
@@ -268,7 +268,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         )
         self.feature.config = self.config
         self.state.messages_since_join[channel_id] = 0
-        self.state.join_openai_last_activity_at[channel_id] = dt.datetime.now(dt.timezone.utc)
+        self.state.join_talk_last_activity_at[channel_id] = dt.datetime.now(dt.timezone.utc)
         self.state.recent_messages[channel_id] = deque(
             [
                 {"author_id": 1, "author_name": "a", "text": "seika いる？"},
@@ -297,7 +297,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         )
         self.feature.config = self.config
         self.state.messages_since_join[channel_id] = 0
-        self.state.join_openai_last_activity_at[channel_id] = dt.datetime.now(dt.timezone.utc)
+        self.state.join_talk_last_activity_at[channel_id] = dt.datetime.now(dt.timezone.utc)
         self.state.recent_messages[channel_id] = deque(
             [
                 {"author_id": 1, "author_name": "a", "text": "前の続きなんだけど"},
@@ -329,7 +329,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         )
         self.feature.config = self.config
         self.state.messages_since_join[channel_id] = 0
-        self.state.join_openai_last_activity_at[channel_id] = dt.datetime.now(dt.timezone.utc)
+        self.state.join_talk_last_activity_at[channel_id] = dt.datetime.now(dt.timezone.utc)
         now = dt.datetime.now(dt.timezone.utc)
         self.state.recent_messages[channel_id] = deque(
             [
@@ -421,7 +421,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
                 {"author_id": 2, "author_name": "b", "text": "world"},
             ]
         )
-        self.state.starter_openai_last_activity_at[channel_id] = dt.datetime.now(dt.timezone.utc)
+        self.state.starter_talk_last_activity_at[channel_id] = dt.datetime.now(dt.timezone.utc)
         message = self._build_message(channel_id=channel_id)
 
         with patch("features.join_feature.random.random", return_value=0.0):
