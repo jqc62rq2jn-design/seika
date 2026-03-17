@@ -56,6 +56,7 @@ from seika_codex_handlers import SeikaCodexHandlerDeps, SeikaCodexHandlers
 from seika_commands import SeikaCommandDeps, SeikaCommandHandlers
 from coveredge_feed_service import CoveredgeFeedService
 from cover_feed_service import CoverFeedService
+from apple_music_presence_service import AppleMusicPresenceService
 from apple_newsroom_feed_service import AppleNewsroomFeedService
 from openai_release_feed_service import OpenAIReleaseFeedService
 from white_house_feed_service import WhiteHouseFeedService
@@ -186,6 +187,10 @@ openai_release_feed_service = OpenAIReleaseFeedService(
     notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(
         channel_id, "openai_release_feed"
     ),
+)
+apple_music_presence_service = AppleMusicPresenceService(
+    discord_client=client,
+    enabled=config.apple_music_presence_enabled,
 )
 year_progress_service = YearProgressService(
     discord_client=client,
@@ -434,6 +439,11 @@ def _feature_state_text(feature: str) -> str:
         if not kintai_auto_run_service.started and kintai_auto_run_service.last_status_error():
             return "error"
         return "running"
+    if feature == "apple_music_presence":
+        if apple_music_presence_service.started and apple_music_presence_service.last_status_error():
+            return "degraded"
+        if not apple_music_presence_service.started and apple_music_presence_service.last_status_error():
+            return "error"
     if feature == "x_feed":
         if x_feed_service.started and x_feed_service.consecutive_loop_failures() > 0:
             return "degraded"
@@ -955,6 +965,8 @@ async def _pause_feature(feature: str) -> None:
         await year_progress_service.stop()
     if feature == "kintai_auto_run":
         await kintai_auto_run_service.stop()
+    if feature == "apple_music_presence":
+        await apple_music_presence_service.stop()
     if feature == "x_feed":
         await x_feed_service.stop()
     if feature == "pixiv_feed":
@@ -983,6 +995,8 @@ async def _resume_feature(feature: str) -> None:
             await year_progress_service.start()
         if feature == "kintai_auto_run":
             await kintai_auto_run_service.start()
+        if feature == "apple_music_presence":
+            await apple_music_presence_service.start()
         if feature == "x_feed":
             await x_feed_service.start()
         if feature == "pixiv_feed":
@@ -1070,6 +1084,7 @@ command_handlers = SeikaCommandHandlers(
         codex_handlers=codex_handlers,
         year_progress_service=year_progress_service,
         kintai_auto_run_service=kintai_auto_run_service,
+        apple_music_presence_service=apple_music_presence_service,
         x_feed_service=x_feed_service,
         pixiv_feed_service=pixiv_feed_service,
         youtube_feed_service=youtube_feed_service,
@@ -1179,6 +1194,13 @@ async def _start_leader_runtime() -> None:
         paused=state.feature_paused.get("kintai_auto_run", False),
         pause_reason="paused",
         service=kintai_auto_run_service,
+        logger=logger,
+    )
+    await start_optional_service(
+        feature_name="apple_music_presence",
+        paused=state.feature_paused.get("apple_music_presence", False),
+        pause_reason="paused",
+        service=apple_music_presence_service,
         logger=logger,
     )
 
@@ -1384,7 +1406,7 @@ async def _handle_standby_ready() -> None:
     if codex_worker_enabled:
         logger.info("[codex_worker] standby instance: worker startup skipped")
     logger.info(
-        "[leader] standby instance: starter/year_progress/kintai_auto_run/x_feed/pixiv_feed/youtube_feed/cover_feed/coveredge_feed/apple_newsroom_feed/white_house_feed/openai_release_feed startup skipped"
+        "[leader] standby instance: starter/year_progress/kintai_auto_run/apple_music_presence/x_feed/pixiv_feed/youtube_feed/cover_feed/coveredge_feed/apple_newsroom_feed/white_house_feed/openai_release_feed startup skipped"
     )
     if not leader_eligible:
         logger.info("[leader] promotion disabled for role=%s", instance_role)
@@ -1455,6 +1477,7 @@ async def shutdown() -> None:
             pass
     await year_progress_service.stop()
     await kintai_auto_run_service.stop()
+    await apple_music_presence_service.stop()
     await x_feed_service.stop()
     await pixiv_feed_service.stop()
     await youtube_feed_service.stop()
