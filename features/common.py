@@ -427,7 +427,7 @@ def summarize_bot_behavior_metrics(
     )
 
 
-def openai_call_block_reason(
+def talk_call_block_reason(
     *,
     config: SeikaConfig,
     state: RuntimeState,

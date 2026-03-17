@@ -398,9 +398,9 @@ def build_status_lines(
     direct_mention_backend = conversation_backend if direct_mention_enabled else "disabled"
     direct_mention_state = "enabled" if direct_mention_enabled else "disabled"
     usage_scope_text = (
-        "talk.join/direct_mention path"
+        "talk.join/direct_mention/starter generated reply paths"
         if direct_mention_enabled
-        else "talk.join path only"
+        else "talk.join/starter generated reply paths"
     )
 
     lines = [
@@ -425,7 +425,7 @@ def build_status_lines(
             f"tz={year_progress_timezone}, check={year_progress_check_interval_seconds}s)"
         ),
         f"talk_backends: join={conversation_backend} starter={conversation_backend} direct_mention={direct_mention_backend}",
-        f"talk_openai_usage_today: {tokens_today} tokens ({usage_scope_text})",
+        f"talk_usage_today: {tokens_today} tokens ({usage_scope_text})",
         f"channels: {len(target_channel_ids)} [{channels_summary}]",
         runtime_git_text,
         (

@@ -118,12 +118,6 @@ python3 scripts/smoke_public_feeds.py
 
 - `JOIN_TOKEN` または `TOKEN`
 
-## Optional Env Vars
-
-- `OPENAI_API_KEY` (`OpenAIConversationAgent` を使う場合のみ)
-- `OPENAI_ORG_ID`
-- `JOIN_OPENAI_MODEL`
-
 ## Common Env Vars
 
 - `JOIN_TARGET_GUILD_ID`
@@ -160,14 +154,6 @@ python3 scripts/smoke_public_feeds.py
 - `STARTER_MODE_AMBIENT_WEIGHT` (default: `1.0`)
 - `JOIN_USAGE_FILE` (default: `reply_usage.json`)
 - `JOIN_USAGE_RETENTION_DAYS` (default: `90`)
-
-## OpenAI Retry Env Vars
-
-- `SEIKA_OPENAI_TIMEOUT_SECONDS` (default: `20.0`)
-- `SEIKA_OPENAI_RETRY_COUNT` (default: `3`)
-- `SEIKA_OPENAI_RETRY_BACKOFF_BASE_SECONDS` (default: `1.0`)
-- `SEIKA_OPENAI_RETRY_MAX_BACKOFF_SECONDS` (default: `8.0`)
-- `SEIKA_OPENAI_RATE_LIMIT_WAIT_SECONDS` (default: `10.0`)
 
 ## Command Env Vars
 

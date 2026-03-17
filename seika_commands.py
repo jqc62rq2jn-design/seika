@@ -409,18 +409,18 @@ class SeikaCommandHandlers:
 
         lines = [
             (
-                "talk_openai_usage_7d: "
+                "talk_usage_7d: "
                 f"total_tokens={summary_7d.total_tokens} total_calls={summary_7d.total_calls} "
                 f"avg_tokens_per_day={summary_7d.average_tokens_per_day:.1f} "
                 f"active_days={summary_7d.active_days}/{summary_7d.days}"
             ),
             (
-                "talk_openai_usage_30d: "
+                "talk_usage_30d: "
                 f"total_tokens={summary_30d.total_tokens} total_calls={summary_30d.total_calls} "
                 f"avg_tokens_per_day={summary_30d.average_tokens_per_day:.1f} "
                 f"active_days={summary_30d.active_days}/{summary_30d.days}"
             ),
-            "talk_openai_usage_scope: talk.join/direct_mention path only; talk.starter uses codex_exec",
+            "talk_usage_scope: generated reply paths (talk.join/direct_mention/starter)",
         ]
         self.deps.record_audit(
             user_id=interaction.user.id,

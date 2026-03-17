@@ -78,23 +78,11 @@ def generate_doctor_checks(
     checks: list[DoctorCheck] = []
 
     bot_token = first_env("JOIN_TOKEN", "TOKEN")
-    openai_key = first_env("OPENAI_API_KEY")
     checks.append(
         DoctorCheck(
             "OK" if bot_token else "ERROR",
             "env.bot_token",
             "JOIN_TOKEN/TOKEN is set" if bot_token else "JOIN_TOKEN or TOKEN is missing",
-        )
-    )
-    checks.append(
-        DoctorCheck(
-            "OK",
-            "env.openai_api_key",
-            (
-                "OPENAI_API_KEY is set"
-                if openai_key
-                else "OPENAI_API_KEY is not set (optional unless OpenAI backend is used)"
-            ),
         )
     )
 

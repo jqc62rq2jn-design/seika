@@ -200,7 +200,7 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.usage.tokens_used_today(), 55)
         self.assertEqual(self.conversation_agent.requests[-1].thread_key, "starter:456")
         self.assertGreater(
-            self.state.starter_openai_last_activity_at[channel_id],
+            self.state.starter_talk_last_activity_at[channel_id],
             dt.datetime.min.replace(tzinfo=dt.timezone.utc),
         )
 
@@ -413,7 +413,7 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.state.recent_messages[channel_id].append(
             {"author_id": 1, "author_name": "alice", "text": "hello", "created_at": now}
         )
-        self.state.join_openai_last_activity_at[channel_id] = now
+        self.state.join_talk_last_activity_at[channel_id] = now
 
         with patch("features.starter_feature.random.random", return_value=0.0):
             sent = await self.feature.maybe_start(channel_id)
