@@ -51,6 +51,7 @@ _MAX_COMBINED_IMAGE_INPUTS = 4
 _MAX_RESPONSE_MESSAGES = 3
 _DIRECT_MENTION_REPLY_PROBABILITY = 0.55
 _JOIN_REPLY_PROBABILITY = 0.35
+_INTER_MESSAGE_TYPING_SECONDS = 5.0
 
 JOIN_INTENT_GUIDANCE = {
     "empathy": "目的: 共感。相手の気持ちや状況に寄り添う短い一言。",
@@ -1291,15 +1292,17 @@ class JoinFeature:
                                 reason="empty_generation",
                                 has_prompt=True,
                             )
-                        delivery = await send_chat_response(
-                            channel,
-                            reply_text,
-                            max_chars=300,
-                            reply_target=message,
-                            reply_probability=_DIRECT_MENTION_REPLY_PROBABILITY,
-                            random_func=random.random,
-                            max_messages=_MAX_RESPONSE_MESSAGES,
-                        )
+                    delivery = await send_chat_response(
+                        channel,
+                        reply_text,
+                        max_chars=300,
+                        reply_target=message,
+                        reply_probability=_DIRECT_MENTION_REPLY_PROBABILITY,
+                        random_func=random.random,
+                        max_messages=_MAX_RESPONSE_MESSAGES,
+                        inter_message_delay_seconds=_INTER_MESSAGE_TYPING_SECONDS,
+                        typing_between_messages=True,
+                    )
                     delivered_text = delivery.combined_text or sanitize_generated_chat_text(
                         reply_text,
                         max_chars=300,
@@ -1333,16 +1336,17 @@ class JoinFeature:
                     self.logger.exception("[mention_reply] failed channel=%s", channel_id)
                     try:
                         fallback = self._direct_reply_fallback_text(reason="error", has_prompt=True)
-                        async with maybe_typing(channel):
-                            delivery = await send_chat_response(
-                                channel,
-                                fallback,
-                                max_chars=300,
-                                reply_target=message,
-                                reply_probability=_DIRECT_MENTION_REPLY_PROBABILITY,
-                                random_func=random.random,
-                                max_messages=_MAX_RESPONSE_MESSAGES,
-                            )
+                        delivery = await send_chat_response(
+                            channel,
+                            fallback,
+                            max_chars=300,
+                            reply_target=message,
+                            reply_probability=_DIRECT_MENTION_REPLY_PROBABILITY,
+                            random_func=random.random,
+                            max_messages=_MAX_RESPONSE_MESSAGES,
+                            inter_message_delay_seconds=_INTER_MESSAGE_TYPING_SECONDS,
+                            typing_between_messages=True,
+                        )
                         delivered_text = delivery.combined_text or sanitize_generated_chat_text(
                             fallback,
                             max_chars=300,
@@ -1545,16 +1549,18 @@ class JoinFeature:
                         image_notes=image_notes,
                         x_status_context_text=x_status_context_text,
                     )
-                    if join_text:
-                        delivery = await send_chat_response(
-                            message.channel,
-                            join_text,
-                            max_chars=300,
-                            reply_target=message,
-                            reply_probability=_JOIN_REPLY_PROBABILITY,
-                            random_func=random.random,
-                            max_messages=_MAX_RESPONSE_MESSAGES,
-                        )
+                if join_text:
+                    delivery = await send_chat_response(
+                        message.channel,
+                        join_text,
+                        max_chars=300,
+                        reply_target=message,
+                        reply_probability=_JOIN_REPLY_PROBABILITY,
+                        random_func=random.random,
+                        max_messages=_MAX_RESPONSE_MESSAGES,
+                        inter_message_delay_seconds=_INTER_MESSAGE_TYPING_SECONDS,
+                        typing_between_messages=True,
+                    )
                 if not join_text:
                     if used_tokens > 0:
                         self.usage_tracker.add_tokens(used_tokens)

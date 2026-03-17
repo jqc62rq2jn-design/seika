@@ -82,13 +82,17 @@ class _TypingContext:
     def __init__(self) -> None:
         self.entered = False
         self.exited = False
+        self.enter_count = 0
+        self.exit_count = 0
 
     async def __aenter__(self) -> "_TypingContext":
         self.entered = True
+        self.enter_count += 1
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
         self.exited = True
+        self.exit_count += 1
 
 
 class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
@@ -1114,19 +1118,23 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         message.channel.typing = lambda: typing_context
 
         with patch("features.join_feature.random.random", return_value=0.0):
-            with patch.object(
-                self.feature,
-                "generate_direct_reply",
-                new=AsyncMock(return_value=("一文。二文。三文。", 9)),
-            ):
-                handled = await self.feature.handle_direct_mention_reply(
-                    message,
-                    prompt_text="これどう思う？",
-                )
+            with patch("features.common.asyncio.sleep", new=AsyncMock()) as sleep_mock:
+                with patch.object(
+                    self.feature,
+                    "generate_direct_reply",
+                    new=AsyncMock(return_value=("一文。二文。三文。", 9)),
+                ):
+                    handled = await self.feature.handle_direct_mention_reply(
+                        message,
+                        prompt_text="これどう思う？",
+                    )
 
         self.assertTrue(handled)
         self.assertTrue(typing_context.entered)
         self.assertTrue(typing_context.exited)
+        self.assertEqual(typing_context.enter_count, 3)
+        self.assertEqual(typing_context.exit_count, 3)
+        self.assertEqual(sleep_mock.await_count, 2)
         self.assertEqual(len(message.channel.send.await_args_list), 3)
         first_call = message.channel.send.await_args_list[0]
         self.assertEqual(first_call.args, ("一文。",))
