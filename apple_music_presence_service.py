@@ -17,10 +17,15 @@ APPLE_MUSIC_RETRY_SECONDS = 60
 @dataclass(frozen=True)
 class AppleMusicTrack:
     name: str
+    artist: str
     duration_seconds: int
 
 
 def _normalize_track_name(value: str) -> str:
+    return " ".join((value or "").split()).strip()[:128]
+
+
+def _normalize_artist_name(value: str) -> str:
     return " ".join((value or "").split()).strip()[:128]
 
 
@@ -40,12 +45,32 @@ def parse_apple_music_track(stdout: str) -> AppleMusicTrack | None:
         return None
     if "\t" not in payload:
         return None
-    name_text, duration_text = payload.rsplit("\t", 1)
+    parts = payload.split("\t")
+    if len(parts) == 2:
+        name_text, duration_text = parts
+        artist_text = ""
+    else:
+        name_text = parts[0]
+        artist_text = "\t".join(parts[1:-1])
+        duration_text = parts[-1]
     name = _normalize_track_name(name_text)
+    artist = _normalize_artist_name(artist_text)
     duration_seconds = _normalize_duration_seconds(duration_text)
     if not name or duration_seconds <= 0:
         return None
-    return AppleMusicTrack(name=name, duration_seconds=duration_seconds)
+    return AppleMusicTrack(name=name, artist=artist, duration_seconds=duration_seconds)
+
+
+def build_track_presence_name(track: AppleMusicTrack) -> str:
+    suffix = " を再生中"
+    core = track.name
+    if track.artist:
+        core = f"{track.name} by {track.artist}"
+    available = max(1, 128 - len(suffix))
+    compact_core = " ".join(core.split()).strip()
+    if len(compact_core) > available:
+        compact_core = compact_core[:available].rstrip()
+    return f"{compact_core}{suffix}"
 
 
 def _build_random_track_script() -> list[str]:
@@ -54,7 +79,11 @@ def _build_random_track_script() -> list[str]:
         "if not (exists library playlist 1) then return \"\"",
         "if (count of tracks of library playlist 1) is 0 then return \"\"",
         "set selectedTrack to some track of library playlist 1",
-        'return (name of selectedTrack as text) & tab & (duration of selectedTrack as text)',
+        'set artistName to ""',
+        'try',
+        'set artistName to (artist of selectedTrack as text)',
+        'end try',
+        'return (name of selectedTrack as text) & tab & artistName & tab & (duration of selectedTrack as text)',
         "end tell",
     ]
 
@@ -115,6 +144,7 @@ class AppleMusicPresenceService:
         self.last_error_at: dt.datetime | None = None
         self.last_success_at: dt.datetime | None = None
         self.current_track_name = ""
+        self.current_track_artist = ""
         self.current_track_duration_seconds = 0
         self._presence_owned = False
         self.disabled_reason = ""
@@ -166,6 +196,7 @@ class AppleMusicPresenceService:
             f"{display_state} "
             f"(started={self.started}, enabled={self.enabled}, "
             f"last_track={self.current_track_name or '-'}, "
+            f"artist={self.current_track_artist or '-'}, "
             f"duration={self.current_track_duration_seconds or '-'}s, "
             f"last_success_at={self._format_dt(self.last_success_at)}, "
             f"last_error={self.last_error or '-'}, "
@@ -192,22 +223,25 @@ class AppleMusicPresenceService:
             self.logger.info("[apple_music_presence] no track available; retrying")
             return float(APPLE_MUSIC_RETRY_SECONDS)
 
+        presence_name = build_track_presence_name(track)
         await self.discord_client.change_presence(
             activity=discord.Activity(
                 type=discord.ActivityType.listening,
-                name=track.name,
+                name=presence_name,
             )
         )
         now = dt.datetime.now(dt.timezone.utc)
         self.current_track_name = track.name
+        self.current_track_artist = track.artist
         self.current_track_duration_seconds = track.duration_seconds
         self.last_success_at = now
         self.last_error = ""
         self.last_error_at = None
         self._presence_owned = True
         self.logger.info(
-            "[apple_music_presence] updated track=%s duration=%ss",
+            "[apple_music_presence] updated track=%s artist=%s duration=%ss",
             track.name,
+            track.artist or "-",
             track.duration_seconds,
         )
         return float(track.duration_seconds)

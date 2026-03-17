@@ -79,7 +79,7 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
                 status_line=lambda feature_state=None: (
                     "apple_music_presence: "
                     f"{feature_state or 'running'} "
-                    "(started=False, enabled=False, last_track=-, duration=-s, "
+                    "(started=False, enabled=False, last_track=-, artist=-, duration=-s, "
                     "last_success_at=-, last_error=-, disabled_reason=-)"
                 ),
             ),
@@ -132,7 +132,7 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
         interaction.response.send_message.assert_awaited_once()
         sent_text = interaction.response.send_message.await_args.args[0]
         self.assertIn(
-            "apple_music_presence: running (started=False, enabled=False, last_track=-, duration=-s, "
+            "apple_music_presence: running (started=False, enabled=False, last_track=-, artist=-, duration=-s, "
             "last_success_at=-, last_error=-, disabled_reason=-)",
             sent_text,
         )

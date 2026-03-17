@@ -8,6 +8,7 @@ from apple_music_presence_service import (
     APPLE_MUSIC_RETRY_SECONDS,
     AppleMusicPresenceService,
     AppleMusicTrack,
+    build_track_presence_name,
     parse_apple_music_track,
 )
 
@@ -19,21 +20,36 @@ class _FakeDiscordClient:
 
 
 class AppleMusicPresenceServiceTests(unittest.IsolatedAsyncioTestCase):
-    def test_parse_apple_music_track_extracts_name_and_duration(self) -> None:
-        track = parse_apple_music_track("Blindfold Surgery\t171.240005493164")
+    def test_parse_apple_music_track_extracts_name_artist_and_duration(self) -> None:
+        track = parse_apple_music_track("Blindfold Surgery\tCar Bomb\t171.240005493164")
 
-        self.assertEqual(track, AppleMusicTrack(name="Blindfold Surgery", duration_seconds=171))
+        self.assertEqual(
+            track,
+            AppleMusicTrack(name="Blindfold Surgery", artist="Car Bomb", duration_seconds=171),
+        )
 
     def test_parse_apple_music_track_returns_none_for_invalid_payload(self) -> None:
         self.assertIsNone(parse_apple_music_track(""))
         self.assertIsNone(parse_apple_music_track("title-only"))
         self.assertIsNone(parse_apple_music_track("Song\t0"))
 
+    def test_build_track_presence_name_uses_artist_and_playing_suffix(self) -> None:
+        track = AppleMusicTrack(name="Blindfold Surgery", artist="Car Bomb", duration_seconds=171)
+
+        self.assertEqual(
+            build_track_presence_name(track),
+            "Blindfold Surgery by Car Bomb を再生中",
+        )
+
     async def test_refresh_once_updates_presence_and_returns_track_duration(self) -> None:
         discord_client = _FakeDiscordClient()
         library_client = SimpleNamespace(
             choose_random_track=AsyncMock(
-                return_value=AppleMusicTrack(name="Blindfold Surgery", duration_seconds=171)
+                return_value=AppleMusicTrack(
+                    name="Blindfold Surgery",
+                    artist="Car Bomb",
+                    duration_seconds=171,
+                )
             )
         )
         service = AppleMusicPresenceService(
@@ -47,8 +63,9 @@ class AppleMusicPresenceServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(delay_seconds, 171.0)
         discord_client.change_presence.assert_awaited_once()
         activity = discord_client.change_presence.await_args.kwargs["activity"]
-        self.assertEqual(activity.name, "Blindfold Surgery")
+        self.assertEqual(activity.name, "Blindfold Surgery by Car Bomb を再生中")
         self.assertEqual(service.current_track_name, "Blindfold Surgery")
+        self.assertEqual(service.current_track_artist, "Car Bomb")
         self.assertEqual(service.current_track_duration_seconds, 171)
         self.assertEqual(service.last_status_error(), "")
 
@@ -73,7 +90,11 @@ class AppleMusicPresenceServiceTests(unittest.IsolatedAsyncioTestCase):
             enabled=True,
             library_client=SimpleNamespace(
                 choose_random_track=AsyncMock(
-                    return_value=AppleMusicTrack(name="Blindfold Surgery", duration_seconds=171)
+                    return_value=AppleMusicTrack(
+                        name="Blindfold Surgery",
+                        artist="Car Bomb",
+                        duration_seconds=171,
+                    )
                 )
             ),
         )
