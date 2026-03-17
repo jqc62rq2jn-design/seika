@@ -117,7 +117,12 @@ python3 scripts/smoke_public_feeds.py
 ## Required Env Vars
 
 - `JOIN_TOKEN` または `TOKEN`
-- `OPENAI_API_KEY`
+
+## Optional Env Vars
+
+- `OPENAI_API_KEY` (`OpenAIConversationAgent` を使う場合のみ)
+- `OPENAI_ORG_ID`
+- `JOIN_OPENAI_MODEL`
 
 ## Common Env Vars
 

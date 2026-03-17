@@ -635,8 +635,6 @@ def load_config() -> SeikaConfig:
 
     if not bot_token:
         raise RuntimeError("Missing bot token: set JOIN_TOKEN or TOKEN in .env")
-    if not openai_config["openai_api_key"]:
-        raise RuntimeError("Missing OPENAI_API_KEY in .env")
 
     return SeikaConfig(
         bot_token=bot_token,
