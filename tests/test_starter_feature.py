@@ -75,6 +75,7 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.config = replace(
             self.config,
             persona_style_notes="顔文字は使わない",
+            persona_stance_notes="まず自分の観察で考えるが、筋の通った反論なら少し見方を変えてよい",
             persona_max_sentences=1,
         )
         self.feature.config = self.config
@@ -99,6 +100,12 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("response_mode: social", request.system_guidance)
         self.assertIn("starter_mode: context_followup", request.system_guidance)
         self.assertIn("intent: shared_context_ping", request.system_guidance)
+        self.assertIn("判断スタンス:", request.system_guidance)
+        self.assertIn("相手に話を合わせるためだけに結論を寄せない", request.system_guidance)
+        self.assertIn(
+            "個別スタンス: まず自分の観察で考えるが、筋の通った反論なら少し見方を変えてよい",
+            request.system_guidance,
+        )
         self.assertIn("人格プリセット:", request.system_guidance)
         self.assertIn("口調メモ: 顔文字は使わない", request.system_guidance)
         self.assertIn("樋口聖華 voice runtime guide", request.system_guidance)

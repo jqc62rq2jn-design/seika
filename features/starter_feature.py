@@ -20,7 +20,11 @@ from features.common import prompt_safe_model_text
 from features.common import record_bot_message_activity
 from features.common import sanitize_generated_chat_text
 from higuchi_seika_voice import HIGUCHI_SEIKA_PERSONA_NAME, higuchi_seika_runtime_guide
-from persona_profile import persona_profile_from_config, persona_prompt_guidance
+from persona_profile import (
+    persona_profile_from_config,
+    persona_prompt_guidance,
+    persona_stance_prompt_guidance,
+)
 from seika_env import SeikaConfig, clamp
 from seika_state import RuntimeState, generation_lock_for_channel
 from usage_tracker import UsageTracker, utc_now
@@ -412,6 +416,7 @@ class StarterFeature:
         topic_block = "\n".join(topic_lines) if topic_lines else "(なし)"
         persona = persona_profile_from_config(self.config)
         persona_guidance = persona_prompt_guidance(persona)
+        stance_guidance = persona_stance_prompt_guidance(persona)
         voice_guidance = higuchi_seika_runtime_guide(purpose="starter")
         max_sentences = max(1, min(2, persona.max_sentences))
         sentence_limit_text = "1文" if max_sentences == 1 else f"1〜{max_sentences}文"
@@ -441,6 +446,7 @@ class StarterFeature:
             f"intent: {intent}\n"
             f"mode方針: {mode_guidance}\n"
             f"intent方針: {intent_guidance}\n"
+            f"{stance_guidance}\n"
             "補助の人格プリセット(voice guide と矛盾しない範囲だけ参考):\n"
             f"{persona_guidance}\n"
             f"{runtime_supplement}\n"
