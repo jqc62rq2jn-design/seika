@@ -14,6 +14,7 @@ from higuchi_seika_voice import HIGUCHI_SEIKA_PERSONA_NAME
 from seika_state import create_runtime_state
 from talk_memory import RetrievedMemory, TalkMemoryContext, WorkingMemorySnapshot
 from tests.test_support import make_config
+from x_status_context import PreparedXStatusContext, XStatus, XStatusContextEntry
 
 
 class DummyUsageTracker:
@@ -75,6 +76,19 @@ class DummyTalkMemory:
 
     def record_bot_reply(self, **kwargs) -> None:
         self.bot_replies.append(kwargs)
+
+
+class _TypingContext:
+    def __init__(self) -> None:
+        self.entered = False
+        self.exited = False
+
+    async def __aenter__(self) -> "_TypingContext":
+        self.entered = True
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        self.exited = True
 
 
 class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
@@ -891,6 +905,59 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.image_inputs[0].filename, "photo.png")
         self.assertIn("読み取れませんでした", request.image_notes[0])
 
+    async def test_handle_message_includes_x_status_context_and_images(self) -> None:
+        channel_id = 456
+        self.state.messages_since_join[channel_id] = 1
+        self.state.recent_messages[channel_id].append(
+            {"author_id": 1, "author_name": "a", "text": "リンク見て", "created_at": dt.datetime.now(dt.timezone.utc)}
+        )
+        message = self._build_message(channel_id=channel_id)
+        message.content = "https://x.com/openai/status/1"
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            with patch(
+                "features.join_feature.prepare_x_status_context",
+                new=AsyncMock(
+                    return_value=PreparedXStatusContext(
+                        entries=(
+                            XStatusContextEntry(
+                                source_label="同じメッセージのXリンク",
+                                status=XStatus(
+                                    status_id="1",
+                                    url="https://x.com/openai/status/1",
+                                    text="本文",
+                                    author_name="OpenAI",
+                                    author_screen_name="openai",
+                                    quote=XStatus(
+                                        status_id="2",
+                                        url="https://x.com/quoted/status/2",
+                                        text="引用元本文",
+                                        author_name="Quoted",
+                                        author_screen_name="quoted",
+                                    ),
+                                ),
+                            ),
+                        ),
+                        image_inputs=(
+                            ConversationImageInput(
+                                source_label="同じメッセージのXポスト画像",
+                                filename="x-status.jpg",
+                                local_path="/tmp/x-status.jpg",
+                            ),
+                        ),
+                        notes=("Xリンクは先頭2件だけ参照します。",),
+                    )
+                ),
+            ):
+                handled = await self.feature.handle_message(message, channel_id)
+
+        self.assertTrue(handled)
+        request = self.conversation_agent.requests[-1]
+        self.assertIn("参照したXリンク内容", request.conversation_transcript)
+        self.assertIn("引用元本文", request.conversation_transcript)
+        self.assertIn("取得メモ", request.conversation_transcript)
+        self.assertEqual(request.image_inputs[0].filename, "x-status.jpg")
+
     async def test_generate_direct_reply_injects_talk_memory_for_author(self) -> None:
         talk_memory = DummyTalkMemory()
         self.feature.talk_memory = talk_memory
@@ -1037,6 +1104,36 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.image_inputs[0].filename, "photo.png")
         self.assertIn("(本文なしの返信 / 呼びかけ)", request.conversation_transcript)
         message.channel.send.assert_awaited_once_with("ok")
+
+    async def test_handle_direct_mention_reply_splits_messages_uses_reply_and_typing(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.id = 777
+        message.content = "<@999> これどう思う？"
+        typing_context = _TypingContext()
+        message.channel.typing = lambda: typing_context
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            with patch.object(
+                self.feature,
+                "generate_direct_reply",
+                new=AsyncMock(return_value=("一文。二文。三文。", 9)),
+            ):
+                handled = await self.feature.handle_direct_mention_reply(
+                    message,
+                    prompt_text="これどう思う？",
+                )
+
+        self.assertTrue(handled)
+        self.assertTrue(typing_context.entered)
+        self.assertTrue(typing_context.exited)
+        self.assertEqual(len(message.channel.send.await_args_list), 3)
+        first_call = message.channel.send.await_args_list[0]
+        self.assertEqual(first_call.args, ("一文。",))
+        self.assertIs(first_call.kwargs["reference"], message)
+        self.assertFalse(first_call.kwargs["mention_author"])
+        self.assertEqual(message.channel.send.await_args_list[1].args, ("二文。",))
+        self.assertEqual(message.channel.send.await_args_list[2].args, ("三文。",))
 
     async def test_handle_direct_mention_reply_includes_reply_target_images(self) -> None:
         channel_id = 456

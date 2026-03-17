@@ -120,15 +120,16 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.join_feature.handle_message.assert_not_called()
         self.assertEqual(self.state.messages_since_join[456], 0)
 
-    async def test_pipeline_stops_when_x_link_feature_handles_message(self) -> None:
+    async def test_pipeline_continues_to_join_when_x_link_feature_handles_message(self) -> None:
         message = self._build_message(content="https://x.com/openai/status/1")
         self.x_link_feature.handle_message = AsyncMock(return_value=True)
         self.link_feature.handle_message = AsyncMock(return_value=False)
 
         await self.pipeline.handle_message(message)
 
-        self.link_feature.handle_message.assert_not_called()
-        self.join_feature.handle_message.assert_not_called()
+        self.x_link_feature.handle_message.assert_awaited_once_with(message, 456)
+        self.link_feature.handle_message.assert_awaited_once_with(message, 456)
+        self.join_feature.handle_message.assert_awaited_once_with(message, 456)
 
     async def test_pipeline_runs_link_feature_even_when_x_link_feature_handles_message(self) -> None:
         message = self._build_message(content="https://x.com/openai/status/1 https://music.apple.com/us/song/test/123")
