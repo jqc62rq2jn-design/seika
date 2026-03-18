@@ -7,7 +7,7 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
@@ -81,6 +81,16 @@ class KintaiRunResult:
 
 
 @dataclass(frozen=True)
+class KintaiWorkAssignment:
+    work_date: dt.date
+    apply_run_date: dt.date
+    start_time: str
+    end_time: str
+    break_minutes: str
+    night_break_minutes: str
+
+
+@dataclass(frozen=True)
 class KintaiScheduleSelection:
     skipped: bool
     skip_reason: str
@@ -89,6 +99,16 @@ class KintaiScheduleSelection:
     end_time: str
     break_minutes: str
     night_break_minutes: str
+    target_work_dates: tuple[str, ...]
+    work_assignments: tuple[KintaiWorkAssignment, ...] = ()
+
+
+@dataclass(frozen=True)
+class KintaiClosingDecision:
+    phase: str
+    period_start: dt.date
+    period_end: dt.date
+    work_assignments: tuple[KintaiWorkAssignment, ...]
     target_work_dates: tuple[str, ...]
 
 
@@ -105,6 +125,8 @@ class KintaiPreflightDecision:
     target_work_dates: tuple[str, ...]
     fallback_used: bool = False
     warning: str = ""
+    daily_target_date: dt.date | None = None
+    closing_decision: KintaiClosingDecision | None = None
 
 
 _TARGET_MONTH_PATTERN = re.compile(r"^\d{4}-\d{2}$")
@@ -438,45 +460,29 @@ def select_shift_schedule_for_run_date(
     default_break_minutes: str,
     default_night_break_minutes: str,
 ) -> KintaiScheduleSelection:
-    months = iter_shift_schedule_months(schedule)
-    if not months:
+    matches, match_error = _collect_matching_work_assignments(
+        schedule,
+        default_start_time=default_start_time,
+        default_end_time=default_end_time,
+        default_break_minutes=default_break_minutes,
+        default_night_break_minutes=default_night_break_minutes,
+        predicate=lambda work_date, _entry, template, _month_defaults: (
+            work_date + dt.timedelta(days=derive_effective_apply_offset_days(template)) == run_date
+        ),
+    )
+    target_work_dates = tuple(assignment.work_date.isoformat() for assignment in matches)
+    if match_error:
         return KintaiScheduleSelection(
             skipped=True,
-            skip_reason="シフトJSONの必須要素が不足しています（months または単月シフト）。",
+            skip_reason=match_error,
             target_date=None,
             start_time=default_start_time,
             end_time=default_end_time,
             break_minutes=default_break_minutes,
             night_break_minutes=default_night_break_minutes,
-            target_work_dates=(),
+            target_work_dates=target_work_dates,
+            work_assignments=(),
         )
-
-    matches: list[tuple[dt.date, str, Mapping[str, object], Mapping[str, object], Mapping[str, object]]] = []
-    for month in months:
-        shift_templates = month.get("shift_templates")
-        entries = month.get("entries")
-        month_defaults = month.get("defaults")
-        if not isinstance(shift_templates, Mapping) or not isinstance(entries, list):
-            continue
-        if not isinstance(month_defaults, Mapping):
-            month_defaults = {}
-        for entry in entries:
-            if not isinstance(entry, Mapping):
-                continue
-            work_date = parse_schedule_date(entry.get("work_date") or entry.get("date"))
-            if work_date is None:
-                continue
-            shift_code = str(entry.get("shift", "")).strip()
-            if not shift_code:
-                continue
-            template = shift_templates.get(shift_code)
-            if not isinstance(template, Mapping):
-                continue
-            apply_offset = derive_effective_apply_offset_days(template)
-            if work_date + dt.timedelta(days=apply_offset) == run_date:
-                matches.append((work_date, shift_code, entry, template, month_defaults))
-
-    target_work_dates = tuple(sorted(work_date.isoformat() for work_date, _, _, _, _ in matches))
     if not matches:
         return KintaiScheduleSelection(
             skipped=True,
@@ -490,6 +496,7 @@ def select_shift_schedule_for_run_date(
             break_minutes=default_break_minutes,
             night_break_minutes=default_night_break_minutes,
             target_work_dates=target_work_dates,
+            work_assignments=(),
         )
     if len(matches) > 1:
         return KintaiScheduleSelection(
@@ -504,51 +511,20 @@ def select_shift_schedule_for_run_date(
             break_minutes=default_break_minutes,
             night_break_minutes=default_night_break_minutes,
             target_work_dates=target_work_dates,
+            work_assignments=matches,
         )
-
-    work_date, _, entry, template, month_defaults = matches[0]
-    overtime_plus_minutes = parse_optional_int(
-        entry.get(
-            "overtime_plus_minutes",
-            template.get("overtime_plus_minutes", month_defaults.get("overtime_plus_minutes")),
-        )
-    )
-    overtime_plus_minutes = 0 if overtime_plus_minutes is None else overtime_plus_minutes
-
-    try:
-        start_time = choose_hhmm(entry.get("start_time"), template.get("start_time"), default_start_time)
-        end_time_base = choose_hhmm(entry.get("end_time"), template.get("end_time"), default_end_time)
-        end_time = add_minutes_to_hhmm(end_time_base, overtime_plus_minutes)
-    except ValueError as exc:
-        return KintaiScheduleSelection(
-            skipped=True,
-            skip_reason=f"シフトJSONの時刻が不正です: {exc}",
-            target_date=None,
-            start_time=default_start_time,
-            end_time=default_end_time,
-            break_minutes=default_break_minutes,
-            night_break_minutes=default_night_break_minutes,
-            target_work_dates=target_work_dates,
-        )
-
-    break_minutes = str(entry.get("break_minutes", template.get("break_minutes", default_break_minutes))).strip()
-    if not break_minutes:
-        break_minutes = default_break_minutes
-    night_break_minutes = str(
-        entry.get("night_break_minutes", template.get("night_break_minutes", default_night_break_minutes))
-    ).strip()
-    if not night_break_minutes:
-        night_break_minutes = default_night_break_minutes
+    assignment = matches[0]
 
     return KintaiScheduleSelection(
         skipped=False,
         skip_reason="",
-        target_date=work_date,
-        start_time=start_time,
-        end_time=end_time,
-        break_minutes=break_minutes,
-        night_break_minutes=night_break_minutes,
+        target_date=assignment.work_date,
+        start_time=assignment.start_time,
+        end_time=assignment.end_time,
+        break_minutes=assignment.break_minutes,
+        night_break_minutes=assignment.night_break_minutes,
         target_work_dates=target_work_dates,
+        work_assignments=(assignment,),
     )
 
 
@@ -557,6 +533,7 @@ def resolve_kintai_preflight(
     *,
     run_date: dt.date,
     require_schedule: bool,
+    auto_run: bool = False,
 ) -> KintaiPreflightDecision:
     target_date = run_date - dt.timedelta(days=1)
     target_work_dates: tuple[str, ...] = (target_date.isoformat(),)
@@ -570,6 +547,7 @@ def resolve_kintai_preflight(
         break_minutes=config.break_minutes,
         night_break_minutes=config.night_break_minutes,
         target_work_dates=target_work_dates,
+        daily_target_date=target_date,
     )
 
     schedule_path = (config.shift_schedule_path or "").strip()
@@ -614,6 +592,7 @@ def resolve_kintai_preflight(
             target_work_dates=fallback.target_work_dates,
             fallback_used=True,
             warning=schedule_error,
+            daily_target_date=fallback.daily_target_date,
         )
 
     if schedule is None:
@@ -659,8 +638,47 @@ def resolve_kintai_preflight(
         default_break_minutes=config.break_minutes,
         default_night_break_minutes=config.night_break_minutes,
     )
-    target_work_dates = selection.target_work_dates
+    closing_decision: KintaiClosingDecision | None = None
+    if auto_run:
+        closing_decision, closing_error = resolve_auto_run_closing_decision(
+            schedule,
+            run_date=run_date,
+            default_start_time=config.start_time,
+            default_end_time=config.end_time,
+            default_break_minutes=config.break_minutes,
+            default_night_break_minutes=config.night_break_minutes,
+        )
+        if closing_error:
+            return KintaiPreflightDecision(
+                skipped=True,
+                reason=closing_error,
+                run_date=run_date,
+                target_date=None,
+                start_time=config.start_time,
+                end_time=config.end_time,
+                break_minutes=config.break_minutes,
+                night_break_minutes=config.night_break_minutes,
+                target_work_dates=(),
+            )
+
+    target_work_dates = (
+        closing_decision.target_work_dates if closing_decision is not None else selection.target_work_dates
+    )
     if selection.skipped or selection.target_date is None:
+        if closing_decision is not None:
+            return KintaiPreflightDecision(
+                skipped=False,
+                reason="",
+                run_date=run_date,
+                target_date=closing_decision.period_end,
+                start_time=config.start_time,
+                end_time=config.end_time,
+                break_minutes=config.break_minutes,
+                night_break_minutes=config.night_break_minutes,
+                target_work_dates=target_work_dates,
+                daily_target_date=None,
+                closing_decision=closing_decision,
+            )
         return KintaiPreflightDecision(
             skipped=True,
             reason=(
@@ -686,7 +704,191 @@ def resolve_kintai_preflight(
         break_minutes=selection.break_minutes,
         night_break_minutes=selection.night_break_minutes,
         target_work_dates=target_work_dates,
+        daily_target_date=selection.target_date,
+        closing_decision=closing_decision,
     )
+
+
+def _build_work_assignment(
+    *,
+    work_date: dt.date,
+    entry: Mapping[str, object],
+    template: Mapping[str, object],
+    month_defaults: Mapping[str, object],
+    default_start_time: str,
+    default_end_time: str,
+    default_break_minutes: str,
+    default_night_break_minutes: str,
+) -> KintaiWorkAssignment:
+    apply_offset = derive_effective_apply_offset_days(template)
+    overtime_plus_minutes = parse_optional_int(
+        entry.get(
+            "overtime_plus_minutes",
+            template.get("overtime_plus_minutes", month_defaults.get("overtime_plus_minutes")),
+        )
+    )
+    overtime_plus_minutes = 0 if overtime_plus_minutes is None else overtime_plus_minutes
+
+    start_time = choose_hhmm(entry.get("start_time"), template.get("start_time"), default_start_time)
+    end_time_base = choose_hhmm(entry.get("end_time"), template.get("end_time"), default_end_time)
+    end_time = add_minutes_to_hhmm(end_time_base, overtime_plus_minutes)
+
+    break_minutes = str(entry.get("break_minutes", template.get("break_minutes", default_break_minutes))).strip()
+    if not break_minutes:
+        break_minutes = default_break_minutes
+    night_break_minutes = str(
+        entry.get("night_break_minutes", template.get("night_break_minutes", default_night_break_minutes))
+    ).strip()
+    if not night_break_minutes:
+        night_break_minutes = default_night_break_minutes
+
+    return KintaiWorkAssignment(
+        work_date=work_date,
+        apply_run_date=work_date + dt.timedelta(days=apply_offset),
+        start_time=start_time,
+        end_time=end_time,
+        break_minutes=break_minutes,
+        night_break_minutes=night_break_minutes,
+    )
+
+
+def _collect_matching_work_assignments(
+    schedule: Mapping[str, object],
+    *,
+    default_start_time: str,
+    default_end_time: str,
+    default_break_minutes: str,
+    default_night_break_minutes: str,
+    predicate: Callable[[dt.date, Mapping[str, object], Mapping[str, object], Mapping[str, object]], bool],
+) -> tuple[tuple[KintaiWorkAssignment, ...], str]:
+    months = iter_shift_schedule_months(schedule)
+    if not months:
+        return (), "シフトJSONの必須要素が不足しています（months または単月シフト）。"
+
+    assignments_by_date: dict[dt.date, KintaiWorkAssignment] = {}
+    for month in months:
+        shift_templates = month.get("shift_templates")
+        entries = month.get("entries")
+        month_defaults = month.get("defaults")
+        if not isinstance(shift_templates, Mapping) or not isinstance(entries, list):
+            continue
+        if not isinstance(month_defaults, Mapping):
+            month_defaults = {}
+        for entry in entries:
+            if not isinstance(entry, Mapping):
+                continue
+            work_date = parse_schedule_date(entry.get("work_date") or entry.get("date"))
+            if work_date is None:
+                continue
+            shift_code = str(entry.get("shift", "")).strip()
+            if not shift_code:
+                continue
+            template = shift_templates.get(shift_code)
+            if not isinstance(template, Mapping):
+                continue
+            if not predicate(work_date, entry, template, month_defaults):
+                continue
+            try:
+                assignment = _build_work_assignment(
+                    work_date=work_date,
+                    entry=entry,
+                    template=template,
+                    month_defaults=month_defaults,
+                    default_start_time=default_start_time,
+                    default_end_time=default_end_time,
+                    default_break_minutes=default_break_minutes,
+                    default_night_break_minutes=default_night_break_minutes,
+                )
+            except ValueError as exc:
+                return (), f"シフトJSONの時刻が不正です: {exc}"
+            if work_date in assignments_by_date:
+                return (
+                    (),
+                    "同一勤務日に複数の勤怠候補があり対象を特定できません。"
+                    f" work_date={work_date.isoformat()}",
+                )
+            assignments_by_date[work_date] = assignment
+
+    ordered_dates = sorted(assignments_by_date)
+    return tuple(assignments_by_date[work_date] for work_date in ordered_dates), ""
+
+
+def collect_shift_schedule_period_assignments(
+    schedule: Mapping[str, object],
+    *,
+    period_start: dt.date,
+    period_end: dt.date,
+    default_start_time: str,
+    default_end_time: str,
+    default_break_minutes: str,
+    default_night_break_minutes: str,
+) -> tuple[tuple[KintaiWorkAssignment, ...], str]:
+    return _collect_matching_work_assignments(
+        schedule,
+        default_start_time=default_start_time,
+        default_end_time=default_end_time,
+        default_break_minutes=default_break_minutes,
+        default_night_break_minutes=default_night_break_minutes,
+        predicate=lambda work_date, _entry, _template, _month_defaults: period_start <= work_date <= period_end,
+    )
+
+
+def resolve_auto_run_closing_decision(
+    schedule: Mapping[str, object],
+    *,
+    run_date: dt.date,
+    default_start_time: str,
+    default_end_time: str,
+    default_break_minutes: str,
+    default_night_break_minutes: str,
+) -> tuple[KintaiClosingDecision | None, str]:
+    current_month_start = run_date.replace(day=1)
+    previous_month_end = current_month_start - dt.timedelta(days=1)
+    previous_month_start = previous_month_end.replace(day=1)
+
+    candidates: list[tuple[str, dt.date, dt.date, bool]] = [
+        (
+            "second_half",
+            previous_month_start.replace(day=16),
+            previous_month_end,
+            run_date.day == 1,
+        ),
+        (
+            "first_half",
+            current_month_start,
+            current_month_start.replace(day=15),
+            run_date.day == 16,
+        ),
+    ]
+
+    for phase, period_start, period_end, should_check in candidates:
+        if not should_check:
+            continue
+        assignments, assignment_error = collect_shift_schedule_period_assignments(
+            schedule,
+            period_start=period_start,
+            period_end=period_end,
+            default_start_time=default_start_time,
+            default_end_time=default_end_time,
+            default_break_minutes=default_break_minutes,
+            default_night_break_minutes=default_night_break_minutes,
+        )
+        if assignment_error:
+            return None, assignment_error
+        if not assignments:
+            return None, ""
+        return (
+            KintaiClosingDecision(
+                phase=phase,
+                period_start=period_start,
+                period_end=period_end,
+                work_assignments=assignments,
+                target_work_dates=tuple(assignment.work_date.isoformat() for assignment in assignments),
+            ),
+            "",
+        )
+
+    return None, ""
 
 
 async def run_kintai_automation(
@@ -710,6 +912,7 @@ async def run_kintai_automation(
         config,
         run_date=run_date,
         require_schedule=False,
+        auto_run=(source == "auto_run"),
     )
     if preflight.warning:
         active_logger.warning(
@@ -1557,125 +1760,95 @@ async def run_kintai_automation(
                         return False
                     return task.exception() is None
 
-                # 対象日は実運用判定結果（シフトJSON有効時は run_date から算出）を使う。
-                target_day = target_date.day
-                should_attempt_closing_approval = (target_date.day == 15) or (now_local.day == 17)
-
-                daily_skipped = False
+                daily_assignment = (
+                    KintaiWorkAssignment(
+                        work_date=preflight.daily_target_date,
+                        apply_run_date=run_date,
+                        start_time=input_start_time,
+                        end_time=input_end_time,
+                        break_minutes=input_break_minutes,
+                        night_break_minutes=input_night_break_minutes,
+                    )
+                    if preflight.daily_target_date is not None
+                    else None
+                )
+                closing_decision = preflight.closing_decision
                 did_closing_approval = False
                 closing_skipped_reason = ""
+                applied_work_dates: list[str] = []
+                already_applied_work_dates: list[str] = []
 
-                # 対象日が含まれる期間（1-15 / 16-末、月跨ぎ含む）へ移動する。
-                await _ensure_closeterm_target_date_visible(target_date)
+                async def _resolve_closeterm_assignment_row(
+                    assignment: KintaiWorkAssignment,
+                ) -> tuple[str, int, object, object]:
+                    target_day = assignment.work_date.day
+                    await _ensure_closeterm_target_date_visible(assignment.work_date)
+                    await _try_ensure_closeterm_unsubmitted_editable()
+                    editable = await _closeterm_has_input_form()
+                    rows = await _ensure_closeterm_target_date_visible(assignment.work_date)
+                    matches = [r for r in rows if r.get("day") == target_day and r.get("idx") is not None]
+                    if not matches:
+                        available = ", ".join(
+                            str(r.get("day"))
+                            for r in rows
+                            if isinstance(r, dict) and r.get("day") is not None and r.get("idx") is not None
+                        )
+                        raise KintaiAutomationError(
+                            "締め申請画面で対象日の行を特定できませんでした。"
+                            f"target_date={assignment.work_date.isoformat()} available_days=[{available}]"
+                        )
+                    if len(matches) != 1:
+                        raise KintaiAutomationError(
+                            "締め申請画面で対象日の行が複数見つかりました。"
+                            f"target_date={assignment.work_date.isoformat()} matches={matches}"
+                        )
 
-                # 対象期間が「申請中/承認済」状態だと入力欄が出ないことがある。
-                # 未申請へ切り替えられるなら切り替える（切り替え不可でも後続で安全に判定する）。
-                await _try_ensure_closeterm_unsubmitted_editable()
-                editable = await _closeterm_has_input_form()
+                    row_index_raw = matches[0].get("idx")
+                    if row_index_raw is None:
+                        raise KintaiAutomationError(
+                            "締め申請画面で対象日の行インデックスが取得できませんでした。"
+                        )
+                    row_index = int(row_index_raw)
+                    row_locator = await _get_closeterm_row_locator(row_index, target_day)
+                    row_apply = row_locator.locator('input[name="regist"][value="申請"]')
+                    if await row_apply.count() > 0:
+                        return "needs_apply", row_index, row_locator, row_apply
 
-                # タブ切替により期間表示がリセットされるケースに備えて、再度対象日を表示する。
-                rows = await _ensure_closeterm_target_date_visible(target_date)
-                matches = [r for r in rows if r.get("day") == target_day and r.get("idx") is not None]
-                if not matches:
-                    available = ", ".join(
-                        str(r.get("day"))
-                        for r in rows
-                        if isinstance(r, dict) and r.get("day") is not None and r.get("idx") is not None
-                    )
-                    raise KintaiAutomationError(
-                        "締め申請画面で対象日の行を特定できませんでした。"
-                        f"target_date={target_date.isoformat()} available_days=[{available}]"
-                    )
-                if len(matches) != 1:
-                    raise KintaiAutomationError(
-                        "締め申請画面で対象日の行が複数見つかりました。"
-                        f"target_date={target_date.isoformat()} matches={matches}"
-                    )
-
-                row_index_raw = matches[0].get("idx")
-                if row_index_raw is None:
-                    raise KintaiAutomationError(
-                        "締め申請画面で対象日の行インデックスが取得できませんでした。"
-                    )
-                row_index = int(row_index_raw)
-
-                row_locator = await _get_closeterm_row_locator(row_index, target_day)
-                row_apply = row_locator.locator('input[name="regist"][value="申請"]')
-                if await row_apply.count() == 0:
                     row_cancel = row_locator.locator('input[name="regist"][value="申請取消"]')
                     if await row_cancel.count() > 0:
-                        daily_skipped = True
-                        if not should_attempt_closing_approval:
-                            await _save_screenshot()
-                            await _maybe_hold()
-                            return KintaiRunResult(
-                                ok=True,
-                                skipped=True,
-                                sent_mail=False,
-                                reason=_with_context(
-                                    "対象日（"
-                                    + target_date.isoformat()
-                                    + "）は既に申請済みのため、処理を停止しました。"
-                                ),
-                                final_url=page.url,
-                                screenshot_path=str(screenshot_path),
-                                dialogs=tuple(dialog_messages),
-                                source=source,
-                            )
-                    else:
-                        row_text = (await row_locator.inner_text()).strip()
-                        if ("申請中" in row_text) or ("承認済" in row_text):
-                            daily_skipped = True
-                        else:
-                            # 締め申請画面が「申請中/承認済」状態だと入力欄/申請ボタン自体が出ない。
-                            # その場合は誤操作防止のため勤怠入力はスキップし、締め承認（条件該当時）のみ試行する。
-                            if not editable:
-                                close_cancel = page.locator(
-                                    'input[name="regist"][value="締め申請取消"]'
-                                )
-                                if await close_cancel.count() > 0:
-                                    daily_skipped = True
-                                else:
-                                    current_tab = page.locator(
-                                        "ul.cols4 li.current span, ul.cols4 li.current"
-                                    )
-                                    current_tab_text = (
-                                        (await current_tab.first.inner_text()).strip()
-                                        if await current_tab.count() > 0
-                                        else ""
-                                    )
-                                    if ("申請中" in current_tab_text) or ("承認済" in current_tab_text):
-                                        daily_skipped = True
+                        return "already_applied", row_index, row_locator, row_apply
 
-                            if daily_skipped:
-                                pass
-                            elif not editable:
-                                raise KintaiAutomationError(
-                                    "締め申請画面が編集不可（入力欄なし）で、対象日が申請済みとも判定できませんでした。"
-                                    f"target_date={target_date.isoformat()} url={page.url}"
-                                )
-                            else:
-                                raise KintaiAutomationError("対象日の申請ボタンが見つかりませんでした。")
+                    row_text = (await row_locator.inner_text()).strip()
+                    if ("申請中" in row_text) or ("承認済" in row_text):
+                        return "already_applied", row_index, row_locator, row_apply
 
-                if daily_skipped and not should_attempt_closing_approval:
-                    await _save_screenshot()
-                    await _maybe_hold()
-                    return KintaiRunResult(
-                        ok=True,
-                        skipped=True,
-                        sent_mail=False,
-                        reason=_with_context(
-                            "対象日（"
-                            + target_date.isoformat()
-                            + "）は既に申請済みのため、処理を停止しました。"
-                        ),
-                        final_url=page.url,
-                        screenshot_path=str(screenshot_path),
-                        dialogs=tuple(dialog_messages),
-                        source=source,
-                    )
+                    if not editable:
+                        close_cancel = page.locator('input[name="regist"][value="締め申請取消"]')
+                        if await close_cancel.count() > 0:
+                            return "already_applied", row_index, row_locator, row_apply
 
-                if not daily_skipped:
+                        current_tab = page.locator("ul.cols4 li.current span, ul.cols4 li.current")
+                        current_tab_text = (
+                            (await current_tab.first.inner_text()).strip()
+                            if await current_tab.count() > 0
+                            else ""
+                        )
+                        if ("申請中" in current_tab_text) or ("承認済" in current_tab_text):
+                            return "already_applied", row_index, row_locator, row_apply
+
+                        raise KintaiAutomationError(
+                            "締め申請画面が編集不可（入力欄なし）で、対象日が申請済みとも判定できませんでした。"
+                            f"target_date={assignment.work_date.isoformat()} url={page.url}"
+                        )
+
+                    raise KintaiAutomationError("対象日の申請ボタンが見つかりませんでした。")
+
+                async def _submit_work_assignment(
+                    assignment: KintaiWorkAssignment,
+                    *,
+                    row_index: int,
+                    row_apply,
+                ) -> None:
                     office_selector = f"#workPlaceKbnOffice{row_index}"
                     office_locator = page.locator(office_selector)
                     if await office_locator.count() == 0:
@@ -1683,7 +1856,6 @@ async def run_kintai_automation(
                             "対象日の就業場所（オフィス）チェックボックスが見つかりませんでした。"
                         )
 
-                    # 画面遷移と競合しやすい evaluate を避け、Playwright 操作だけで確定させる。
                     if not await office_locator.is_checked():
                         await office_locator.check(force=True)
                     if not await office_locator.is_checked():
@@ -1695,10 +1867,10 @@ async def run_kintai_automation(
                     if await home_locator.count() > 0 and await home_locator.is_checked():
                         await home_locator.uncheck()
 
-                    await page.locator(f"#startTimeInput{row_index}").fill(input_start_time)
-                    await page.locator(f"#endTimeInput{row_index}").fill(input_end_time)
-                    await page.locator(f"#rstTimeInput{row_index}").fill(input_break_minutes)
-                    await page.locator(f"#nightRstTimeInput{row_index}").fill(input_night_break_minutes)
+                    await page.locator(f"#startTimeInput{row_index}").fill(assignment.start_time)
+                    await page.locator(f"#endTimeInput{row_index}").fill(assignment.end_time)
+                    await page.locator(f"#rstTimeInput{row_index}").fill(assignment.break_minutes)
+                    await page.locator(f"#nightRstTimeInput{row_index}").fill(assignment.night_break_minutes)
 
                     daily_check = page.locator('input[name="dailyChk"]')
                     if await daily_check.count() == 0:
@@ -1710,12 +1882,8 @@ async def run_kintai_automation(
                             "承認者へ日々承認の依頼メールを送信するチェックがONになりませんでした。"
                         )
 
-                    # e-TimeCardの「申請」はクリックで遷移が走るが、Playwrightのclickは暗黙に遷移完了待ちを行い
-                    # JSダイアログ等で遷移が止まると click 自体が timeout することがある。
-                    # ここでは click の遷移待ちを無効化し、明示的に「URL遷移 or メール送信画面要素」のどちらかを待つ。
                     await row_apply.first.click(no_wait_after=True)
 
-                    # 遷移しないケース（確認ダイアログをdismissした等）でも原因が分かるように情報を残す。
                     nav_task = asyncio.create_task(
                         page.wait_for_url(
                             re.compile(r".*/s/(EPSINP02/apply|EPSINP03/cloApply|EPSINP04)/.*")
@@ -1743,9 +1911,7 @@ async def run_kintai_automation(
                             f"許可されていない確認ダイアログを検知したため停止しました: {dialogs}"
                         )
 
-                    if _task_ok(nav_task) or _task_ok(mail_task):
-                        pass
-                    else:
+                    if not (_task_ok(nav_task) or _task_ok(mail_task)):
                         dialogs = ", ".join(dialog_messages) if dialog_messages else "(none)"
                         raise KintaiAutomationError(
                             "申請後の遷移待ちがタイムアウトしました。"
@@ -1755,7 +1921,6 @@ async def run_kintai_automation(
                     await page.wait_for_load_state("networkidle")
                     await asyncio.sleep(0.2)
                     await _assert_allowed_url()
-
                     await _assert_mail_signature()
 
                     approver_checkbox = page.locator('input[name="approverList[0].approverchk"]')
@@ -1768,15 +1933,38 @@ async def run_kintai_automation(
                         await page.wait_for_load_state("networkidle")
                         await _assert_allowed_url()
 
-                if should_attempt_closing_approval:
-                    # 日付(15日分)の勤怠処理後、もしくは 17日(0時以降)に締め承認申請を行う。
-                    # 勤怠申請後はメール送信画面に遷移しているため、タブクリックで締め申請画面へ戻してから操作する。
+                assignments_by_date: dict[dt.date, KintaiWorkAssignment] = {}
+                if closing_decision is not None:
+                    for assignment in closing_decision.work_assignments:
+                        assignments_by_date[assignment.work_date] = assignment
+                if daily_assignment is not None:
+                    assignments_by_date[daily_assignment.work_date] = daily_assignment
+                assignments_to_process = tuple(
+                    assignments_by_date[work_date] for work_date in sorted(assignments_by_date)
+                )
+
+                for index, assignment in enumerate(assignments_to_process):
                     await _ensure_closeterm_apply_page()
-                    closing_target_date = (
-                        target_date
-                        if target_date.day == 15
-                        else dt.date(now_local.year, now_local.month, 15)
+                    row_status, row_index, _row_locator, row_apply = await _resolve_closeterm_assignment_row(
+                        assignment
                     )
+                    work_date_key = assignment.work_date.isoformat()
+                    if row_status == "already_applied":
+                        already_applied_work_dates.append(work_date_key)
+                        continue
+
+                    await _submit_work_assignment(
+                        assignment,
+                        row_index=row_index,
+                        row_apply=row_apply,
+                    )
+                    applied_work_dates.append(work_date_key)
+                    if index < len(assignments_to_process) - 1 or closing_decision is not None:
+                        await _ensure_closeterm_apply_page()
+
+                if closing_decision is not None:
+                    await _ensure_closeterm_apply_page()
+                    closing_target_date = closing_decision.period_end
                     await _ensure_closeterm_target_date_visible(closing_target_date)
 
                     if page is None:
@@ -1796,7 +1984,6 @@ async def run_kintai_automation(
                         else ""
                     )
 
-                    # 既に締め状況が「申請中/承認済」の場合は、締め承認申請済み扱いでスキップする。
                     if (await close_apply.count() == 0) or (await closing_checks.count() == 0):
                         if (await close_cancel.count() > 0) or ("申請中" in current_tab_text) or (
                             "承認済" in current_tab_text
@@ -1811,9 +1998,6 @@ async def run_kintai_automation(
                             )
                     else:
                         await _ensure_closing_mail_request_checked()
-
-                        # e-TimeCardの「締め承認申請」は途中で cloApply へ遷移するが、
-                        # その時点ではメール送信画面ではない場合があるため、メール送信画面の要素出現を待つ。
                         await close_apply.first.click(no_wait_after=True)
 
                         mail_task = asyncio.create_task(
@@ -1845,7 +2029,6 @@ async def run_kintai_automation(
 
                         if error_task in done and not _task_ok(mail_task):
                             body_text = await page.locator("body").inner_text()
-                            # 画面全体は長いので、エラーになりそうな行だけ抽出する。
                             lines = [line.strip() for line in body_text.splitlines() if line.strip()]
                             err_lines = [line for line in lines if "締め承認申請" in line or "できません" in line][:5]
                             raise KintaiAutomationError(
@@ -1864,12 +2047,9 @@ async def run_kintai_automation(
                         await page.wait_for_load_state("networkidle")
                         await asyncio.sleep(0.2)
                         await _assert_allowed_url()
-
                         await _assert_mail_signature()
 
-                        approver_checkbox = page.locator(
-                            'input[name="approverList[0].approverchk"]'
-                        )
+                        approver_checkbox = page.locator('input[name="approverList[0].approverchk"]')
                         if not await approver_checkbox.is_checked():
                             await approver_checkbox.check()
 
@@ -1881,29 +2061,36 @@ async def run_kintai_automation(
 
                         did_closing_approval = True
 
-                if daily_skipped and did_closing_approval:
-                    reason = (
-                        "対象日（"
-                        + target_date.isoformat()
-                        + "）は申請済みでしたが、締め承認申請が完了しました。"
-                    )
-                elif did_closing_approval:
-                    reason = "勤怠処理と締め承認申請が完了しました。"
+                daily_work_date_key = daily_assignment.work_date.isoformat() if daily_assignment is not None else ""
+                daily_skipped = bool(
+                    daily_work_date_key and daily_work_date_key in already_applied_work_dates
+                )
+                if did_closing_approval:
+                    if applied_work_dates:
+                        reason = "不足分の勤怠処理と締め承認申請が完了しました。"
+                    else:
+                        reason = "必要な勤怠は申請済みで、締め承認申請が完了しました。"
+                elif closing_skipped_reason:
+                    if applied_work_dates:
+                        reason = "不足分の勤怠処理は完了しました。 " + closing_skipped_reason
+                    else:
+                        reason = closing_skipped_reason
+                elif applied_work_dates:
+                    reason = "勤怠処理が完了しました。"
                 elif daily_skipped:
                     reason = (
                         "対象日（"
-                        + target_date.isoformat()
+                        + daily_work_date_key
                         + "）は申請済みのため勤怠入力をスキップしました。"
-                        + (f" {closing_skipped_reason}" if closing_skipped_reason else "")
                     )
                 else:
-                    reason = "勤怠処理が完了しました。"
+                    reason = "必要な勤怠は既に申請済みでした。"
 
                 await _save_screenshot()
                 await _maybe_hold()
                 return KintaiRunResult(
                     ok=True,
-                    skipped=bool(daily_skipped and not did_closing_approval),
+                    skipped=not applied_work_dates and not did_closing_approval,
                     sent_mail=sent_mail,
                     reason=_with_context(reason),
                     final_url=page.url,

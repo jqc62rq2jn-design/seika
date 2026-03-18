@@ -404,3 +404,87 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
         self.assertFalse(decision.skipped, decision.reason)
         self.assertEqual(decision.target_date, dt.date(2026, 3, 13))
         self.assertEqual(decision.target_work_dates, ("2026-03-13",))
+
+    def test_resolve_kintai_preflight_auto_run_triggers_first_half_closing_on_16th(self) -> None:
+        schedule = {
+            "months": [
+                {
+                    "version": 1,
+                    "updated_at": "2026-03-01T00:00:00+09:00",
+                    "target_month": "2026-03",
+                    "shift_templates": {
+                        "D": {"label": "09:00-18:00", "start_time": "0900", "end_time": "1800"},
+                        "H": {"label": "20:00-08:00", "start_time": "2000", "end_time": "3200"},
+                    },
+                    "entries": [
+                        {"work_date": "2026-03-02", "shift": "D"},
+                        {"work_date": "2026-03-15", "shift": "H"},
+                    ],
+                }
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            schedule_path = Path(tmp_dir) / "shift_schedule.json"
+            schedule_path.write_text(json.dumps(schedule), encoding="utf-8")
+            decision = resolve_kintai_preflight(
+                KintaiAutomationConfig(
+                    login_url="https://example.com",
+                    corp_id="corp",
+                    user_id="user",
+                    password="pw",
+                    shift_schedule_path=str(schedule_path),
+                ),
+                run_date=dt.date(2026, 3, 16),
+                require_schedule=True,
+                auto_run=True,
+            )
+
+        self.assertFalse(decision.skipped, decision.reason)
+        self.assertEqual(decision.daily_target_date, dt.date(2026, 3, 15))
+        self.assertIsNotNone(decision.closing_decision)
+        assert decision.closing_decision is not None
+        self.assertEqual(decision.closing_decision.phase, "first_half")
+        self.assertEqual(decision.closing_decision.period_end, dt.date(2026, 3, 15))
+        self.assertEqual(decision.target_work_dates, ("2026-03-02", "2026-03-15"))
+
+    def test_resolve_kintai_preflight_auto_run_triggers_second_half_closing_on_month_start(self) -> None:
+        schedule = {
+            "months": [
+                {
+                    "version": 1,
+                    "updated_at": "2026-03-01T00:00:00+09:00",
+                    "target_month": "2026-03",
+                    "shift_templates": {
+                        "D": {"label": "09:00-18:00", "start_time": "0900", "end_time": "1800"},
+                    },
+                    "entries": [
+                        {"work_date": "2026-03-20", "shift": "D"},
+                        {"work_date": "2026-03-30", "shift": "D"},
+                    ],
+                }
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            schedule_path = Path(tmp_dir) / "shift_schedule.json"
+            schedule_path.write_text(json.dumps(schedule), encoding="utf-8")
+            decision = resolve_kintai_preflight(
+                KintaiAutomationConfig(
+                    login_url="https://example.com",
+                    corp_id="corp",
+                    user_id="user",
+                    password="pw",
+                    shift_schedule_path=str(schedule_path),
+                ),
+                run_date=dt.date(2026, 4, 1),
+                require_schedule=True,
+                auto_run=True,
+            )
+
+        self.assertFalse(decision.skipped, decision.reason)
+        self.assertIsNone(decision.daily_target_date)
+        self.assertEqual(decision.target_date, dt.date(2026, 3, 31))
+        self.assertIsNotNone(decision.closing_decision)
+        assert decision.closing_decision is not None
+        self.assertEqual(decision.closing_decision.phase, "second_half")
+        self.assertEqual(decision.closing_decision.period_start, dt.date(2026, 3, 16))
+        self.assertEqual(decision.target_work_dates, ("2026-03-20", "2026-03-30"))
