@@ -653,6 +653,7 @@ class KintaiAutoRunService:
                 kintai_config,
                 run_date=run_date,
                 require_schedule=True,
+                auto_run=True,
             )
             run_key = run_date.isoformat()
             if decision.skipped or decision.target_date is None:
