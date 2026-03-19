@@ -14,6 +14,7 @@ from higuchi_seika_voice import HIGUCHI_SEIKA_PERSONA_NAME
 from seika_state import create_runtime_state
 from talk_memory import RetrievedMemory, TalkMemoryContext, WorkingMemorySnapshot
 from tests.test_support import make_config
+from tmdb_availability import PreparedTmdbAvailabilityContext, TmdbAvailabilityCandidate
 from x_status_context import PreparedXStatusContext, XStatus, XStatusContextEntry
 
 
@@ -962,6 +963,51 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("取得メモ", request.conversation_transcript)
         self.assertEqual(request.image_inputs[0].filename, "x-status.jpg")
 
+    async def test_handle_message_includes_tmdb_availability_context(self) -> None:
+        channel_id = 456
+        self.state.messages_since_join[channel_id] = 1
+        self.state.recent_messages[channel_id].append(
+            {
+                "author_id": 1,
+                "author_name": "a",
+                "text": "「ブルーピリオド」Netflixにある？",
+                "created_at": dt.datetime.now(dt.timezone.utc),
+            }
+        )
+        message = self._build_message(channel_id=channel_id)
+        message.content = "「ブルーピリオド」Netflixにある？"
+
+        self.feature.tmdb_availability_client.prepare_context_for_message = AsyncMock(  # type: ignore[method-assign]
+            return_value=PreparedTmdbAvailabilityContext(
+                query_title="ブルーピリオド",
+                region="JP",
+                looked_up_at="2026-03-19 00:00:00 UTC",
+                candidates=(
+                    TmdbAvailabilityCandidate(
+                        tmdb_id=1,
+                        media_type="movie",
+                        title="ブルーピリオド",
+                        original_title="Blue Period",
+                        release_year="2024",
+                        netflix_available=True,
+                        providers=("Netflix", "U-NEXT"),
+                        tmdb_url="https://www.themoviedb.org/movie/1",
+                        confidence=0.97,
+                    ),
+                ),
+                notes=("watch providers は JP 情報。",),
+            )
+        )
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            handled = await self.feature.handle_message(message, channel_id)
+
+        self.assertTrue(handled)
+        request = self.conversation_agent.requests[-1]
+        self.assertIn("TMDbで確認したJP配信情報", request.conversation_transcript)
+        self.assertIn("Netflix: yes", request.conversation_transcript)
+        self.assertIn("ブルーピリオド", request.conversation_transcript)
+
     async def test_generate_direct_reply_injects_talk_memory_for_author(self) -> None:
         talk_memory = DummyTalkMemory()
         self.feature.talk_memory = talk_memory
@@ -1047,6 +1093,42 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         request = self.conversation_agent.requests[-1]
         self.assertEqual(request.response_mode, "answer")
         self.assertIn("応答モード: answer", request.conversation_transcript)
+
+    async def test_handle_direct_mention_reply_includes_tmdb_availability_context(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.content = "<@999> 「ブルーピリオド」Netflixにある？"
+
+        self.feature.tmdb_availability_client.prepare_context_for_message = AsyncMock(  # type: ignore[method-assign]
+            return_value=PreparedTmdbAvailabilityContext(
+                query_title="ブルーピリオド",
+                region="JP",
+                looked_up_at="2026-03-19 00:00:00 UTC",
+                candidates=(
+                    TmdbAvailabilityCandidate(
+                        tmdb_id=1,
+                        media_type="movie",
+                        title="ブルーピリオド",
+                        original_title="Blue Period",
+                        release_year="2024",
+                        netflix_available=False,
+                        providers=("U-NEXT",),
+                        tmdb_url="https://www.themoviedb.org/movie/1",
+                        confidence=0.85,
+                    ),
+                ),
+            )
+        )
+
+        handled = await self.feature.handle_direct_mention_reply(
+            message,
+            prompt_text="「ブルーピリオド」Netflixにある？",
+        )
+
+        self.assertTrue(handled)
+        request = self.conversation_agent.requests[-1]
+        self.assertIn("TMDbで確認したJP配信情報", request.conversation_transcript)
+        self.assertIn("Netflix: no", request.conversation_transcript)
 
     async def test_handle_message_skips_join_for_prompt_injection_like_trigger(self) -> None:
         channel_id = 456
