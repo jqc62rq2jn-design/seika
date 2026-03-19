@@ -155,6 +155,11 @@ python3 scripts/smoke_public_feeds.py
 - `STARTER_MODE_AMBIENT_WEIGHT` (default: `1.0`)
 - `JOIN_USAGE_FILE` (default: `reply_usage.json`)
 - `JOIN_USAGE_RETENTION_DAYS` (default: `90`)
+- `TMDB_API_KEY`（任意。設定時、自然文中の「Netflixにある？」系質問で TMDb の JP watch provider 情報を補助根拠として参照）
+- `TMDB_REGION` (default: `JP`)
+- `TMDB_LANGUAGE` (default: `ja-JP`)
+- `TMDB_CACHE_TTL_SECONDS` (default: `21600`)
+- `TMDB_TIMEOUT_SECONDS` (default: `20`)
 
 ## Command Env Vars
 
