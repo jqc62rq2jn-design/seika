@@ -63,6 +63,11 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertTrue(config.apple_newsroom_feed_enabled)
         self.assertTrue(config.white_house_feed_enabled)
         self.assertTrue(config.openai_release_feed_enabled)
+        self.assertEqual(config.tmdb_api_key, "")
+        self.assertEqual(config.tmdb_region, "JP")
+        self.assertEqual(config.tmdb_language, "ja-JP")
+        self.assertEqual(config.tmdb_cache_ttl_seconds, 21600)
+        self.assertEqual(config.tmdb_timeout_seconds, 20)
 
     def test_load_config_parses_operator_and_runtime_settings(self) -> None:
         env = {
@@ -125,6 +130,11 @@ class SeikaEnvTests(unittest.TestCase):
             "KINTAI_AUTO_RUN_HISTORY_RETENTION_DAYS": "45",
             "KINTAI_AUTO_RUN_POLL_SECONDS": "25",
             "APPLE_MUSIC_PRESENCE_ENABLED": "true",
+            "TMDB_API_KEY": "tmdb-key",
+            "TMDB_REGION": "jp",
+            "TMDB_LANGUAGE": "en-US",
+            "TMDB_CACHE_TTL_SECONDS": "120",
+            "TMDB_TIMEOUT_SECONDS": "7",
         }
         with patch.dict("os.environ", env, clear=True):
             with patch("seika_env.load_dotenv", return_value=True):
@@ -192,6 +202,11 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertTrue(config.apple_newsroom_feed_enabled)
         self.assertTrue(config.white_house_feed_enabled)
         self.assertTrue(config.openai_release_feed_enabled)
+        self.assertEqual(config.tmdb_api_key, "tmdb-key")
+        self.assertEqual(config.tmdb_region, "JP")
+        self.assertEqual(config.tmdb_language, "en-US")
+        self.assertEqual(config.tmdb_cache_ttl_seconds, 120)
+        self.assertEqual(config.tmdb_timeout_seconds, 7)
 
     def test_load_config_downgrades_danger_full_access_without_explicit_allow(self) -> None:
         env = {

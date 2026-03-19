@@ -97,6 +97,11 @@ def make_config(**overrides) -> SeikaConfig:
         "prompt_safety_log_suspicious_inputs": True,
         "prompt_safety_log_snippet_chars": 80,
         "prompt_injection_extra_keywords": (),
+        "tmdb_api_key": "",
+        "tmdb_region": "JP",
+        "tmdb_language": "ja-JP",
+        "tmdb_cache_ttl_seconds": 21600,
+        "tmdb_timeout_seconds": 20,
     }
     data.update(overrides)
     return SeikaConfig(**data)

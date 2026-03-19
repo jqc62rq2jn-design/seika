@@ -496,6 +496,16 @@ def _load_prompt_safety_config() -> dict[str, object]:
     }
 
 
+def _load_tmdb_config() -> dict[str, object]:
+    return {
+        "tmdb_api_key": first_env("TMDB_API_KEY"),
+        "tmdb_region": first_env("TMDB_REGION", default="JP").upper(),
+        "tmdb_language": first_env("TMDB_LANGUAGE", default="ja-JP"),
+        "tmdb_cache_ttl_seconds": env_int("TMDB_CACHE_TTL_SECONDS", 6 * 60 * 60, minimum=0),
+        "tmdb_timeout_seconds": env_int("TMDB_TIMEOUT_SECONDS", 20, minimum=1),
+    }
+
+
 @dataclass(frozen=True)
 class SeikaConfig:
     bot_token: str
@@ -586,6 +596,11 @@ class SeikaConfig:
     prompt_safety_log_suspicious_inputs: bool
     prompt_safety_log_snippet_chars: int
     prompt_injection_extra_keywords: tuple[str, ...]
+    tmdb_api_key: str
+    tmdb_region: str
+    tmdb_language: str
+    tmdb_cache_ttl_seconds: int
+    tmdb_timeout_seconds: int
 
 
 def load_config() -> SeikaConfig:
@@ -603,6 +618,7 @@ def load_config() -> SeikaConfig:
     starter_config = _load_starter_config()
     feature_flags = _load_feature_flags()
     prompt_safety_config = _load_prompt_safety_config()
+    tmdb_config = _load_tmdb_config()
 
     if not bot_token:
         raise RuntimeError("Missing bot token: set JOIN_TOKEN or TOKEN in .env")
@@ -696,4 +712,9 @@ def load_config() -> SeikaConfig:
         prompt_safety_log_suspicious_inputs=prompt_safety_config["prompt_safety_log_suspicious_inputs"],  # type: ignore[arg-type]
         prompt_safety_log_snippet_chars=prompt_safety_config["prompt_safety_log_snippet_chars"],  # type: ignore[arg-type]
         prompt_injection_extra_keywords=prompt_safety_config["prompt_injection_extra_keywords"],  # type: ignore[arg-type]
+        tmdb_api_key=tmdb_config["tmdb_api_key"],  # type: ignore[arg-type]
+        tmdb_region=tmdb_config["tmdb_region"],  # type: ignore[arg-type]
+        tmdb_language=tmdb_config["tmdb_language"],  # type: ignore[arg-type]
+        tmdb_cache_ttl_seconds=tmdb_config["tmdb_cache_ttl_seconds"],  # type: ignore[arg-type]
+        tmdb_timeout_seconds=tmdb_config["tmdb_timeout_seconds"],  # type: ignore[arg-type]
     )
