@@ -164,12 +164,12 @@ class AppleMusicLibraryClient:
         self._cached_tracks: tuple[AppleMusicTrack, ...] | None = None
 
     async def choose_random_track(self) -> AppleMusicTrack | None:
-        tracks = await self._load_tracks()
+        tracks = await self.ensure_cache_loaded()
         if not tracks:
             return None
         return self._random_choice(tracks)
 
-    async def _load_tracks(self) -> tuple[AppleMusicTrack, ...]:
+    async def ensure_cache_loaded(self) -> tuple[AppleMusicTrack, ...]:
         if self._cached_tracks is not None:
             return self._cached_tracks
 
@@ -183,12 +183,15 @@ class AppleMusicLibraryClient:
             )
             return cached_tracks
 
+        return await self.refresh_cache()
+
+    async def refresh_cache(self) -> tuple[AppleMusicTrack, ...]:
         stdout = await self._script_runner(_build_library_dump_script())
         tracks = parse_apple_music_library_dump(stdout)
         self._save_cache_file(tracks)
         self._cached_tracks = tracks
         self.logger.info(
-            "[apple_music_presence] built library cache path=%s tracks=%s",
+            "[apple_music_presence] refreshed library cache path=%s tracks=%s",
             self._cache_path,
             len(tracks),
         )
@@ -286,6 +289,16 @@ class AppleMusicPresenceService:
             return
 
         self.disabled_reason = ""
+        try:
+            tracks = await self.library_client.refresh_cache()
+            self.logger.info(
+                "[apple_music_presence] startup cache preload completed tracks=%s",
+                len(tracks),
+            )
+        except Exception as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            self.last_error_at = dt.datetime.now(dt.timezone.utc)
+            self.logger.exception("[apple_music_presence] startup cache preload failed")
         self.task = asyncio.create_task(
             self._run_loop(),
             name="seika-apple-music-presence-loop",
