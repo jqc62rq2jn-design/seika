@@ -183,6 +183,39 @@ class AppleMusicPresenceServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(discord_client.change_presence.await_count, 2)
         self.assertIsNone(discord_client.change_presence.await_args.kwargs["activity"])
 
+    async def test_start_preloads_cache_on_darwin(self) -> None:
+        discord_client = _FakeDiscordClient()
+        library_client = SimpleNamespace(
+            refresh_cache=AsyncMock(
+                return_value=(
+                    AppleMusicTrack(
+                        name="Blindfold Surgery",
+                        artist="Car Bomb",
+                        duration_seconds=171,
+                    ),
+                )
+            )
+        )
+        service = AppleMusicPresenceService(
+            discord_client=discord_client,
+            enabled=True,
+            library_client=library_client,
+        )
+        created_task_names: list[str | None] = []
+
+        def fake_create_task(coro, *, name=None):
+            created_task_names.append(name)
+            coro.close()
+            return SimpleNamespace(cancel=lambda: None)
+
+        with patch("apple_music_presence_service.platform.system", return_value="Darwin"):
+            with patch("apple_music_presence_service.asyncio.create_task", side_effect=fake_create_task):
+                await service.start()
+
+        library_client.refresh_cache.assert_awaited_once()
+        self.assertTrue(service.started)
+        self.assertEqual(created_task_names, ["seika-apple-music-presence-loop"])
+
     async def test_start_is_noop_when_disabled(self) -> None:
         discord_client = _FakeDiscordClient()
         service = AppleMusicPresenceService(
