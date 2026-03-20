@@ -200,9 +200,8 @@ python3 scripts/smoke_public_feeds.py
 - `SEIKA_YEAR_PROGRESS_STATE_PATH` (default: `data/year_progress_state.json`)
 - `APPLE_MUSIC_PRESENCE_ENABLED` (`true`/`false`, default: `false`)
   - macOS の `Music.app` ライブラリからランダム曲を選び、曲長ぶん listening presence を表示します。
-  - 初回のみ `/usr/bin/osascript` でライブラリ metadata を読み、`data/apple_music_library_cache.json` にキャッシュします。
-  - `seika` 起動時にキャッシュを全件更新し、取得後に `Music.app` を閉じることはしません。
-  - 2回目以降はキャッシュから選曲するため、毎回 `Music.app` を問い合わせません。ライブラリを再読込したい場合はこのキャッシュを削除してください。
+  - `/usr/bin/osascript` で metadata だけを読みます。実音声の再生制御はしません。
+  - `Music.app` が閉じていた場合は問い合わせ後に閉じ直し、もともと開いていた場合は閉じません。
 - `SEIKA_CODEX_WORKER_ENABLED` (`true`/`false`, default: `true`)
 - `SEIKA_CODEX_JOB_QUEUE_PATH` (default: `data/codex_jobs.sqlite3`)
 - `SEIKA_CODEX_WORKER_STALE_SECONDS` (default: `120`)

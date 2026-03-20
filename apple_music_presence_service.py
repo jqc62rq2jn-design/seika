@@ -3,22 +3,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
-import json
 import logging
 import platform
-import random
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, Awaitable, Callable, Sequence
+from typing import Any, Awaitable, Callable
 
 import discord
 
 
 APPLE_MUSIC_RETRY_SECONDS = 60
-APPLE_MUSIC_LIBRARY_CACHE_VERSION = 1
-APPLE_MUSIC_LIBRARY_CACHE_PATH = "data/apple_music_library_cache.json"
-APPLE_MUSIC_FIELD_SEPARATOR = chr(31)
-APPLE_MUSIC_RECORD_SEPARATOR = chr(30)
 
 
 @dataclass(frozen=True)
@@ -68,25 +61,6 @@ def parse_apple_music_track(stdout: str) -> AppleMusicTrack | None:
     return AppleMusicTrack(name=name, artist=artist, duration_seconds=duration_seconds)
 
 
-def parse_apple_music_library_dump(stdout: str) -> tuple[AppleMusicTrack, ...]:
-    payload = (stdout or "").strip()
-    if not payload:
-        return ()
-
-    tracks: list[AppleMusicTrack] = []
-    for record in payload.split(APPLE_MUSIC_RECORD_SEPARATOR):
-        record = record.strip()
-        if not record:
-            continue
-        parts = record.split(APPLE_MUSIC_FIELD_SEPARATOR)
-        if len(parts) < 3:
-            continue
-        track = parse_apple_music_track("\t".join(parts))
-        if track is not None:
-            tracks.append(track)
-    return tuple(tracks)
-
-
 def build_track_presence_name(track: AppleMusicTrack) -> str:
     suffix = " を再生中"
     core = track.name
@@ -99,29 +73,17 @@ def build_track_presence_name(track: AppleMusicTrack) -> str:
     return f"{compact_core}{suffix}"
 
 
-def _build_library_dump_script() -> list[str]:
+def _build_random_track_script() -> list[str]:
     return [
         'tell application "Music"',
         "if not (exists library playlist 1) then return \"\"",
-        "set fieldSeparator to ASCII character 31",
-        "set recordSeparator to ASCII character 30",
-        'set outputText to ""',
-        "repeat with selectedTrack in tracks of library playlist 1",
-        'set trackName to ""',
+        "if (count of tracks of library playlist 1) is 0 then return \"\"",
+        "set selectedTrack to some track of library playlist 1",
         'set artistName to ""',
-        'set trackDuration to ""',
-        'try',
-        'set trackName to (name of selectedTrack as text)',
-        'end try',
         'try',
         'set artistName to (artist of selectedTrack as text)',
         'end try',
-        'try',
-        'set trackDuration to (duration of selectedTrack as text)',
-        'end try',
-        'set outputText to outputText & trackName & fieldSeparator & artistName & fieldSeparator & trackDuration & recordSeparator',
-        "end repeat",
-        "return outputText",
+        'return (name of selectedTrack as text) & tab & artistName & tab & (duration of selectedTrack as text)',
         "end tell",
     ]
 
@@ -149,106 +111,64 @@ async def run_osascript(lines: list[str]) -> str:
     return stdout_text
 
 
+async def is_music_app_running() -> bool:
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "/usr/bin/pgrep",
+            "-x",
+            "Music",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError("pgrep is not available") from exc
+    await process.communicate()
+    return process.returncode == 0
+
+
+async def quit_music_app() -> None:
+    await run_osascript(['tell application "Music" to quit'])
+
+
 class AppleMusicLibraryClient:
     def __init__(
         self,
         *,
         script_runner: Callable[[list[str]], Awaitable[str]] | None = None,
-        cache_path: str = APPLE_MUSIC_LIBRARY_CACHE_PATH,
-        random_choice: Callable[[Sequence[AppleMusicTrack]], AppleMusicTrack] | None = None,
+        music_app_running_checker: Callable[[], Awaitable[bool]] | None = None,
+        quit_app_func: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self.logger = logging.getLogger(__name__)
         self._script_runner = script_runner or run_osascript
-        self._cache_path = Path(cache_path)
-        self._random_choice = random_choice or random.choice
-        self._cached_tracks: tuple[AppleMusicTrack, ...] | None = None
+        self._music_app_running_checker = music_app_running_checker or is_music_app_running
+        self._quit_app_func = quit_app_func or quit_music_app
 
     async def choose_random_track(self) -> AppleMusicTrack | None:
-        tracks = await self.ensure_cache_loaded()
-        if not tracks:
-            return None
-        return self._random_choice(tracks)
-
-    async def ensure_cache_loaded(self) -> tuple[AppleMusicTrack, ...]:
-        if self._cached_tracks is not None:
-            return self._cached_tracks
-
-        cached_tracks = self._load_cache_file()
-        if cached_tracks is not None:
-            self._cached_tracks = cached_tracks
-            self.logger.info(
-                "[apple_music_presence] loaded library cache path=%s tracks=%s",
-                self._cache_path,
-                len(cached_tracks),
-            )
-            return cached_tracks
-
-        return await self.refresh_cache()
-
-    async def refresh_cache(self) -> tuple[AppleMusicTrack, ...]:
-        stdout = await self._script_runner(_build_library_dump_script())
-        tracks = parse_apple_music_library_dump(stdout)
-        self._save_cache_file(tracks)
-        self._cached_tracks = tracks
-        self.logger.info(
-            "[apple_music_presence] refreshed library cache path=%s tracks=%s",
-            self._cache_path,
-            len(tracks),
-        )
-        return tracks
-
-    def _load_cache_file(self) -> tuple[AppleMusicTrack, ...] | None:
+        was_running = False
         try:
-            raw_text = self._cache_path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return None
-        except OSError as exc:
-            raise RuntimeError(f"failed to read Apple Music cache: {exc}") from exc
+            was_running = await self._music_app_running_checker()
+        except Exception:
+            self.logger.exception("[apple_music_presence] failed to detect Music.app state before query")
 
         try:
-            payload = json.loads(raw_text)
-        except json.JSONDecodeError:
-            return None
-        if not isinstance(payload, dict):
-            return None
-        if payload.get("version") != APPLE_MUSIC_LIBRARY_CACHE_VERSION:
-            return None
-        raw_tracks = payload.get("tracks")
-        if not isinstance(raw_tracks, list):
-            return None
-
-        tracks: list[AppleMusicTrack] = []
-        for raw_track in raw_tracks:
-            if not isinstance(raw_track, dict):
-                continue
-            track = AppleMusicTrack(
-                name=_normalize_track_name(str(raw_track.get("name", ""))),
-                artist=_normalize_artist_name(str(raw_track.get("artist", ""))),
-                duration_seconds=_normalize_duration_seconds(raw_track.get("duration_seconds", 0)),
-            )
-            if track.name and track.duration_seconds > 0:
-                tracks.append(track)
-        return tuple(tracks)
-
-    def _save_cache_file(self, tracks: Sequence[AppleMusicTrack]) -> None:
-        self._cache_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "version": APPLE_MUSIC_LIBRARY_CACHE_VERSION,
-            "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "track_count": len(tracks),
-            "tracks": [
-                {
-                    "name": track.name,
-                    "artist": track.artist,
-                    "duration_seconds": track.duration_seconds,
-                }
-                for track in tracks
-            ],
-        }
-        self._cache_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+            stdout = await self._script_runner(_build_random_track_script())
+            return parse_apple_music_track(stdout)
+        finally:
+            if not was_running:
+                try:
+                    is_running_now = await self._music_app_running_checker()
+                except Exception:
+                    self.logger.exception(
+                        "[apple_music_presence] failed to detect Music.app state after query"
+                    )
+                    is_running_now = False
+                if is_running_now:
+                    try:
+                        await self._quit_app_func()
+                    except Exception:
+                        self.logger.exception(
+                            "[apple_music_presence] failed to close Music.app after query"
+                        )
 
 
 class AppleMusicPresenceService:
@@ -289,16 +209,6 @@ class AppleMusicPresenceService:
             return
 
         self.disabled_reason = ""
-        try:
-            tracks = await self.library_client.refresh_cache()
-            self.logger.info(
-                "[apple_music_presence] startup cache preload completed tracks=%s",
-                len(tracks),
-            )
-        except Exception as exc:
-            self.last_error = f"{type(exc).__name__}: {exc}"
-            self.last_error_at = dt.datetime.now(dt.timezone.utc)
-            self.logger.exception("[apple_music_presence] startup cache preload failed")
         self.task = asyncio.create_task(
             self._run_loop(),
             name="seika-apple-music-presence-loop",
