@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from apple_music_presence_service import (
     APPLE_MUSIC_RETRY_SECONDS,
+    AppleMusicLibraryClient,
     AppleMusicPresenceService,
     AppleMusicTrack,
     build_track_presence_name,
@@ -82,6 +83,36 @@ class AppleMusicPresenceServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(delay_seconds, float(APPLE_MUSIC_RETRY_SECONDS))
         discord_client.change_presence.assert_not_awaited()
+
+    async def test_library_client_closes_music_only_when_query_launched_it(self) -> None:
+        client = AppleMusicLibraryClient(
+            script_runner=AsyncMock(return_value="Blindfold Surgery\tCar Bomb\t171.24"),
+            music_app_running_checker=AsyncMock(side_effect=[False, True]),
+            quit_app_func=AsyncMock(),
+        )
+
+        track = await client.choose_random_track()
+
+        self.assertEqual(
+            track,
+            AppleMusicTrack(name="Blindfold Surgery", artist="Car Bomb", duration_seconds=171),
+        )
+        client._quit_app_func.assert_awaited_once()
+
+    async def test_library_client_keeps_music_open_when_it_was_already_running(self) -> None:
+        client = AppleMusicLibraryClient(
+            script_runner=AsyncMock(return_value="Blindfold Surgery\tCar Bomb\t171.24"),
+            music_app_running_checker=AsyncMock(return_value=True),
+            quit_app_func=AsyncMock(),
+        )
+
+        track = await client.choose_random_track()
+
+        self.assertEqual(
+            track,
+            AppleMusicTrack(name="Blindfold Surgery", artist="Car Bomb", duration_seconds=171),
+        )
+        client._quit_app_func.assert_not_awaited()
 
     async def test_stop_clears_owned_presence(self) -> None:
         discord_client = _FakeDiscordClient()

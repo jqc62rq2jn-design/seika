@@ -111,17 +111,64 @@ async def run_osascript(lines: list[str]) -> str:
     return stdout_text
 
 
+async def is_music_app_running() -> bool:
+    try:
+        process = await asyncio.create_subprocess_exec(
+            "/usr/bin/pgrep",
+            "-x",
+            "Music",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except FileNotFoundError as exc:
+        raise RuntimeError("pgrep is not available") from exc
+    await process.communicate()
+    return process.returncode == 0
+
+
+async def quit_music_app() -> None:
+    await run_osascript(['tell application "Music" to quit'])
+
+
 class AppleMusicLibraryClient:
     def __init__(
         self,
         *,
         script_runner: Callable[[list[str]], Awaitable[str]] | None = None,
+        music_app_running_checker: Callable[[], Awaitable[bool]] | None = None,
+        quit_app_func: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
+        self.logger = logging.getLogger(__name__)
         self._script_runner = script_runner or run_osascript
+        self._music_app_running_checker = music_app_running_checker or is_music_app_running
+        self._quit_app_func = quit_app_func or quit_music_app
 
     async def choose_random_track(self) -> AppleMusicTrack | None:
-        stdout = await self._script_runner(_build_random_track_script())
-        return parse_apple_music_track(stdout)
+        was_running = False
+        try:
+            was_running = await self._music_app_running_checker()
+        except Exception:
+            self.logger.exception("[apple_music_presence] failed to detect Music.app state before query")
+
+        try:
+            stdout = await self._script_runner(_build_random_track_script())
+            return parse_apple_music_track(stdout)
+        finally:
+            if not was_running:
+                try:
+                    is_running_now = await self._music_app_running_checker()
+                except Exception:
+                    self.logger.exception(
+                        "[apple_music_presence] failed to detect Music.app state after query"
+                    )
+                    is_running_now = False
+                if is_running_now:
+                    try:
+                        await self._quit_app_func()
+                    except Exception:
+                        self.logger.exception(
+                            "[apple_music_presence] failed to close Music.app after query"
+                        )
 
 
 class AppleMusicPresenceService:
