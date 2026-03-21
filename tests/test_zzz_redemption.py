@@ -350,6 +350,24 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(state_store.is_known("ZZZFREE100"))
             self.assertTrue(state_store.is_known("AB12CD34"))
 
+    async def test_start_once_survives_initial_fetch_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "zzz_redemption_state.json"
+            state_store = JsonStateStore(state_path)
+            config = self._build_config(state_path=state_path, bootstrap_silent=False)
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            source = SimpleNamespace(fetch_source_text=AsyncMock(side_effect=RuntimeError("boom")))
+            redeemer = SimpleNamespace(redeem_code=AsyncMock())
+            monitor = ZZZRedemptionMonitor(client, config, source, redeemer, state_store)
+
+            await monitor.start_once()
+
+            self.assertIsNotNone(monitor.loop_task)
+            self.assertIn("RuntimeError: boom", monitor.last_loop_error)
+            self.assertIn("RuntimeError: boom", monitor.last_error)
+            await monitor.stop()
+
 
 class ZZZRedeemerTests(unittest.IsolatedAsyncioTestCase):
     async def test_ensure_code_filled_uses_explicit_code_field_selector(self) -> None:
