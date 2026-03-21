@@ -1,18 +1,24 @@
-__pycache__/
-.pycache/
-*.pyc
-.env
-reply_usage.json
-x_feed_state.json
-.x_feed.lock
-.playwright/
-.venv/
-data/
-_tmp_keynote_tests/
 .DS_Store
-.seika.pid
-seika_runtime.log
-ssh-key-*.key
-ssh-key-*.pub
-*.pem
-*.ppk
+.venv_re/
+__pycache__/
+*.pyc
+*.pyo
+
+# Local game install and extracted distributions
+/Hatsune Miku Project DIVA Mega Mix Plus/
+/dist/
+/release/
+
+# Local build outputs
+/native_dist/
+
+# Temporary probes, logs, and scratch artifacts
+/tmp_probe/
+/tmp_base_stage_tex/
+/tmp_stage_tex_preview/
+/tmp_*
+*.log
+
+# Local automation/runtime leftovers
+/native_port/__pycache__/
+/tools/__pycache__/

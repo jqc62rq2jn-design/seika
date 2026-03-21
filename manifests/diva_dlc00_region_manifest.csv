@@ -1,0 +1,13 @@
+FullPath,DirName,FileName,FileSize,ExtractSize,FileOffset,RawFileOffset,ResolvedFileOffset,OffsetMode,ID,UserString
+rom_steam_region_dlc/rom/2d/spr_sel_pv216.farc,rom_steam_region_dlc/rom/2d,spr_sel_pv216.farc,547216,547216,4096,4096,10240,content-relative,0,<NULL>
+rom_steam_region_dlc/rom/add_param/pv_216.adp,rom_steam_region_dlc/rom/add_param,pv_216.adp,1600,1600,552960,552960,552960,absolute,1,<NULL>
+rom_steam_region_dlc/rom/gm_customize_item_tbl.farc,rom_steam_region_dlc/rom,gm_customize_item_tbl.farc,37808,37808,377702400,377702400,377702400,absolute,9,<NULL>
+rom_steam_region_dlc/rom/gm_module_tbl.farc,rom_steam_region_dlc/rom,gm_module_tbl.farc,32576,32576,377741312,377741312,377741312,absolute,10,<NULL>
+rom_steam_region_dlc/rom/mdata_pv_db.txt,rom_steam_region_dlc/rom,mdata_pv_db.txt,553216,553216,377774080,377774080,377774080,absolute,11,<NULL>
+rom_steam_region_dlc/rom/movie/pv_216.usm,rom_steam_region_dlc/rom/movie,pv_216.usm,367291312,367291312,555008,555008,555008,absolute,2,<NULL>
+rom_steam_region_dlc/rom/photo_print/stamp/pv/stamp_pv216_logo216_00.tga,rom_steam_region_dlc/rom/photo_print/stamp/pv,stamp_pv216_logo216_00.tga,777968,777968,367847424,367847424,367847424,absolute,3,<NULL>
+rom_steam_region_dlc/rom/script/pv_216_easy.dsc,rom_steam_region_dlc/rom/script,pv_216_easy.dsc,14032,14032,368625664,368625664,368625664,absolute,4,<NULL>
+rom_steam_region_dlc/rom/script/pv_216_extreme.dsc,rom_steam_region_dlc/rom/script,pv_216_extreme.dsc,36512,36512,368640000,368640000,368640000,absolute,5,<NULL>
+rom_steam_region_dlc/rom/script/pv_216_hard.dsc,rom_steam_region_dlc/rom/script,pv_216_hard.dsc,30224,30224,368676864,368676864,368676864,absolute,6,<NULL>
+rom_steam_region_dlc/rom/script/pv_216_normal.dsc,rom_steam_region_dlc/rom/script,pv_216_normal.dsc,20256,20256,368707584,368707584,368707584,absolute,7,<NULL>
+rom_steam_region_dlc/rom/sound/song/pv_216.ogg,rom_steam_region_dlc/rom/sound/song,pv_216.ogg,8973024,8973024,368728064,368728064,368728064,absolute,8,<NULL>
