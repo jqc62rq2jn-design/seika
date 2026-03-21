@@ -491,12 +491,47 @@ class XSearchCodeSource:
     def __init__(self, scraper: XScraper, config: MonitorConfig) -> None:
         self.scraper = scraper
         self.config = config
+        self.logger = logging.getLogger(__name__)
 
     async def fetch_source_text(self) -> str:
         chunks: list[str] = []
         seen_tweets: set[str] = set()
+        errors: list[str] = []
         for query in self.config.x_search_queries:
-            tweets: list[Tweet] = await self.scraper.fetch_search_tweets(query, self.config.x_search_limit)
+            try:
+                tweets: list[Tweet] = await self.scraper.fetch_search_tweets(
+                    query,
+                    self.config.x_search_limit,
+                )
+            except Exception as exc:
+                self.logger.warning(
+                    "[zzz_redemption] structured search fetch failed query=%s: %s; falling back to page text",
+                    query,
+                    exc,
+                )
+                try:
+                    fallback_text = (await self.scraper.fetch_search_page_text(query)).strip()
+                except Exception as fallback_exc:
+                    errors.append(f"{query}:{type(fallback_exc).__name__}:{fallback_exc}")
+                    continue
+                if fallback_text:
+                    chunks.append(fallback_text)
+                continue
+
+            if not tweets:
+                self.logger.info(
+                    "[zzz_redemption] structured search returned no tweets query=%s; falling back to page text",
+                    query,
+                )
+                try:
+                    fallback_text = (await self.scraper.fetch_search_page_text(query)).strip()
+                except Exception as fallback_exc:
+                    errors.append(f"{query}:{type(fallback_exc).__name__}:{fallback_exc}")
+                    continue
+                if fallback_text:
+                    chunks.append(fallback_text)
+                continue
+
             for tweet in tweets:
                 tweet_key = tweet.tweet_id or tweet.url or tweet.text
                 if tweet_key in seen_tweets:
@@ -505,6 +540,10 @@ class XSearchCodeSource:
                 normalized_text = (tweet.text or "").strip()
                 if normalized_text:
                     chunks.append(normalized_text)
+        if chunks:
+            return "\n".join(chunks)
+        if errors:
+            raise RuntimeError(" / ".join(errors[:3]))
         return "\n".join(chunks)
 
 
