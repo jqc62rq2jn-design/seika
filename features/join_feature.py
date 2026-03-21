@@ -19,6 +19,11 @@ from conversation_agent import (
     usage_tokens_from_reply,
 )
 from conversation_images import PreparedConversationImages, prepare_conversation_images
+from dictionary_registration import (
+    DictionaryRegistrationClient,
+    DictionaryRegistrationResult,
+    PreparedDictionaryRegistration,
+)
 from features.common import format_prompt_chat_transcript
 from features.common import is_low_signal
 from features.common import normalize_text
@@ -91,6 +96,7 @@ class JoinFeature:
         discord_client: discord.Client,
         talk_memory: TalkMemoryStore | None = None,
         tmdb_availability_client: TmdbAvailabilityClient | None = None,
+        dictionary_registration_client: DictionaryRegistrationClient | None = None,
     ) -> None:
         self.config = config
         self.state = state
@@ -106,6 +112,9 @@ class JoinFeature:
             timeout_seconds=self.config.tmdb_timeout_seconds,
             cache_ttl_seconds=self.config.tmdb_cache_ttl_seconds,
             logger=self.logger,
+        )
+        self.dictionary_registration_client = (
+            dictionary_registration_client or DictionaryRegistrationClient(logger=self.logger)
         )
 
     def _is_mentioned(self, message: discord.Message) -> bool:
@@ -706,6 +715,87 @@ class JoinFeature:
             return "今ちょっと別の返事を書いてるから、少し待ってね。"
         return "ごめん、今ちょっと反応が不安定かも。また少ししてから話しかけて。"
 
+    def _dictionary_registration_reply_text(
+        self,
+        *,
+        prepared: PreparedDictionaryRegistration,
+        result: DictionaryRegistrationResult,
+    ) -> str:
+        if result.status == "success":
+            return f"辞書登録したよ。読み: {result.reading} / 語句: {result.surface}"
+        if result.status == "needs_clarification":
+            return (
+                "辞書登録は読みと語句の両方が必要だよ。"
+                "例: 「テスト」を「てすと」で辞書登録して"
+            )
+        if result.status == "unsupported":
+            return "この環境では辞書登録できないみたい。macOS 上で実行してね。"
+        return (
+            "辞書登録に失敗したかも。"
+            "システム設定を触っていたり、別のモーダルが開いていたら閉じてからもう一度頼んで。"
+        )
+
+    async def _maybe_handle_dictionary_registration(
+        self,
+        *,
+        message: discord.Message,
+        channel: object,
+        channel_id: int,
+        guild_id: int | None,
+        scope_key: str,
+        author_id: int | None,
+        author_name: str,
+        prompt_text: str,
+    ) -> bool:
+        if author_id not in self.config.operator_user_ids:
+            return False
+        prepared = await self.dictionary_registration_client.prepare_request_for_message(
+            message,
+            prompt_text=prompt_text,
+        )
+        if not prepared.intent_detected:
+            return False
+        async with maybe_typing(channel):
+            result = await self.dictionary_registration_client.register_prepared_request(prepared)
+        reply_text = self._dictionary_registration_reply_text(
+            prepared=prepared,
+            result=result,
+        )
+        delivery = await send_chat_response(
+            channel,
+            reply_text,
+            max_chars=300,
+            reply_target=message,
+            reply_probability=1.0,
+            random_func=random.random,
+            max_messages=1,
+        )
+        delivered_text = delivery.combined_text or sanitize_generated_chat_text(
+            reply_text,
+            max_chars=300,
+        )
+        self._mark_bot_message_sent(channel_id, feature_name="join")
+        self._remember_bot_reply(
+            user_id=author_id,
+            user_name=author_name,
+            channel_id=channel_id,
+            guild_id=guild_id,
+            scope_key=scope_key,
+            text=delivered_text,
+            purpose="direct_mention",
+            response_mode="answer",
+            reply_to_message_id=getattr(message, "id", None),
+        )
+        self.logger.info(
+            "[mention_reply] dictionary_registration channel=%s user_id=%s status=%s reading=%s surface=%s",
+            channel_id,
+            author_id,
+            result.status,
+            prepared.reading,
+            prepared.surface,
+        )
+        return True
+
     def _format_x_status_author(self, status: XStatus) -> str:
         name = self._prompt_safe_model_text(
             status.author_name,
@@ -1229,6 +1319,19 @@ class JoinFeature:
             )
             author_id = getattr(getattr(message, "author", None), "id", None)
             author_name = getattr(getattr(message, "author", None), "display_name", "user")
+
+            if await self._maybe_handle_dictionary_registration(
+                message=message,
+                channel=channel,
+                channel_id=channel_id,
+                guild_id=guild_id,
+                scope_key=scope_key,
+                author_id=author_id,
+                author_name=author_name,
+                prompt_text=normalized_prompt,
+            ):
+                return True
+
             x_status_context_text = self._build_x_status_context_text(prepared_x_status)
             tmdb_availability_context_text = self._build_tmdb_availability_context_text(
                 prepared_tmdb_availability
