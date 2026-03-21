@@ -63,7 +63,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertTrue(config.apple_newsroom_feed_enabled)
         self.assertTrue(config.white_house_feed_enabled)
         self.assertTrue(config.openai_release_feed_enabled)
-        self.assertFalse(config.zzz_redemption_enabled)
+        self.assertTrue(config.zzz_redemption_enabled)
         self.assertEqual(config.tmdb_api_key, "")
         self.assertEqual(config.tmdb_region, "JP")
         self.assertEqual(config.tmdb_language, "ja-JP")

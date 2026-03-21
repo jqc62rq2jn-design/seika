@@ -374,7 +374,7 @@ python3 x_feed.py --prepare-login
 
 ## zzz_redemption Env Vars
 
-- `ZZZ_REDEMPTION_ENABLED` (`true`/`false`, default: `false`)
+- `ZZZ_REDEMPTION_ENABLED` (`true`/`false`, default: `true`)
 - `ZZZ_REDEMPTION_NOTIFY_CHANNEL_ID`（未指定時は `JOIN_TARGET_CHANNEL_ID`）
 - `ZZZ_REDEMPTION_CHECK_INTERVAL_SECONDS` (default: `60`, min: `60`)
 - `ZZZ_REDEMPTION_STATE_PATH` (default: `data/zzz_redemption_state.json`)
