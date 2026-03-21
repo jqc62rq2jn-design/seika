@@ -118,10 +118,7 @@ talk_memory = TalkMemoryStore(
     logger=logger,
 )
 senryu_store = SenryuStore(first_env("SEIKA_SENRYU_STATE_PATH", default="data/senryu_state.json"))
-senryu_feature = SenryuFeature(
-    store=senryu_store,
-    excluded_user_ids=config.operator_user_ids,
-)
+senryu_feature = SenryuFeature(store=senryu_store)
 
 join_feature = JoinFeature(
     config=config,
