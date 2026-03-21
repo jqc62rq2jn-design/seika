@@ -10,7 +10,8 @@ from zzz_redemption import (
     HoyoverseRedeemer,
     JsonStateStore,
     MonitorConfig,
-    RedditCodeSource,
+    RedditApiClient,
+    RedditApiCodeSource,
     ZZZRedemptionMonitor,
     async_playwright,
     create_browser_context,
@@ -56,10 +57,16 @@ class ZZZRedemptionService:
             self.monitor_lock = ZZZRedemptionMonitorLock(config.lock_path)
             self.monitor_lock.acquire()
             self.state_store = JsonStateStore(config.state_path)
+            reddit_client = RedditApiClient(
+                client_id=config.reddit_client_id,
+                client_secret=config.reddit_client_secret,
+                user_agent=config.reddit_user_agent,
+                timeout_ms=config.navigation_timeout_ms,
+            )
             self.playwright_manager = async_playwright()
             playwright = await self.playwright_manager.__aenter__()
             self.browser_context = await create_browser_context(playwright, config)
-            source = RedditCodeSource(self.browser_context, config.navigation_timeout_ms)
+            source = RedditApiCodeSource(reddit_client, config)
             redeemer = HoyoverseRedeemer(
                 self.browser_context,
                 config.navigation_timeout_ms,
