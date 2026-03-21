@@ -96,6 +96,7 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             apple_newsroom_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
             white_house_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
             openai_release_feed_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
+            zzz_redemption_service=SimpleNamespace(started=False, last_status_error=lambda: ""),
             x_feed_lock_path=Path(".x_feed.lock"),
             pixiv_feed_lock_path=Path("data/.pixiv_feed.lock"),
             youtube_feed_lock_path=Path("data/.youtube_feed.lock"),
@@ -104,6 +105,7 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             apple_newsroom_feed_lock_path=Path("data/.apple_newsroom_feed.lock"),
             white_house_feed_lock_path=Path("data/.white_house_feed.lock"),
             openai_release_feed_lock_path=Path("data/.openai_release_feed.lock"),
+            zzz_redemption_lock_path=Path("data/.zzz_redemption.lock"),
             codex_worker_claim_failures=lambda: 0,
             codex_worker_last_error=lambda: "",
             seika_restart_notifier=SimpleNamespace(),
@@ -256,6 +258,7 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("policy_feature: apple_newsroom_feed=inherit", text)
         self.assertIn("policy_feature: white_house_feed=inherit", text)
         self.assertIn("policy_feature: openai_release_feed=inherit", text)
+        self.assertIn("policy_feature: zzz_redemption=inherit", text)
 
     async def test_policy_set_accepts_new_feed_feature(self) -> None:
         handler, deps = self._build_handler()
@@ -263,14 +266,14 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
 
         await handler.policy_set(
             interaction,
-            feature="pixiv_feed",
+            feature="zzz_redemption",
             enabled=False,
             channel_id=10,
         )
 
         deps.runtime_store.set_channel_policy.assert_called_once_with(
             channel_id=10,
-            feature="pixiv_feed",
+            feature="zzz_redemption",
             enabled=False,
         )
         interaction.response.send_message.assert_awaited_once()
