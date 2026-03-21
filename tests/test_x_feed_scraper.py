@@ -15,6 +15,7 @@ class _FakePage:
         self.wait_for_selector = AsyncMock()
         self.query_selector_all = AsyncMock(return_value=[])
         self.query_selector = AsyncMock(return_value=None)
+        self.evaluate = AsyncMock(return_value="")
         self.close = AsyncMock()
         self.wait_for_timeout = AsyncMock()
         self.wait_for_load_state = AsyncMock()
@@ -62,14 +63,6 @@ class _FakeLocatorPage:
 
     def locator(self, selector: str) -> _FakeLocator:
         return self._mapping.get(selector, _FakeLocator([]))
-
-
-class _FakeBody:
-    def __init__(self, text: str) -> None:
-        self._text = text
-
-    async def inner_text(self) -> str:
-        return self._text
 
 
 @unittest.skipUnless(PLAYWRIGHT_AVAILABLE, "playwright is not installed")
@@ -165,7 +158,7 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
                 "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
             ]
         )
-        page.query_selector.return_value = _FakeBody("ZZZ Redemption Code: ZZZFREE100")
+        page.evaluate.return_value = "ZZZ Redemption Code: ZZZFREE100"
         context = SimpleNamespace(new_page=AsyncMock(return_value=page))
         scraper = XScraper(
             context,
