@@ -11,8 +11,14 @@ from senryu_store import SenryuStore, StoredSenryu
 
 
 class SenryuFeature:
-    def __init__(self, *, store: SenryuStore) -> None:
+    def __init__(
+        self,
+        *,
+        store: SenryuStore,
+        excluded_user_ids: set[int] | None = None,
+    ) -> None:
         self.store = store
+        self.excluded_user_ids = set(excluded_user_ids or set())
         self.logger = logging.getLogger(__name__)
 
     async def handle_message(self, message: discord.Message, channel_id: int) -> bool:
@@ -24,6 +30,9 @@ class SenryuFeature:
         guild_id = getattr(getattr(message, "guild", None), "id", None)
         if not isinstance(guild_id, int) or guild_id <= 0:
             return False
+        author_id = int(getattr(message.author, "id", 0) or 0)
+        if author_id in self.excluded_user_ids:
+            return False
         if await asyncio.to_thread(
             self.store.is_channel_muted,
             guild_id,
@@ -34,7 +43,7 @@ class SenryuFeature:
         if not await asyncio.to_thread(
             self.store.user_detection_enabled,
             guild_id,
-            getattr(message.author, "id", 0),
+            author_id,
         ):
             return False
         detected = detect_senryu(content)
@@ -46,7 +55,7 @@ class SenryuFeature:
                 guild_id=guild_id,
                 channel_id=channel_id,
                 message_id=int(getattr(message, "id", 0) or 0),
-                user_id=int(getattr(message.author, "id", 0) or 0),
+                user_id=author_id,
                 user_name=str(getattr(message.author, "display_name", "user") or "user"),
                 content=content,
                 lines=detected.display_lines,
@@ -55,7 +64,7 @@ class SenryuFeature:
         )
         await self._reply(
             message,
-            "川柳を検出したよ。\n"
+            "川柳を検知。\n"
             f"{detected.display_lines[0]}\n"
             f"{detected.display_lines[1]}\n"
             f"{detected.display_lines[2]}",
