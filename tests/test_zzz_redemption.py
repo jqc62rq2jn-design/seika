@@ -173,6 +173,23 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
+    async def test_fetch_source_text_falls_back_to_page_text_when_structured_search_fails(self) -> None:
+        fake_scraper = SimpleNamespace(
+            fetch_search_tweets=AsyncMock(side_effect=RuntimeError("tweet timeout")),
+            fetch_search_page_text=AsyncMock(return_value="ZZZ Redemption Code: ZZZFREE100"),
+        )
+        config = SimpleNamespace(
+            x_search_queries=["ZZZ Redemption Code"],
+            x_search_limit=20,
+        )
+        source = XSearchCodeSource(fake_scraper, config)
+
+        text = await source.fetch_source_text()
+
+        self.assertEqual(text, "ZZZ Redemption Code: ZZZFREE100")
+        fake_scraper.fetch_search_tweets.assert_awaited_once_with("ZZZ Redemption Code", 20)
+        fake_scraper.fetch_search_page_text.assert_awaited_once_with("ZZZ Redemption Code")
+
 
 class ZZZRedemptionStateTests(unittest.TestCase):
     def test_schedule_retry_respects_due_time(self) -> None:
