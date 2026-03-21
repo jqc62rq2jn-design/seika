@@ -12,6 +12,7 @@ from zzz_redemption import (
     HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT,
     HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT,
     HOYOVERSE_KEYCHAIN_SERVICE,
+    HoyoverseRedeemer,
     JsonStateStore,
     MonitorConfig,
     XSearchCodeSource,
@@ -278,7 +279,32 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             await monitor.check_feed()
 
             redeemer.redeem_code.assert_awaited_once_with("ZZZFREE100")
-            discord_channel.send.assert_awaited_once_with("ZZZ交換コードを自動入力しました: ZZZFREE100")
+            discord_channel.send.assert_awaited_once_with(
+                "交換コードを入力しました。交換コード：ZZZFREE100"
+            )
+            self.assertTrue(state_store.is_known("ZZZFREE100"))
+
+    async def test_submitted_status_is_marked_known_without_notification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "zzz_redemption_state.json"
+            state_store = JsonStateStore(state_path)
+            state_store.set_bootstrapped(True)
+            config = self._build_config(state_path=state_path, bootstrap_silent=False)
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            source = SimpleNamespace(fetch_source_text=AsyncMock(return_value="code: ZZZFREE100"))
+            redeemer = SimpleNamespace(
+                redeem_code=AsyncMock(
+                    return_value=SimpleNamespace(success=False, status="submitted")
+                )
+            )
+            monitor = ZZZRedemptionMonitor(client, config, source, redeemer, state_store)
+
+            await monitor.check_feed()
+            await monitor.check_feed()
+
+            redeemer.redeem_code.assert_awaited_once_with("ZZZFREE100")
+            discord_channel.send.assert_not_awaited()
             self.assertTrue(state_store.is_known("ZZZFREE100"))
 
     async def test_multiple_new_codes_are_redeemed_in_sequence(self) -> None:
@@ -318,9 +344,55 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
                     unittest.mock.call("AB12CD34"),
                 ],
             )
-            discord_channel.send.assert_awaited_once_with("ZZZ交換コードを自動入力しました: ZZZFREE100")
+            discord_channel.send.assert_awaited_once_with(
+                "交換コードを入力しました。交換コード：ZZZFREE100"
+            )
             self.assertTrue(state_store.is_known("ZZZFREE100"))
             self.assertTrue(state_store.is_known("AB12CD34"))
+
+
+class ZZZRedeemerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ensure_code_filled_uses_explicit_code_field_selector(self) -> None:
+        redeemer = HoyoverseRedeemer(
+            SimpleNamespace(),
+            30000,
+            login_email="",
+            login_password="",
+        )
+        target = SimpleNamespace(
+            input_value=AsyncMock(return_value=""),
+            click=AsyncMock(),
+            fill=AsyncMock(),
+        )
+
+        async def fake_find_visible_target(page, selector: str, *, timeout_ms: int):
+            self.assertIn("#web_cdkey_code", selector)
+            self.assertNotIn("input[type='text']", selector)
+            self.assertEqual(timeout_ms, 3000)
+            return target
+
+        redeemer._find_visible_target = AsyncMock(side_effect=fake_find_visible_target)
+
+        await redeemer._ensure_code_filled(SimpleNamespace(), "ZZZ27CHAMPION")
+
+        target.click.assert_awaited_once()
+        target.fill.assert_awaited_once_with("ZZZ27CHAMPION")
+
+    async def test_detect_result_prefers_visible_dialog_text(self) -> None:
+        redeemer = HoyoverseRedeemer(
+            SimpleNamespace(),
+            30000,
+            login_email="",
+            login_password="",
+        )
+        redeemer._read_first_visible_text = AsyncMock(
+            return_value="キャンペーンコードは既に使用されました"
+        )
+
+        status, detail = await redeemer._detect_result(SimpleNamespace())
+
+        self.assertEqual(status, "already_redeemed")
+        self.assertEqual(detail, "already_redeemed")
 
 
 if __name__ == "__main__":
