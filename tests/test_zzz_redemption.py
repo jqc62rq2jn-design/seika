@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -8,11 +9,16 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from zzz_redemption import (
+    HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT,
+    HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT,
+    HOYOVERSE_KEYCHAIN_SERVICE,
     JsonStateStore,
     MonitorConfig,
     XSearchCodeSource,
     ZZZRedemptionMonitor,
     extract_candidate_codes,
+    load_hoyoverse_keychain_credentials,
+    read_keychain_generic_password,
 )
 from x_feed_state import Tweet
 
@@ -41,6 +47,66 @@ class ZZZRedemptionParsingTests(unittest.TestCase):
         )
 
         self.assertEqual(extract_candidate_codes(text), ["ZZZFREE100", "AB12CD34"])
+
+
+class ZZZKeychainTests(unittest.TestCase):
+    def test_read_keychain_generic_password_returns_empty_when_security_missing(self) -> None:
+        with patch("zzz_redemption.shutil.which", return_value=None):
+            self.assertEqual(
+                read_keychain_generic_password(
+                    service=HOYOVERSE_KEYCHAIN_SERVICE,
+                    account=HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT,
+                ),
+                "",
+            )
+
+    def test_load_hoyoverse_keychain_credentials_reads_email_and_password(self) -> None:
+        def fake_run(args, capture_output, text, check):
+            account = args[args.index("-a") + 1]
+            value = {
+                HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT: "mail@example.com\n",
+                HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT: "secret\n",
+            }[account]
+            return SimpleNamespace(returncode=0, stdout=value)
+
+        with patch("zzz_redemption.shutil.which", return_value="/usr/bin/security"):
+            with patch("zzz_redemption.subprocess.run", side_effect=fake_run):
+                self.assertEqual(
+                    load_hoyoverse_keychain_credentials(),
+                    ("mail@example.com", "secret"),
+                )
+
+    def test_monitor_config_uses_keychain_only_for_hoyoverse_credentials(self) -> None:
+        env = {
+            "ZZZ_REDEMPTION_NOTIFY_CHANNEL_ID": "123456789",
+            "HOYOVERSE_LOGIN_EMAIL": "env-mail@example.com",
+            "HOYOVERSE_LOGIN_PASSWORD": "env-secret",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            with patch("zzz_redemption.load_dotenv"):
+                with patch(
+                    "zzz_redemption.load_hoyoverse_keychain_credentials",
+                    return_value=("keychain-mail@example.com", "keychain-secret"),
+                ):
+                    config = MonitorConfig.from_env()
+        self.assertEqual(config.login_email, "keychain-mail@example.com")
+        self.assertEqual(config.login_password, "keychain-secret")
+
+    def test_monitor_config_does_not_fallback_to_env_for_hoyoverse_credentials(self) -> None:
+        env = {
+            "ZZZ_REDEMPTION_NOTIFY_CHANNEL_ID": "123456789",
+            "HOYOVERSE_LOGIN_EMAIL": "env-mail@example.com",
+            "HOYOVERSE_LOGIN_PASSWORD": "env-secret",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            with patch("zzz_redemption.load_dotenv"):
+                with patch(
+                    "zzz_redemption.load_hoyoverse_keychain_credentials",
+                    return_value=("", ""),
+                ):
+                    config = MonitorConfig.from_env()
+        self.assertEqual(config.login_email, "")
+        self.assertEqual(config.login_password, "")
 
 
 class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):

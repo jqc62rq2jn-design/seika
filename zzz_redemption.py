@@ -5,6 +5,8 @@ import json
 import logging
 import os
 import re
+import shutil
+import subprocess
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -71,6 +73,9 @@ ZZZ_X_SEARCH_QUERY_DEFAULT = "ZZZ Redemption Code"
 ZZZ_X_SEARCH_LIMIT_DEFAULT = 20
 REDEMPTION_URL_TEMPLATE = "https://zenless.hoyoverse.com/redemption?code={code}"
 DISCORD_MESSAGE_MAX_LENGTH = 2000
+HOYOVERSE_KEYCHAIN_SERVICE = "seika-hoyoverse"
+HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT = "login_email"
+HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT = "login_password"
 CODE_TOKEN_RE = re.compile(r"(?<![A-Z0-9])[A-Z0-9]{8,16}(?![A-Z0-9])")
 TRIGGER_KEYWORDS = (
     "code",
@@ -181,6 +186,45 @@ def parse_list_env(raw: str) -> list[str]:
     return items
 
 
+def read_keychain_generic_password(*, service: str, account: str) -> str:
+    security_path = shutil.which("security")
+    if not security_path:
+        return ""
+    try:
+        result = subprocess.run(
+            [
+                security_path,
+                "find-generic-password",
+                "-s",
+                service,
+                "-a",
+                account,
+                "-w",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return ""
+    if result.returncode != 0:
+        return ""
+    return clean_env(result.stdout)
+
+
+def load_hoyoverse_keychain_credentials() -> tuple[str, str]:
+    return (
+        read_keychain_generic_password(
+            service=HOYOVERSE_KEYCHAIN_SERVICE,
+            account=HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT,
+        ),
+        read_keychain_generic_password(
+            service=HOYOVERSE_KEYCHAIN_SERVICE,
+            account=HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT,
+        ),
+    )
+
+
 @dataclass
 class MonitorConfig:
     notify_channel_id: int
@@ -204,6 +248,7 @@ class MonitorConfig:
     @classmethod
     def from_env(cls) -> "MonitorConfig":
         load_dotenv()
+        login_email, login_password = load_hoyoverse_keychain_credentials()
 
         notify_channel_raw = first_env(
             "ZZZ_REDEMPTION_NOTIFY_CHANNEL_ID",
@@ -254,14 +299,8 @@ class MonitorConfig:
                 minimum=5000,
             ),
             bootstrap_silent=env_bool("ZZZ_REDEMPTION_BOOTSTRAP_SILENT", True),
-            login_email=first_env(
-                "ZZZ_REDEMPTION_LOGIN_EMAIL",
-                "HOYOVERSE_LOGIN_EMAIL",
-            ),
-            login_password=first_env(
-                "ZZZ_REDEMPTION_LOGIN_PASSWORD",
-                "HOYOVERSE_LOGIN_PASSWORD",
-            ),
+            login_email=login_email,
+            login_password=login_password,
             lock_path=Path(
                 first_env(
                     "ZZZ_REDEMPTION_LOCK_PATH",
@@ -509,7 +548,8 @@ class HoyoverseRedeemer:
             return
         if not self.login_email or not self.login_password:
             raise RuntimeError(
-                "HoYoverse ログインが必要ですが、ZZZ_REDEMPTION_LOGIN_EMAIL / ZZZ_REDEMPTION_LOGIN_PASSWORD が未設定です。"
+                "HoYoverse ログインが必要ですが、macOS Keychain `seika-hoyoverse` の "
+                "`login_email` / `login_password` が見つかりません。"
             )
 
         await self._click_first_visible(
