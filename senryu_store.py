@@ -101,13 +101,18 @@ class SenryuStore:
         return None
 
     def rank_by_user(self, guild_id: int, *, limit: int = 10) -> list[tuple[str, int]]:
-        counter: Counter[str] = Counter()
+        counter: Counter[int] = Counter()
+        latest_names: dict[int, str] = {}
         for raw in self._payload.get("entries", []):
             entry = self._coerce_entry(raw)
             if entry is None or entry.guild_id != guild_id:
                 continue
-            counter[entry.user_name] += 1
-        return counter.most_common(max(1, limit))
+            counter[entry.user_id] += 1
+            latest_names[entry.user_id] = entry.user_name
+        rows: list[tuple[str, int]] = []
+        for user_id, count in counter.most_common(max(1, limit)):
+            rows.append((latest_names.get(user_id, f"user:{user_id}"), count))
+        return rows
 
     def generate_poem(self, guild_id: int, *, rng: random.Random | None = None) -> tuple[str, str, str] | None:
         rng = rng or random.Random()
