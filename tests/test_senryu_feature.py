@@ -38,6 +38,10 @@ class SenryuFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(handled)
         message.reply.assert_awaited_once()
+        self.assertEqual(
+            message.reply.await_args.args[0],
+            "川柳を検知。\nふるいけや\nかわずとびこむ\nみずのおと",
+        )
         self.assertEqual(self.store.rank_by_user(1), [("alice", 1)])
 
     async def test_yome_generates_from_saved_entries(self) -> None:
@@ -58,3 +62,13 @@ class SenryuFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(handled)
         message.reply.assert_not_called()
+
+    async def test_excluded_user_is_not_auto_detected(self) -> None:
+        feature = SenryuFeature(store=self.store, excluded_user_ids={100})
+        message = self._message("ふるいけやかわずとびこむみずのおと")
+
+        handled = await feature.handle_message(message, 2)
+
+        self.assertFalse(handled)
+        message.reply.assert_not_called()
+        self.assertEqual(self.store.rank_by_user(1), [])
