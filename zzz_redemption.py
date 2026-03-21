@@ -856,7 +856,13 @@ class ZZZRedemptionMonitor:
 
     async def start_once(self) -> None:
         self.stop_event = asyncio.Event()
-        await self.check_feed()
+        try:
+            await self.check_feed()
+            self.last_loop_error = ""
+        except Exception as exc:
+            self.last_loop_error = f"{type(exc).__name__}: {exc}"
+            self.logger.exception("[zzz_redemption] initial check failed; continuing loop")
+            self._note_failure(exc)
         if self.loop_task is None or self.loop_task.done():
             self.loop_task = asyncio.create_task(self._run_loop(), name="zzz-redemption-monitor")
 
