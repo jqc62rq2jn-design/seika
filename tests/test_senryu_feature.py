@@ -40,7 +40,7 @@ class SenryuFeatureTests(unittest.IsolatedAsyncioTestCase):
         message.reply.assert_awaited_once()
         self.assertEqual(
             message.reply.await_args.args[0],
-            "川柳を検知。\nふるいけや\nかわずとびこむ\nみずのおと",
+            "川柳を検知。\n「ふるいけや　かわずとびこむ　みずのおと」",
         )
         self.assertEqual(self.store.rank_by_user(1), [("alice", 1)])
 

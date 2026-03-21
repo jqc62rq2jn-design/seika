@@ -57,9 +57,7 @@ class SenryuFeature:
         await self._reply(
             message,
             "川柳を検知。\n"
-            f"{detected.display_lines[0]}\n"
-            f"{detected.display_lines[1]}\n"
-            f"{detected.display_lines[2]}",
+            f"「{self._format_detected_senryu(detected.display_lines)}」",
         )
         self.logger.info(
             "[senryu] detected guild=%s channel=%s user=%s",
@@ -100,6 +98,10 @@ class SenryuFeature:
         if isinstance(created_at, dt.datetime):
             return created_at.isoformat()
         return dt.datetime.now(dt.timezone.utc).isoformat()
+
+    @staticmethod
+    def _format_detected_senryu(lines: tuple[str, str, str]) -> str:
+        return "\u3000".join(line.strip() for line in lines)
 
     @staticmethod
     def _parent_channel_id(message: discord.Message) -> int | None:
