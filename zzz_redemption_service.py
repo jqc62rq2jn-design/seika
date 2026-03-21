@@ -10,12 +10,12 @@ from zzz_redemption import (
     HoyoverseRedeemer,
     JsonStateStore,
     MonitorConfig,
-    RedditApiClient,
-    RedditApiCodeSource,
+    XSearchCodeSource,
     ZZZRedemptionMonitor,
     async_playwright,
     create_browser_context,
 )
+from x_feed_scraper import XScraper
 from zzz_redemption_lock import ZZZRedemptionMonitorLock
 
 
@@ -53,20 +53,21 @@ class ZZZRedemptionService:
 
         try:
             config = MonitorConfig.from_env()
-            self._health_targets = (config.source_url,)
+            self._health_targets = tuple(getattr(config, "x_search_queries", ()) or ())
             self.monitor_lock = ZZZRedemptionMonitorLock(config.lock_path)
             self.monitor_lock.acquire()
             self.state_store = JsonStateStore(config.state_path)
-            reddit_client = RedditApiClient(
-                client_id=config.reddit_client_id,
-                client_secret=config.reddit_client_secret,
-                user_agent=config.reddit_user_agent,
-                timeout_ms=config.navigation_timeout_ms,
-            )
             self.playwright_manager = async_playwright()
             playwright = await self.playwright_manager.__aenter__()
             self.browser_context = await create_browser_context(playwright, config)
-            source = RedditApiCodeSource(reddit_client, config)
+            x_scraper = XScraper(
+                self.browser_context,
+                config.navigation_timeout_ms,
+                login_username=config.x_login_username,
+                login_password=config.x_login_password,
+                login_email=config.x_login_email,
+            )
+            source = XSearchCodeSource(x_scraper, config)
             redeemer = HoyoverseRedeemer(
                 self.browser_context,
                 config.navigation_timeout_ms,
@@ -86,8 +87,8 @@ class ZZZRedemptionService:
             self.last_error = ""
             self.last_error_at = None
             self.logger.info(
-                "[zzz_redemption] monitor started source=%s interval=%ss",
-                config.source_url,
+                "[zzz_redemption] monitor started queries=%s interval=%ss",
+                ",".join(getattr(config, "x_search_queries", ()) or ()),
                 config.interval_seconds,
             )
         except (Exception, SystemExit) as exc:
