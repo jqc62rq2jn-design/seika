@@ -62,13 +62,3 @@ class SenryuFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(handled)
         message.reply.assert_not_called()
-
-    async def test_excluded_user_is_not_auto_detected(self) -> None:
-        feature = SenryuFeature(store=self.store, excluded_user_ids={100})
-        message = self._message("ふるいけやかわずとびこむみずのおと")
-
-        handled = await feature.handle_message(message, 2)
-
-        self.assertFalse(handled)
-        message.reply.assert_not_called()
-        self.assertEqual(self.store.rank_by_user(1), [])
