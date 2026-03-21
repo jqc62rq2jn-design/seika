@@ -392,6 +392,7 @@ python3 x_feed.py --prepare-login
 
 `zzz_redemption` は収集も入力も Playwright と Chromium を使います。収集側は X 検索のログイン済みセッションを前提にします。
 HoYoVerse ログイン情報は `.env` ではなく macOS Keychain `seika-hoyoverse` の `login_email` / `login_password` を参照します。
+交換時のサーバー選択は現在 `Asia` 固定です。
 
 ```bash
 security add-generic-password -a login_email -s seika-hoyoverse -w 'you@example.com' -U
