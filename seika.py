@@ -61,6 +61,7 @@ from apple_music_presence_service import AppleMusicPresenceService
 from apple_newsroom_feed_service import AppleNewsroomFeedService
 from openai_release_feed_service import OpenAIReleaseFeedService
 from white_house_feed_service import WhiteHouseFeedService
+from zzz_redemption_service import ZZZRedemptionService
 from senryu_feature import SenryuFeature
 from senryu_store import SenryuStore
 from x_feed_service import XFeedService
@@ -194,6 +195,13 @@ openai_release_feed_service = OpenAIReleaseFeedService(
         channel_id, "openai_release_feed"
     ),
 )
+zzz_redemption_service = ZZZRedemptionService(
+    discord_client=client,
+    enabled=config.zzz_redemption_enabled,
+    notify_allowed_resolver=lambda channel_id: _channel_feature_enabled(
+        channel_id, "zzz_redemption"
+    ),
+)
 apple_music_presence_service = AppleMusicPresenceService(
     discord_client=client,
     enabled=config.apple_music_presence_enabled,
@@ -250,6 +258,12 @@ openai_release_feed_lock_path = Path(
     first_env(
         "OPENAI_RELEASE_FEED_LOCK_PATH",
         default="data/.openai_release_feed.lock",
+    )
+)
+zzz_redemption_lock_path = Path(
+    first_env(
+        "ZZZ_REDEMPTION_LOCK_PATH",
+        default="data/.zzz_redemption.lock",
     )
 )
 instance_role = normalize_instance_role(first_env("SEIKA_INSTANCE_ROLE", default="legacy"))
@@ -493,6 +507,11 @@ def _feature_state_text(feature: str) -> str:
         and openai_release_feed_service.last_status_error()
     ):
         return "error"
+    if feature == "zzz_redemption":
+        if zzz_redemption_service.started and zzz_redemption_service.last_status_error():
+            return "degraded"
+        if not zzz_redemption_service.started and zzz_redemption_service.last_status_error():
+            return "error"
     return "running"
 
 
@@ -989,6 +1008,8 @@ async def _pause_feature(feature: str) -> None:
         await white_house_feed_service.stop()
     if feature == "openai_release_feed":
         await openai_release_feed_service.stop()
+    if feature == "zzz_redemption":
+        await zzz_redemption_service.stop()
 
 
 async def _resume_feature(feature: str) -> None:
@@ -1019,6 +1040,8 @@ async def _resume_feature(feature: str) -> None:
             await white_house_feed_service.start()
         if feature == "openai_release_feed":
             await openai_release_feed_service.start()
+        if feature == "zzz_redemption":
+            await zzz_redemption_service.start()
     except Exception:
         state.feature_paused[feature] = True
         runtime_store.set_feature_paused(feature, True)
@@ -1107,6 +1130,7 @@ command_handlers = SeikaCommandHandlers(
         apple_newsroom_feed_service=apple_newsroom_feed_service,
         white_house_feed_service=white_house_feed_service,
         openai_release_feed_service=openai_release_feed_service,
+        zzz_redemption_service=zzz_redemption_service,
         x_feed_lock_path=x_feed_lock_path,
         pixiv_feed_lock_path=pixiv_feed_lock_path,
         youtube_feed_lock_path=youtube_feed_lock_path,
@@ -1115,6 +1139,7 @@ command_handlers = SeikaCommandHandlers(
         apple_newsroom_feed_lock_path=apple_newsroom_feed_lock_path,
         white_house_feed_lock_path=white_house_feed_lock_path,
         openai_release_feed_lock_path=openai_release_feed_lock_path,
+        zzz_redemption_lock_path=zzz_redemption_lock_path,
         codex_worker_claim_failures=lambda: codex_worker_claim_failure_count,
         codex_worker_last_error=lambda: codex_worker_last_claim_error,
         seika_restart_notifier=seika_restart_notifier,
@@ -1153,17 +1178,25 @@ async def starter_loop() -> None:
 
 
 async def _reconcile_quiet_hours_services() -> None:
-    if state.feature_paused.get("x_feed", False):
-        return
-    if _feature_in_quiet_hours("x_feed"):
-        if x_feed_service.started:
-            await x_feed_service.stop()
-        return
-    if config.x_feed_enabled and not x_feed_service.started:
-        try:
-            await x_feed_service.start()
-        except Exception:
-            logger.exception("[quiet_hours] failed to resume x_feed after quiet hours")
+    if not state.feature_paused.get("x_feed", False):
+        if _feature_in_quiet_hours("x_feed"):
+            if x_feed_service.started:
+                await x_feed_service.stop()
+        elif config.x_feed_enabled and not x_feed_service.started:
+            try:
+                await x_feed_service.start()
+            except Exception:
+                logger.exception("[quiet_hours] failed to resume x_feed after quiet hours")
+
+    if not state.feature_paused.get("zzz_redemption", False):
+        if _feature_in_quiet_hours("zzz_redemption"):
+            if zzz_redemption_service.started:
+                await zzz_redemption_service.stop()
+        elif config.zzz_redemption_enabled and not zzz_redemption_service.started:
+            try:
+                await zzz_redemption_service.start()
+            except Exception:
+                logger.exception("[quiet_hours] failed to resume zzz_redemption after quiet hours")
 
 
 async def quiet_hours_loop() -> None:
@@ -1273,6 +1306,13 @@ async def _start_leader_runtime() -> None:
         paused=state.feature_paused.get("openai_release_feed", False),
         pause_reason="paused",
         service=openai_release_feed_service,
+        logger=logger,
+    )
+    await start_optional_service(
+        feature_name="zzz_redemption",
+        paused=_feature_effectively_paused("zzz_redemption"),
+        pause_reason="paused_or_quiet_hours",
+        service=zzz_redemption_service,
         logger=logger,
     )
 
@@ -1421,7 +1461,7 @@ async def _handle_standby_ready() -> None:
     if codex_worker_enabled:
         logger.info("[codex_worker] standby instance: worker startup skipped")
     logger.info(
-        "[leader] standby instance: starter/year_progress/kintai_auto_run/apple_music_presence/x_feed/pixiv_feed/youtube_feed/cover_feed/coveredge_feed/apple_newsroom_feed/white_house_feed/openai_release_feed startup skipped"
+        "[leader] standby instance: starter/year_progress/kintai_auto_run/apple_music_presence/x_feed/pixiv_feed/youtube_feed/cover_feed/coveredge_feed/apple_newsroom_feed/white_house_feed/openai_release_feed/zzz_redemption startup skipped"
     )
     if not leader_eligible:
         logger.info("[leader] promotion disabled for role=%s", instance_role)
@@ -1501,6 +1541,7 @@ async def shutdown() -> None:
     await apple_newsroom_feed_service.stop()
     await white_house_feed_service.stop()
     await openai_release_feed_service.stop()
+    await zzz_redemption_service.stop()
     active_quiet_hours_task = quiet_hours_task
     quiet_hours_task = None
     if active_quiet_hours_task is not None:

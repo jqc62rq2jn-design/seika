@@ -23,6 +23,7 @@ POLICY_FEATURES = (
     "apple_newsroom_feed",
     "white_house_feed",
     "openai_release_feed",
+    "zzz_redemption",
 )
 CODEX_OUTPUT_MODES = {"stream", "final-only"}
 

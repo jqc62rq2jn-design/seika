@@ -23,7 +23,7 @@ class SeikaRuntimeStoreTests(unittest.TestCase):
     def _store(self, tmp_dir: str) -> SeikaRuntimeStore:
         return SeikaRuntimeStore(
             path=str(Path(tmp_dir) / "runtime.json"),
-            feature_names=["join", "starter", "x_feed"],
+            feature_names=["join", "starter", "x_feed", "zzz_redemption"],
             corrupt_pause_mode="all-paused",
             audit_max_entries=3,
         )
@@ -37,11 +37,14 @@ class SeikaRuntimeStoreTests(unittest.TestCase):
             )
 
             store = self._store(tmp_dir)
-            restored = store.restore_feature_paused({"join": False, "starter": True, "x_feed": False})
+            restored = store.restore_feature_paused(
+                {"join": False, "starter": True, "x_feed": False, "zzz_redemption": False}
+            )
 
         self.assertEqual(restored["join"], True)
         self.assertEqual(restored["starter"], False)
         self.assertEqual(restored["x_feed"], False)
+        self.assertEqual(restored["zzz_redemption"], False)
         self.assertTrue(store.pause_state_restored)
 
     def test_restore_feature_paused_uses_safe_defaults_when_corrupted(self) -> None:
@@ -50,11 +53,14 @@ class SeikaRuntimeStoreTests(unittest.TestCase):
             path.write_text("{not json", encoding="utf-8")
 
             store = self._store(tmp_dir)
-            restored = store.restore_feature_paused({"join": False, "starter": False, "x_feed": False})
+            restored = store.restore_feature_paused(
+                {"join": False, "starter": False, "x_feed": False, "zzz_redemption": False}
+            )
 
         self.assertEqual(restored["join"], True)
         self.assertEqual(restored["starter"], True)
         self.assertEqual(restored["x_feed"], True)
+        self.assertEqual(restored["zzz_redemption"], True)
         self.assertTrue(store.warning)
 
     def test_restore_feature_paused_creates_unique_backups_when_timestamp_collides(self) -> None:
@@ -78,6 +84,7 @@ class SeikaRuntimeStoreTests(unittest.TestCase):
             store.set_channel_policy(channel_id=123, feature="x_link_translation", enabled=True)
             store.set_channel_policy(channel_id=123, feature="pixiv_feed", enabled=False)
             store.set_channel_policy(channel_id=123, feature="openai_release_feed", enabled=True)
+            store.set_channel_policy(channel_id=123, feature="zzz_redemption", enabled=False)
             store.set_channel_policy(
                 channel_id=123,
                 feature="codex_output_mode",
@@ -90,6 +97,7 @@ class SeikaRuntimeStoreTests(unittest.TestCase):
         self.assertEqual(reloaded.channel_feature_enabled(123, "x_link_translation"), True)
         self.assertEqual(reloaded.channel_feature_enabled(123, "pixiv_feed"), False)
         self.assertEqual(reloaded.channel_feature_enabled(123, "openai_release_feed"), True)
+        self.assertEqual(reloaded.channel_feature_enabled(123, "zzz_redemption"), False)
         self.assertEqual(reloaded.codex_output_mode(123), "final-only")
 
     def test_append_audit_entry_keeps_recent_entries_only(self) -> None:

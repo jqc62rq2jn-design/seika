@@ -19,6 +19,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `apple_newsroom_feed`: Apple Newsroom の最新記事通知（`seika.py` 起動時に同時起動）
 - `white_house_feed`: White House News の最新記事通知（`seika.py` 起動時に同時起動）
 - `openai_release_feed`: OpenAI release sitemap の最新URL通知（`seika.py` 起動時に同時起動）
+- `zzz_redemption`: Reddit の指定スレッドから ZZZ 交換コード候補を拾い、HoYoVerse の交換ページで自動入力して成功時だけ通知（`seika.py` 起動時に同時起動）
 - `slash commands`: `/seika status|doctor|pause|resume|codex|codex_reset|codex_kill|restart`（運用者ID allowlist 制御）
 - `senryu`: ひらがな/カタカナ中心の 5-7-5 を自動検出し、`詠め` / `詠むな` / `/rank|/detect|/mute|/unmute|/delete` を提供
 - `mention codex`: `@seika <prompt>`（`/seika codex` と同等の実行仕様）
@@ -34,7 +35,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 5. `talk.join`
 
 `talk.starter` は定期ループで別途判定されます。  
-`apple_music_presence` / `x_feed` / `pixiv_feed` / `youtube_feed` / `cover_feed` / `coveredge_feed` / `apple_newsroom_feed` / `white_house_feed` / `openai_release_feed` は `on_ready` で起動されます。
+`apple_music_presence` / `x_feed` / `pixiv_feed` / `youtube_feed` / `cover_feed` / `coveredge_feed` / `apple_newsroom_feed` / `white_house_feed` / `openai_release_feed` / `zzz_redemption` は `on_ready` で起動されます。
 
 ## Talk Behavior
 
@@ -371,6 +372,24 @@ python3 x_feed.py --prepare-login
 - `OPENAI_RELEASE_SYNC_ON_START_ONLY` (default: `true`)
 - `sitemap.xml/release/` は順序保証がないため、実装側で `lastmod` ソートして差分通知します
 
+## zzz_redemption Env Vars
+
+- `ZZZ_REDEMPTION_ENABLED` (`true`/`false`, default: `false`)
+- `ZZZ_REDEMPTION_SOURCE_URL` (default: `https://www.reddit.com/r/Zenlesszonezeroleaks_/s/FgTCbGeaSC`)
+- `ZZZ_REDEMPTION_NOTIFY_CHANNEL_ID`（未指定時は `JOIN_TARGET_CHANNEL_ID`）
+- `ZZZ_REDEMPTION_CHECK_INTERVAL_SECONDS` (default: `60`, min: `60`)
+- `ZZZ_REDEMPTION_STATE_PATH` (default: `data/zzz_redemption_state.json`)
+- `ZZZ_REDEMPTION_LOCK_PATH` (default: `data/.zzz_redemption.lock`)
+- `ZZZ_REDEMPTION_USER_DATA_DIR` (default: `.playwright/zzz-redemption-user-data`)
+- `ZZZ_REDEMPTION_HEADLESS` (`true`/`false`, default: `true`)
+- `ZZZ_REDEMPTION_NAVIGATION_TIMEOUT_MS` (default: `30000`)
+- `ZZZ_REDEMPTION_BOOTSTRAP_SILENT` (`true`/`false`, default: `true`)
+- `ZZZ_REDEMPTION_LOGIN_EMAIL` / `ZZZ_REDEMPTION_LOGIN_PASSWORD`
+- `ZZZ_REDEMPTION_DISABLE_BROWSER_SANDBOX` (`true`/`false`, default: `false`)
+- `ZZZ_REDEMPTION_MAX_UNKNOWN_RETRIES` (default: `3`)
+
+`zzz_redemption` は `x_feed` と同じく Playwright と Chromium が必要です。
+
 ## Tests
 
 基本テスト（`x_feed` の Playwright 依存がない環境でも実行可能。`test_x_feed_monitor` / `test_x_feed_scraper` は skip）:
@@ -412,8 +431,8 @@ python3 -m unittest \
 - `/seika status`: 既定は `ephemeral`。`public=true` を付けた時だけチャンネル公開で表示し、その場合は ID / path / sandbox 詳細を要約します。
 - `/seika doctor`: 既定は `ephemeral`。`public=true` を付けた時だけチャンネル公開で表示し、その場合は診断詳細を要約します。
 - `/seika status`: 稼働状態と当日トークン使用量（実行中の Git branch / HEAD / dirty 状態を含む）
-- `/seika pause <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|cover_feed|coveredge_feed|apple_newsroom_feed|white_house_feed|openai_release_feed>`: 指定機能を停止
-- `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|cover_feed|coveredge_feed|apple_newsroom_feed|white_house_feed|openai_release_feed>`: 指定機能を再開
+- `/seika pause <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|cover_feed|coveredge_feed|apple_newsroom_feed|white_house_feed|openai_release_feed|zzz_redemption>`: 指定機能を停止
+- `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|cover_feed|coveredge_feed|apple_newsroom_feed|white_house_feed|openai_release_feed|zzz_redemption>`: 指定機能を再開
 - `/seika codex_reset`: このチャンネルの Codex thread 文脈を初期化
 - `/seika restart`: 再起動を遅延予約し、再起動後に `[最終報告]` を通知
 - `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（`agent_message` を都度リアルタイム送信、返信内の機密情報は自動マスク）
@@ -460,6 +479,9 @@ python3 -m unittest \
 - `openai_release_feed.py`: OpenAI release sitemap 監視ロジック（sitemap取得）
 - `openai_release_feed_service.py`: openai_release_feed 同時起動サービス
 - `openai_release_feed_lock.py`: openai_release_feed ロック
+- `zzz_redemption.py`: ZZZ 交換コード監視と HoYoVerse 自動入力ロジック
+- `zzz_redemption_service.py`: zzz_redemption 同時起動サービス
+- `zzz_redemption_lock.py`: zzz_redemption ロック
 - `seika_env.py`: 設定ロード
 - `seika_state.py`: ランタイム状態
 - `usage_tracker.py`: 日次トークン使用量管理
