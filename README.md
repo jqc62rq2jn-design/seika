@@ -19,7 +19,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `apple_newsroom_feed`: Apple Newsroom の最新記事通知（`seika.py` 起動時に同時起動）
 - `white_house_feed`: White House News の最新記事通知（`seika.py` 起動時に同時起動）
 - `openai_release_feed`: OpenAI release sitemap の最新URL通知（`seika.py` 起動時に同時起動）
-- `zzz_redemption`: Reddit Data API で ZZZ 交換コード候補を拾い、HoYoVerse の交換ページで自動入力して成功時だけ通知（`seika.py` 起動時に同時起動）
+- `zzz_redemption`: Reddit Data API または X 検索から ZZZ 交換コード候補を拾い、HoYoVerse の交換ページで自動入力して成功時だけ通知（`seika.py` 起動時に同時起動）
 - `slash commands`: `/seika status|doctor|pause|resume|codex|codex_reset|codex_kill|restart`（運用者ID allowlist 制御）
 - `senryu`: ひらがな/カタカナ中心の 5-7-5 を自動検出し、`詠め` / `詠むな` / `/rank|/detect|/mute|/unmute|/delete` を提供
 - `mention codex`: `@seika <prompt>`（`/seika codex` と同等の実行仕様）
@@ -376,6 +376,7 @@ python3 x_feed.py --prepare-login
 
 - `ZZZ_REDEMPTION_ENABLED` (`true`/`false`, default: `false`)
 - `ZZZ_REDEMPTION_SOURCE_URL` (default: `https://www.reddit.com/r/Zenlesszonezeroleaks_/s/FgTCbGeaSC`, subreddit 推定用の互換設定)
+- `ZZZ_REDEMPTION_SOURCE_KIND` (`reddit_api` / `x_search`, default: `reddit_api`)
 - `ZZZ_REDEMPTION_NOTIFY_CHANNEL_ID`（未指定時は `JOIN_TARGET_CHANNEL_ID`）
 - `ZZZ_REDEMPTION_CHECK_INTERVAL_SECONDS` (default: `60`, min: `60`)
 - `ZZZ_REDEMPTION_STATE_PATH` (default: `data/zzz_redemption_state.json`)
@@ -391,11 +392,15 @@ python3 x_feed.py --prepare-login
 - `ZZZ_REDEMPTION_REDDIT_SEARCH_SORT` (default: `new`)
 - `ZZZ_REDEMPTION_REDDIT_SEARCH_LIMIT` (default: `8`)
 - `ZZZ_REDEMPTION_REDDIT_COMMENT_LIMIT` (default: `30`)
+- `ZZZ_REDEMPTION_X_SEARCH_QUERIES` (default: `ZZZ Redemption Code`)
+- `ZZZ_REDEMPTION_X_SEARCH_LIMIT` (default: `20`)
+- `ZZZ_REDEMPTION_X_LOGIN_USERNAME` / `ZZZ_REDEMPTION_X_LOGIN_PASSWORD` / `ZZZ_REDEMPTION_X_LOGIN_EMAIL`
+  - 未指定時は `X_LOGIN_USERNAME` / `X_LOGIN_PASSWORD` / `X_LOGIN_EMAIL` を流用
 - `ZZZ_REDEMPTION_LOGIN_EMAIL` / `ZZZ_REDEMPTION_LOGIN_PASSWORD`
 - `ZZZ_REDEMPTION_DISABLE_BROWSER_SANDBOX` (`true`/`false`, default: `false`)
 - `ZZZ_REDEMPTION_MAX_UNKNOWN_RETRIES` (default: `3`)
 
-`zzz_redemption` は Reddit 側の取得に公式 API を使い、HoYoVerse 側の入力だけ Playwright と Chromium を使います。
+`zzz_redemption` は Reddit API を使う場合も X 検索を使う場合も、HoYoVerse 側の入力は Playwright と Chromium を使います。
 
 ## Tests
 

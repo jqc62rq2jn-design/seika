@@ -4,6 +4,7 @@ import logging
 import time
 from contextlib import suppress
 from typing import Any
+from urllib.parse import urlencode
 
 _PLAYWRIGHT_INSTALL_MESSAGE = (
     "playwright が見つかりません。"
@@ -61,8 +62,22 @@ class XScraper:
         self.login_email = clean_env(login_email)
 
     async def fetch_recent_tweets(self, handle: str, limit: int) -> list[Tweet]:
-        page = await self.context.new_page()
         url = f"https://x.com/{handle}"
+        return await self._fetch_tweets_from_url(url, limit)
+
+    async def fetch_search_tweets(self, query: str, limit: int) -> list[Tweet]:
+        params = urlencode(
+            {
+                "q": query,
+                "src": "typed_query",
+                "f": "live",
+            }
+        )
+        url = f"https://x.com/search?{params}"
+        return await self._fetch_tweets_from_url(url, limit)
+
+    async def _fetch_tweets_from_url(self, url: str, limit: int) -> list[Tweet]:
+        page = await self.context.new_page()
         try:
             await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
             if self._is_login_flow_url(page.url):

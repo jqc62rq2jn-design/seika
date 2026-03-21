@@ -18,6 +18,8 @@ from urllib.request import Request, urlopen
 
 from json_state_backup import load_json_dict_with_backup
 from x_feed_config import build_browser_args
+from x_feed_scraper import XScraper
+from x_feed_state import Tweet
 
 try:
     import discord
@@ -69,6 +71,7 @@ except ModuleNotFoundError as exc:
 
 
 REDDIT_SOURCE_DEFAULT_URL = "https://www.reddit.com/r/Zenlesszonezeroleaks_/s/FgTCbGeaSC"
+ZZZ_X_SEARCH_URL_DEFAULT = "https://x.com/search?q=ZZZ%20Redemption%20Code&src=typed_query&f=live"
 REDDIT_OAUTH_TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
 REDDIT_OAUTH_API_BASE = "https://oauth.reddit.com"
 REDDIT_SUBREDDIT_DEFAULT = "Zenlesszonezeroleaks_"
@@ -77,6 +80,9 @@ REDDIT_SEARCH_SORT_DEFAULT = "new"
 REDDIT_SEARCH_LIMIT_DEFAULT = 8
 REDDIT_COMMENT_LIMIT_DEFAULT = 30
 REDDIT_USER_AGENT_DEFAULT = "seika-zzz-redemption/1.0"
+ZZZ_SOURCE_KIND_DEFAULT = "reddit_api"
+ZZZ_X_SEARCH_QUERY_DEFAULT = "ZZZ Redemption Code"
+ZZZ_X_SEARCH_LIMIT_DEFAULT = 20
 REDEMPTION_URL_TEMPLATE = "https://zenless.hoyoverse.com/redemption?code={code}"
 DISCORD_MESSAGE_MAX_LENGTH = 2000
 CODE_TOKEN_RE = re.compile(r"(?<![A-Z0-9])[A-Z0-9]{8,16}(?![A-Z0-9])")
@@ -200,6 +206,15 @@ def normalize_reddit_permalink(permalink: str) -> str:
     return path
 
 
+def parse_list_env(raw: str) -> list[str]:
+    items: list[str] = []
+    for chunk in re.split(r"[\n,]+", raw):
+        value = clean_env(chunk)
+        if value:
+            items.append(value)
+    return items
+
+
 @dataclass
 class MonitorConfig:
     notify_channel_id: int
@@ -223,6 +238,12 @@ class MonitorConfig:
     reddit_search_sort: str
     reddit_search_limit: int
     reddit_comment_limit: int
+    source_kind: str
+    x_search_queries: list[str]
+    x_search_limit: int
+    x_login_username: str
+    x_login_password: str
+    x_login_email: str
 
     @classmethod
     def from_env(cls) -> "MonitorConfig":
@@ -248,6 +269,14 @@ class MonitorConfig:
             default=REDDIT_SOURCE_DEFAULT_URL,
         )
         inferred_subreddit = infer_reddit_subreddit(source_url)
+        x_search_queries = parse_list_env(
+            first_env(
+                "ZZZ_REDEMPTION_X_SEARCH_QUERIES",
+                default=ZZZ_X_SEARCH_QUERY_DEFAULT,
+            )
+        )
+        if not x_search_queries:
+            x_search_queries = [ZZZ_X_SEARCH_QUERY_DEFAULT]
         return cls(
             notify_channel_id=notify_channel_id,
             source_url=source_url,
@@ -325,6 +354,30 @@ class MonitorConfig:
                 "ZZZ_REDEMPTION_REDDIT_COMMENT_LIMIT",
                 REDDIT_COMMENT_LIMIT_DEFAULT,
                 minimum=0,
+            ),
+            source_kind=first_env(
+                "ZZZ_REDEMPTION_SOURCE_KIND",
+                default=ZZZ_SOURCE_KIND_DEFAULT,
+            ).lower(),
+            x_search_queries=x_search_queries,
+            x_search_limit=env_int(
+                "ZZZ_REDEMPTION_X_SEARCH_LIMIT",
+                ZZZ_X_SEARCH_LIMIT_DEFAULT,
+                minimum=1,
+            ),
+            x_login_username=first_env(
+                "ZZZ_REDEMPTION_X_LOGIN_USERNAME",
+                "X_LOGIN_USERNAME",
+                "X_LOGIN_USER",
+            ),
+            x_login_password=first_env(
+                "ZZZ_REDEMPTION_X_LOGIN_PASSWORD",
+                "X_LOGIN_PASSWORD",
+                "X_PASSWORD",
+            ),
+            x_login_email=first_env(
+                "ZZZ_REDEMPTION_X_LOGIN_EMAIL",
+                "X_LOGIN_EMAIL",
             ),
         )
 
@@ -703,6 +756,27 @@ class RedditApiCodeSource:
                     if normalized and normalized not in seen_chunks:
                         seen_chunks.add(normalized)
                         chunks.append(normalized)
+        return "\n".join(chunks)
+
+
+class XSearchCodeSource:
+    def __init__(self, scraper: XScraper, config: MonitorConfig) -> None:
+        self.scraper = scraper
+        self.config = config
+
+    async def fetch_source_text(self, _source_url: str) -> str:
+        chunks: list[str] = []
+        seen_tweets: set[str] = set()
+        for query in self.config.x_search_queries:
+            tweets = await self.scraper.fetch_search_tweets(query, self.config.x_search_limit)
+            for tweet in tweets:
+                tweet_key = tweet.tweet_id or tweet.url or tweet.text
+                if tweet_key in seen_tweets:
+                    continue
+                seen_tweets.add(tweet_key)
+                normalized_text = (tweet.text or "").strip()
+                if normalized_text:
+                    chunks.append(normalized_text)
         return "\n".join(chunks)
 
 
