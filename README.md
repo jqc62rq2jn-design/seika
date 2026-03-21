@@ -9,6 +9,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
   - `talk.starter`: 無言時間に応じて自然に話題を開始
   - `talk.response_mode`: `social` / `answer` を文脈で切り替え
   - `talk.continuity`: feature+channel 単位の thread continuity を維持
+  - `talk.dictionary_registration`: 運用者の direct mention で自然文の辞書登録依頼を解釈し、macOS の Text Replacements へ追加
 - `year_progress`: 1年の経過率を 5% 刻みで通知
 - `apple_music_presence`: Apple Music ライブラリからランダム曲を選び、曲長ぶん Discord presence を更新
 - `x_feed`: X(Twitter) の監視通知（`seika.py` 起動時に同時起動）
@@ -44,6 +45,8 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `talk.starter` の生成は `ConversationAgentPort` 経由で local `codex exec` を使い、feature+channel 単位の thread continuity を持たせます。
 - `talk.starter` は social-only の口火切り役で、QA / factual answer の責務は持たせません。観察・仮説・違和感・興味深い小ネタを軸にします。
 - `talk.join` は `response_mode=social/answer` を持ち、質問や相談では answer guidance へ切り替わります。
+- 運用者の direct mention では、`「テスト」を「てすと」で辞書登録して` のような依頼を解釈して macOS の辞書登録を代行できます。
+- 辞書登録は `System Settings > Keyboard > Text Input > Text Replacements` を数秒前面操作します。macOS のアクセシビリティ許可が必要です。
 - 生成前に `intent` を選びます。
   - `talk.join`: `empathy` / `ack` / `clarify_question` / `light_opinion` / `tip` / `playful`
   - `talk.starter`: `open_question` / `small_observation` / `shared_context_ping` / `time_based_prompt`
