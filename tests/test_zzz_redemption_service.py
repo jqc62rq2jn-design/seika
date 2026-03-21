@@ -28,6 +28,9 @@ class ZZZRedemptionServiceTests(unittest.IsolatedAsyncioTestCase):
             login_email="mail@example.com",
             login_password="secret",
             lock_path="data/.zzz_redemption.lock",
+            reddit_client_id="client-id",
+            reddit_client_secret="client-secret",
+            reddit_user_agent="seika-test-agent",
         )
 
         service = ZZZRedemptionService(discord_client=SimpleNamespace(), enabled=True)
@@ -36,10 +39,11 @@ class ZZZRedemptionServiceTests(unittest.IsolatedAsyncioTestCase):
                 with patch("zzz_redemption_service.JsonStateStore", return_value=fake_state_store):
                     with patch("zzz_redemption_service.async_playwright", return_value=fake_playwright):
                         with patch("zzz_redemption_service.create_browser_context", AsyncMock(return_value=fake_context)):
-                            with patch("zzz_redemption_service.RedditCodeSource", return_value=SimpleNamespace()):
-                                with patch("zzz_redemption_service.HoyoverseRedeemer", return_value=SimpleNamespace()):
-                                    with patch("zzz_redemption_service.ZZZRedemptionMonitor", return_value=fake_monitor):
-                                        await service.start()
+                            with patch("zzz_redemption_service.RedditApiClient", return_value=SimpleNamespace()):
+                                with patch("zzz_redemption_service.RedditApiCodeSource", return_value=SimpleNamespace()):
+                                    with patch("zzz_redemption_service.HoyoverseRedeemer", return_value=SimpleNamespace()):
+                                        with patch("zzz_redemption_service.ZZZRedemptionMonitor", return_value=fake_monitor):
+                                            await service.start()
 
         self.assertTrue(service.started)
         fake_monitor.start_once.assert_awaited_once()
