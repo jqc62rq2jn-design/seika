@@ -21,7 +21,6 @@ from zzz_redemption import (
     load_hoyoverse_keychain_credentials,
     read_keychain_generic_password,
 )
-from x_feed_state import Tweet
 
 
 class _DummyDiscordClient:
@@ -42,12 +41,19 @@ class ZZZRedemptionParsingTests(unittest.TestCase):
                 "comment invalid redeem login android firefox account hoyoverse",
                 "new code: zzzfree100",
                 "gift code AB12CD34 available now",
+                "NEW REDEEM CODE #ZZZ 2.7 livestream (14/3/2026)",
+                "MISSHISS",
+                "New Materials Code",
+                "ZZZANIMATE",
                 "ACCOUNT",
                 "12345678",
             ]
         )
 
-        self.assertEqual(extract_candidate_codes(text), ["ZZZFREE100", "AB12CD34"])
+        self.assertEqual(
+            extract_candidate_codes(text),
+            ["ZZZFREE100", "AB12CD34", "MISSHISS", "ZZZANIMATE"],
+        )
 
 
 class ZZZKeychainTests(unittest.TestCase):
@@ -111,46 +117,12 @@ class ZZZKeychainTests(unittest.TestCase):
 
 
 class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
-    async def test_fetch_source_text_combines_unique_tweet_texts_from_queries(self) -> None:
+    async def test_fetch_source_text_combines_unique_page_texts_from_queries(self) -> None:
         fake_scraper = SimpleNamespace(
-            fetch_search_tweets=AsyncMock(
+            fetch_search_page_text=AsyncMock(
                 side_effect=[
-                    [
-                        Tweet(
-                            account="a",
-                            tweet_id="1",
-                            url="https://x.com/a/status/1",
-                            text="ZZZ Redemption Code: ZZZFREE100",
-                            is_reply=False,
-                            is_pinned=False,
-                        ),
-                        Tweet(
-                            account="b",
-                            tweet_id="2",
-                            url="https://x.com/b/status/2",
-                            text="gift code AB12CD34 available now",
-                            is_reply=False,
-                            is_pinned=False,
-                        ),
-                    ],
-                    [
-                        Tweet(
-                            account="c",
-                            tweet_id="2",
-                            url="https://x.com/b/status/2",
-                            text="gift code AB12CD34 available now",
-                            is_reply=False,
-                            is_pinned=False,
-                        ),
-                        Tweet(
-                            account="d",
-                            tweet_id="3",
-                            url="https://x.com/d/status/3",
-                            text="Another code ZZZHELLO99",
-                            is_reply=False,
-                            is_pinned=False,
-                        ),
-                    ],
+                    "ZZZ Redemption Code: ZZZFREE100\ngift code AB12CD34 available now",
+                    "Another code ZZZHELLO99",
                 ]
             )
         )
@@ -162,8 +134,8 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
 
         text = await source.fetch_source_text()
 
-        fake_scraper.fetch_search_tweets.assert_any_await("ZZZ Redemption Code", 20)
-        fake_scraper.fetch_search_tweets.assert_any_await("Zenless Redemption Code", 20)
+        fake_scraper.fetch_search_page_text.assert_any_await("ZZZ Redemption Code")
+        fake_scraper.fetch_search_page_text.assert_any_await("Zenless Redemption Code")
         self.assertEqual(
             text.splitlines(),
             [
@@ -173,9 +145,8 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
-    async def test_fetch_source_text_falls_back_to_page_text_when_structured_search_fails(self) -> None:
+    async def test_fetch_source_text_reads_single_query_page_text(self) -> None:
         fake_scraper = SimpleNamespace(
-            fetch_search_tweets=AsyncMock(side_effect=RuntimeError("tweet timeout")),
             fetch_search_page_text=AsyncMock(return_value="ZZZ Redemption Code: ZZZFREE100"),
         )
         config = SimpleNamespace(
@@ -187,8 +158,20 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
         text = await source.fetch_source_text()
 
         self.assertEqual(text, "ZZZ Redemption Code: ZZZFREE100")
-        fake_scraper.fetch_search_tweets.assert_awaited_once_with("ZZZ Redemption Code", 20)
         fake_scraper.fetch_search_page_text.assert_awaited_once_with("ZZZ Redemption Code")
+
+    async def test_fetch_source_text_reports_page_text_failure(self) -> None:
+        fake_scraper = SimpleNamespace(
+            fetch_search_page_text=AsyncMock(side_effect=RuntimeError("page timeout")),
+        )
+        config = SimpleNamespace(
+            x_search_queries=["ZZZ Redemption Code"],
+            x_search_limit=20,
+        )
+        source = XSearchCodeSource(fake_scraper, config)
+
+        with self.assertRaisesRegex(RuntimeError, "page timeout"):
+            await source.fetch_source_text()
 
 
 class ZZZRedemptionStateTests(unittest.TestCase):
