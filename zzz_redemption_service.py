@@ -12,10 +12,12 @@ from zzz_redemption import (
     MonitorConfig,
     RedditApiClient,
     RedditApiCodeSource,
+    XSearchCodeSource,
     ZZZRedemptionMonitor,
     async_playwright,
     create_browser_context,
 )
+from x_feed_scraper import XScraper
 from zzz_redemption_lock import ZZZRedemptionMonitorLock
 
 
@@ -53,20 +55,34 @@ class ZZZRedemptionService:
 
         try:
             config = MonitorConfig.from_env()
-            self._health_targets = (config.source_url,)
+            source_kind = str(getattr(config, "source_kind", "reddit_api") or "reddit_api").lower()
+            if source_kind == "x_search":
+                self._health_targets = tuple(config.x_search_queries)
+            else:
+                self._health_targets = (config.source_url,)
             self.monitor_lock = ZZZRedemptionMonitorLock(config.lock_path)
             self.monitor_lock.acquire()
             self.state_store = JsonStateStore(config.state_path)
-            reddit_client = RedditApiClient(
-                client_id=config.reddit_client_id,
-                client_secret=config.reddit_client_secret,
-                user_agent=config.reddit_user_agent,
-                timeout_ms=config.navigation_timeout_ms,
-            )
             self.playwright_manager = async_playwright()
             playwright = await self.playwright_manager.__aenter__()
             self.browser_context = await create_browser_context(playwright, config)
-            source = RedditApiCodeSource(reddit_client, config)
+            if source_kind == "x_search":
+                x_scraper = XScraper(
+                    self.browser_context,
+                    config.navigation_timeout_ms,
+                    login_username=config.x_login_username,
+                    login_password=config.x_login_password,
+                    login_email=config.x_login_email,
+                )
+                source = XSearchCodeSource(x_scraper, config)
+            else:
+                reddit_client = RedditApiClient(
+                    client_id=config.reddit_client_id,
+                    client_secret=config.reddit_client_secret,
+                    user_agent=config.reddit_user_agent,
+                    timeout_ms=config.navigation_timeout_ms,
+                )
+                source = RedditApiCodeSource(reddit_client, config)
             redeemer = HoyoverseRedeemer(
                 self.browser_context,
                 config.navigation_timeout_ms,

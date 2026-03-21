@@ -11,10 +11,12 @@ from zzz_redemption import (
     JsonStateStore,
     MonitorConfig,
     RedditApiCodeSource,
+    XSearchCodeSource,
     ZZZRedemptionMonitor,
     extract_candidate_codes,
     infer_reddit_subreddit,
 )
+from x_feed_state import Tweet
 
 
 class _DummyDiscordClient:
@@ -94,6 +96,70 @@ class ZZZRedditApiSourceTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fetch_source_text_combines_unique_tweet_texts_from_queries(self) -> None:
+        fake_scraper = SimpleNamespace(
+            fetch_search_tweets=AsyncMock(
+                side_effect=[
+                    [
+                        Tweet(
+                            account="a",
+                            tweet_id="1",
+                            url="https://x.com/a/status/1",
+                            text="ZZZ Redemption Code: ZZZFREE100",
+                            is_reply=False,
+                            is_pinned=False,
+                        ),
+                        Tweet(
+                            account="b",
+                            tweet_id="2",
+                            url="https://x.com/b/status/2",
+                            text="gift code AB12CD34 available now",
+                            is_reply=False,
+                            is_pinned=False,
+                        ),
+                    ],
+                    [
+                        Tweet(
+                            account="c",
+                            tweet_id="2",
+                            url="https://x.com/b/status/2",
+                            text="gift code AB12CD34 available now",
+                            is_reply=False,
+                            is_pinned=False,
+                        ),
+                        Tweet(
+                            account="d",
+                            tweet_id="3",
+                            url="https://x.com/d/status/3",
+                            text="Another code ZZZHELLO99",
+                            is_reply=False,
+                            is_pinned=False,
+                        ),
+                    ],
+                ]
+            )
+        )
+        config = SimpleNamespace(
+            x_search_queries=["ZZZ Redemption Code", "Zenless Redemption Code"],
+            x_search_limit=20,
+        )
+        source = XSearchCodeSource(fake_scraper, config)
+
+        text = await source.fetch_source_text("")
+
+        fake_scraper.fetch_search_tweets.assert_any_await("ZZZ Redemption Code", 20)
+        fake_scraper.fetch_search_tweets.assert_any_await("Zenless Redemption Code", 20)
+        self.assertEqual(
+            text.splitlines(),
+            [
+                "ZZZ Redemption Code: ZZZFREE100",
+                "gift code AB12CD34 available now",
+                "Another code ZZZHELLO99",
+            ],
+        )
+
+
 class ZZZRedemptionStateTests(unittest.TestCase):
     def test_schedule_retry_respects_due_time(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -145,6 +211,12 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             reddit_search_sort="new",
             reddit_search_limit=8,
             reddit_comment_limit=30,
+            source_kind="reddit_api",
+            x_search_queries=["ZZZ Redemption Code"],
+            x_search_limit=20,
+            x_login_username="user@example.com",
+            x_login_password="password",
+            x_login_email="user@example.com",
         )
 
     async def test_bootstrap_silent_marks_existing_codes_known(self) -> None:
@@ -205,6 +277,47 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             redeemer.redeem_code.assert_awaited_once_with("ZZZFREE100")
             discord_channel.send.assert_awaited_once_with("ZZZ交換コードを自動入力しました: ZZZFREE100")
             self.assertTrue(state_store.is_known("ZZZFREE100"))
+
+    async def test_multiple_new_codes_are_redeemed_in_sequence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "zzz_redemption_state.json"
+            state_store = JsonStateStore(state_path)
+            state_store.set_bootstrapped(True)
+            config = self._build_config(state_path=state_path, bootstrap_silent=False)
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            source = SimpleNamespace(
+                fetch_source_text=AsyncMock(
+                    return_value="\n".join(
+                        [
+                            "ZZZ Redemption Code: ZZZFREE100",
+                            "gift code AB12CD34 available now",
+                        ]
+                    )
+                )
+            )
+            redeemer = SimpleNamespace(
+                redeem_code=AsyncMock(
+                    side_effect=[
+                        SimpleNamespace(success=True, status="success"),
+                        SimpleNamespace(success=False, status="already_redeemed"),
+                    ]
+                )
+            )
+            monitor = ZZZRedemptionMonitor(client, config, source, redeemer, state_store)
+
+            await monitor.check_feed()
+
+            self.assertEqual(
+                redeemer.redeem_code.await_args_list,
+                [
+                    unittest.mock.call("ZZZFREE100"),
+                    unittest.mock.call("AB12CD34"),
+                ],
+            )
+            discord_channel.send.assert_awaited_once_with("ZZZ交換コードを自動入力しました: ZZZFREE100")
+            self.assertTrue(state_store.is_known("ZZZFREE100"))
+            self.assertTrue(state_store.is_known("AB12CD34"))
 
 
 if __name__ == "__main__":
