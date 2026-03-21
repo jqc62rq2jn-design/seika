@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import logging
 import os
@@ -12,9 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode, urlparse
-from urllib.request import Request, urlopen
+from urllib.parse import quote
 
 from json_state_backup import load_json_dict_with_backup
 from x_feed_config import build_browser_args
@@ -70,17 +67,6 @@ except ModuleNotFoundError as exc:
         return _MissingPlaywrightManager()
 
 
-REDDIT_SOURCE_DEFAULT_URL = "https://www.reddit.com/r/Zenlesszonezeroleaks_/s/FgTCbGeaSC"
-ZZZ_X_SEARCH_URL_DEFAULT = "https://x.com/search?q=ZZZ%20Redemption%20Code&src=typed_query&f=live"
-REDDIT_OAUTH_TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
-REDDIT_OAUTH_API_BASE = "https://oauth.reddit.com"
-REDDIT_SUBREDDIT_DEFAULT = "Zenlesszonezeroleaks_"
-REDDIT_SEARCH_QUERY_DEFAULT = "code"
-REDDIT_SEARCH_SORT_DEFAULT = "new"
-REDDIT_SEARCH_LIMIT_DEFAULT = 8
-REDDIT_COMMENT_LIMIT_DEFAULT = 30
-REDDIT_USER_AGENT_DEFAULT = "seika-zzz-redemption/1.0"
-ZZZ_SOURCE_KIND_DEFAULT = "reddit_api"
 ZZZ_X_SEARCH_QUERY_DEFAULT = "ZZZ Redemption Code"
 ZZZ_X_SEARCH_LIMIT_DEFAULT = 20
 REDEMPTION_URL_TEMPLATE = "https://zenless.hoyoverse.com/redemption?code={code}"
@@ -186,26 +172,6 @@ def _parse_datetime(raw: object) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
-def infer_reddit_subreddit(source_url: str) -> str:
-    parsed = urlparse((source_url or "").strip())
-    path_parts = [part for part in parsed.path.split("/") if part]
-    for index, part in enumerate(path_parts):
-        if part.lower() == "r" and index + 1 < len(path_parts):
-            return path_parts[index + 1]
-    return REDDIT_SUBREDDIT_DEFAULT
-
-
-def normalize_reddit_permalink(permalink: str) -> str:
-    raw = (permalink or "").strip()
-    if not raw:
-        return ""
-    parsed = urlparse(raw)
-    path = parsed.path if parsed.scheme or parsed.netloc else raw
-    if not path.startswith("/"):
-        path = "/" + path
-    return path
-
-
 def parse_list_env(raw: str) -> list[str]:
     items: list[str] = []
     for chunk in re.split(r"[\n,]+", raw):
@@ -218,7 +184,6 @@ def parse_list_env(raw: str) -> list[str]:
 @dataclass
 class MonitorConfig:
     notify_channel_id: int
-    source_url: str
     state_path: Path
     user_data_dir: Path
     headless: bool
@@ -230,15 +195,6 @@ class MonitorConfig:
     lock_path: Path
     disable_browser_sandbox: bool
     max_unknown_retries: int
-    reddit_client_id: str
-    reddit_client_secret: str
-    reddit_user_agent: str
-    reddit_subreddit: str
-    reddit_search_query: str
-    reddit_search_sort: str
-    reddit_search_limit: int
-    reddit_comment_limit: int
-    source_kind: str
     x_search_queries: list[str]
     x_search_limit: int
     x_login_username: str
@@ -264,11 +220,6 @@ class MonitorConfig:
                 "通知先チャンネルIDが不正です。ZZZ_REDEMPTION_NOTIFY_CHANNEL_ID または JOIN_TARGET_CHANNEL_ID に整数を設定してください。"
             ) from exc
 
-        source_url = first_env(
-            "ZZZ_REDEMPTION_SOURCE_URL",
-            default=REDDIT_SOURCE_DEFAULT_URL,
-        )
-        inferred_subreddit = infer_reddit_subreddit(source_url)
         x_search_queries = parse_list_env(
             first_env(
                 "ZZZ_REDEMPTION_X_SEARCH_QUERIES",
@@ -279,7 +230,6 @@ class MonitorConfig:
             x_search_queries = [ZZZ_X_SEARCH_QUERY_DEFAULT]
         return cls(
             notify_channel_id=notify_channel_id,
-            source_url=source_url,
             state_path=Path(
                 first_env(
                     "ZZZ_REDEMPTION_STATE_PATH",
@@ -320,45 +270,6 @@ class MonitorConfig:
             ),
             disable_browser_sandbox=env_bool("ZZZ_REDEMPTION_DISABLE_BROWSER_SANDBOX", False),
             max_unknown_retries=env_int("ZZZ_REDEMPTION_MAX_UNKNOWN_RETRIES", 3, minimum=1),
-            reddit_client_id=first_env(
-                "ZZZ_REDEMPTION_REDDIT_CLIENT_ID",
-                "REDDIT_CLIENT_ID",
-            ),
-            reddit_client_secret=first_env(
-                "ZZZ_REDEMPTION_REDDIT_CLIENT_SECRET",
-                "REDDIT_CLIENT_SECRET",
-            ),
-            reddit_user_agent=first_env(
-                "ZZZ_REDEMPTION_REDDIT_USER_AGENT",
-                "REDDIT_USER_AGENT",
-                default=REDDIT_USER_AGENT_DEFAULT,
-            ),
-            reddit_subreddit=first_env(
-                "ZZZ_REDEMPTION_REDDIT_SUBREDDIT",
-                default=inferred_subreddit or REDDIT_SUBREDDIT_DEFAULT,
-            ),
-            reddit_search_query=first_env(
-                "ZZZ_REDEMPTION_REDDIT_SEARCH_QUERY",
-                default=REDDIT_SEARCH_QUERY_DEFAULT,
-            ),
-            reddit_search_sort=first_env(
-                "ZZZ_REDEMPTION_REDDIT_SEARCH_SORT",
-                default=REDDIT_SEARCH_SORT_DEFAULT,
-            ),
-            reddit_search_limit=env_int(
-                "ZZZ_REDEMPTION_REDDIT_SEARCH_LIMIT",
-                REDDIT_SEARCH_LIMIT_DEFAULT,
-                minimum=1,
-            ),
-            reddit_comment_limit=env_int(
-                "ZZZ_REDEMPTION_REDDIT_COMMENT_LIMIT",
-                REDDIT_COMMENT_LIMIT_DEFAULT,
-                minimum=0,
-            ),
-            source_kind=first_env(
-                "ZZZ_REDEMPTION_SOURCE_KIND",
-                default=ZZZ_SOURCE_KIND_DEFAULT,
-            ).lower(),
             x_search_queries=x_search_queries,
             x_search_limit=env_int(
                 "ZZZ_REDEMPTION_X_SEARCH_LIMIT",
@@ -534,241 +445,16 @@ def extract_candidate_codes(text: str) -> list[str]:
     return candidates
 
 
-class RedditApiClient:
-    def __init__(
-        self,
-        *,
-        client_id: str,
-        client_secret: str,
-        user_agent: str,
-        timeout_ms: int,
-    ) -> None:
-        self.client_id = clean_env(client_id)
-        self.client_secret = clean_env(client_secret)
-        self.user_agent = clean_env(user_agent) or REDDIT_USER_AGENT_DEFAULT
-        self.timeout_seconds = max(5.0, timeout_ms / 1000)
-        self._access_token = ""
-        self._access_token_expires_at = datetime.fromtimestamp(0, tz=timezone.utc)
-
-    async def search_posts(
-        self,
-        *,
-        subreddit: str,
-        query: str,
-        sort: str,
-        limit: int,
-    ) -> list[dict[str, Any]]:
-        token = await self._ensure_access_token()
-        params = urlencode(
-            {
-                "q": query,
-                "restrict_sr": "on",
-                "sort": sort,
-                "t": "all",
-                "type": "link",
-                "limit": str(limit),
-                "raw_json": "1",
-            }
-        )
-        payload = await self._request_json(
-            f"{REDDIT_OAUTH_API_BASE}/r/{quote(subreddit)}/search?{params}",
-            bearer_token=token,
-        )
-        children = payload.get("data", {}).get("children", [])
-        results: list[dict[str, Any]] = []
-        for child in children:
-            if not isinstance(child, dict):
-                continue
-            data = child.get("data")
-            if isinstance(data, dict):
-                results.append(data)
-        return results
-
-    async def fetch_comment_bodies(self, permalink: str, *, limit: int) -> list[str]:
-        if limit <= 0:
-            return []
-        normalized_permalink = normalize_reddit_permalink(permalink)
-        if not normalized_permalink:
-            return []
-        token = await self._ensure_access_token()
-        params = urlencode(
-            {
-                "raw_json": "1",
-                "sort": "new",
-                "limit": str(limit),
-                "depth": "4",
-            }
-        )
-        payload = await self._request_json(
-            f"{REDDIT_OAUTH_API_BASE}{normalized_permalink.rstrip('/')}.json?{params}",
-            bearer_token=token,
-        )
-        if not isinstance(payload, list) or len(payload) < 2:
-            return []
-        return self._extract_comment_bodies(payload[1], limit=limit)
-
-    async def _ensure_access_token(self) -> str:
-        now = utc_now()
-        if self._access_token and now + timedelta(seconds=60) < self._access_token_expires_at:
-            return self._access_token
-        if not self.client_id:
-            raise RuntimeError(
-                "Reddit API の利用には ZZZ_REDEMPTION_REDDIT_CLIENT_ID または REDDIT_CLIENT_ID が必要です。"
-            )
-        token_payload = await self._request_json(
-            REDDIT_OAUTH_TOKEN_URL,
-            method="POST",
-            form_data={"grant_type": "client_credentials"},
-            basic_auth_user=self.client_id,
-            basic_auth_password=self.client_secret,
-        )
-        access_token = str(token_payload.get("access_token") or "").strip()
-        expires_in_raw = token_payload.get("expires_in")
-        try:
-            expires_in = int(expires_in_raw or 3600)
-        except (TypeError, ValueError):
-            expires_in = 3600
-        if not access_token:
-            raise RuntimeError("Reddit API のアクセストークン取得に失敗しました。")
-        self._access_token = access_token
-        self._access_token_expires_at = now + timedelta(seconds=max(300, expires_in))
-        return self._access_token
-
-    async def _request_json(
-        self,
-        url: str,
-        *,
-        method: str = "GET",
-        form_data: dict[str, str] | None = None,
-        bearer_token: str = "",
-        basic_auth_user: str = "",
-        basic_auth_password: str = "",
-    ) -> Any:
-        return await asyncio.to_thread(
-            self._request_json_sync,
-            url,
-            method,
-            form_data or {},
-            bearer_token,
-            basic_auth_user,
-            basic_auth_password,
-        )
-
-    def _request_json_sync(
-        self,
-        url: str,
-        method: str,
-        form_data: dict[str, str],
-        bearer_token: str,
-        basic_auth_user: str,
-        basic_auth_password: str,
-    ) -> Any:
-        headers = {
-            "User-Agent": self.user_agent,
-            "Accept": "application/json",
-        }
-        if bearer_token:
-            headers["Authorization"] = f"Bearer {bearer_token}"
-        if basic_auth_user:
-            token = base64.b64encode(
-                f"{basic_auth_user}:{basic_auth_password}".encode("utf-8")
-            ).decode("ascii")
-            headers["Authorization"] = f"Basic {token}"
-        body: bytes | None = None
-        request_method = method.upper()
-        if form_data:
-            body = urlencode(form_data).encode("utf-8")
-            headers["Content-Type"] = "application/x-www-form-urlencoded"
-            request_method = "POST"
-        request = Request(url, data=body, headers=headers, method=request_method)
-        try:
-            with urlopen(request, timeout=self.timeout_seconds) as response:
-                charset = response.headers.get_content_charset() or "utf-8"
-                raw = response.read().decode(charset)
-        except HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:240]
-            raise RuntimeError(f"Reddit API request failed status={exc.code} url={url}: {detail}") from exc
-        except URLError as exc:
-            raise RuntimeError(f"Reddit API request failed url={url}: {exc}") from exc
-        try:
-            return json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(f"Reddit API response was not JSON url={url}") from exc
-
-    def _extract_comment_bodies(self, payload: Any, *, limit: int) -> list[str]:
-        bodies: list[str] = []
-
-        def walk(node: Any) -> None:
-            if len(bodies) >= limit:
-                return
-            if not isinstance(node, dict):
-                return
-            kind = node.get("kind")
-            data = node.get("data")
-            if not isinstance(data, dict):
-                return
-            if kind == "Listing":
-                for child in data.get("children", []):
-                    walk(child)
-                return
-            if kind != "t1":
-                return
-            body = str(data.get("body") or "").strip()
-            if body:
-                bodies.append(body)
-            replies = data.get("replies")
-            if isinstance(replies, dict):
-                walk(replies)
-
-        walk(payload)
-        return bodies[:limit]
-
-
-class RedditApiCodeSource:
-    def __init__(self, client: RedditApiClient, config: MonitorConfig) -> None:
-        self.client = client
-        self.config = config
-
-    async def fetch_source_text(self, _source_url: str) -> str:
-        posts = await self.client.search_posts(
-            subreddit=self.config.reddit_subreddit,
-            query=self.config.reddit_search_query,
-            sort=self.config.reddit_search_sort,
-            limit=self.config.reddit_search_limit,
-        )
-        chunks: list[str] = []
-        seen_chunks: set[str] = set()
-        for post in posts:
-            title = str(post.get("title") or "").strip()
-            selftext = str(post.get("selftext") or "").strip()
-            permalink = str(post.get("permalink") or "").strip()
-            for candidate in (title, selftext):
-                if candidate and candidate not in seen_chunks:
-                    seen_chunks.add(candidate)
-                    chunks.append(candidate)
-            if permalink:
-                comment_bodies = await self.client.fetch_comment_bodies(
-                    permalink,
-                    limit=self.config.reddit_comment_limit,
-                )
-                for body in comment_bodies:
-                    normalized = body.strip()
-                    if normalized and normalized not in seen_chunks:
-                        seen_chunks.add(normalized)
-                        chunks.append(normalized)
-        return "\n".join(chunks)
-
-
 class XSearchCodeSource:
     def __init__(self, scraper: XScraper, config: MonitorConfig) -> None:
         self.scraper = scraper
         self.config = config
 
-    async def fetch_source_text(self, _source_url: str) -> str:
+    async def fetch_source_text(self) -> str:
         chunks: list[str] = []
         seen_tweets: set[str] = set()
         for query in self.config.x_search_queries:
-            tweets = await self.scraper.fetch_search_tweets(query, self.config.x_search_limit)
+            tweets: list[Tweet] = await self.scraper.fetch_search_tweets(query, self.config.x_search_limit)
             for tweet in tweets:
                 tweet_key = tweet.tweet_id or tweet.url or tweet.text
                 if tweet_key in seen_tweets:
@@ -781,7 +467,7 @@ class XSearchCodeSource:
 
 
 class CodeSource(Protocol):
-    async def fetch_source_text(self, source_url: str) -> str: ...
+    async def fetch_source_text(self) -> str: ...
 
 
 class HoyoverseRedeemer:
@@ -1027,7 +713,7 @@ class ZZZRedemptionMonitor:
 
     async def check_feed(self) -> None:
         try:
-            text = await self.source.fetch_source_text(self.config.source_url)
+            text = await self.source.fetch_source_text()
         except Exception as exc:
             self._note_failure(exc)
             raise

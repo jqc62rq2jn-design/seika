@@ -10,11 +10,9 @@ from unittest.mock import AsyncMock, patch
 from zzz_redemption import (
     JsonStateStore,
     MonitorConfig,
-    RedditApiCodeSource,
     XSearchCodeSource,
     ZZZRedemptionMonitor,
     extract_candidate_codes,
-    infer_reddit_subreddit,
 )
 from x_feed_state import Tweet
 
@@ -43,57 +41,6 @@ class ZZZRedemptionParsingTests(unittest.TestCase):
         )
 
         self.assertEqual(extract_candidate_codes(text), ["ZZZFREE100", "AB12CD34"])
-
-    def test_infer_reddit_subreddit_from_source_url(self) -> None:
-        self.assertEqual(
-            infer_reddit_subreddit("https://www.reddit.com/r/Zenlesszonezeroleaks_/s/FgTCbGeaSC"),
-            "Zenlesszonezeroleaks_",
-        )
-
-
-class ZZZRedditApiSourceTests(unittest.IsolatedAsyncioTestCase):
-    async def test_fetch_source_text_combines_titles_selftext_and_comments(self) -> None:
-        fake_client = SimpleNamespace(
-            search_posts=AsyncMock(
-                return_value=[
-                    {
-                        "title": "new code: ZZZFREE100",
-                        "selftext": "gift code AB12CD34 available now",
-                        "permalink": "/r/Zenlesszonezeroleaks_/comments/example/post/",
-                    }
-                ]
-            ),
-            fetch_comment_bodies=AsyncMock(return_value=["redeem code ZZZHELLO99", "gift code AB12CD34 available now"]),
-        )
-        config = SimpleNamespace(
-            reddit_subreddit="Zenlesszonezeroleaks_",
-            reddit_search_query="code",
-            reddit_search_sort="new",
-            reddit_search_limit=8,
-            reddit_comment_limit=30,
-        )
-        source = RedditApiCodeSource(fake_client, config)
-
-        text = await source.fetch_source_text("https://www.reddit.com/r/Zenlesszonezeroleaks_/")
-
-        fake_client.search_posts.assert_awaited_once_with(
-            subreddit="Zenlesszonezeroleaks_",
-            query="code",
-            sort="new",
-            limit=8,
-        )
-        fake_client.fetch_comment_bodies.assert_awaited_once_with(
-            "/r/Zenlesszonezeroleaks_/comments/example/post/",
-            limit=30,
-        )
-        self.assertEqual(
-            text.splitlines(),
-            [
-                "new code: ZZZFREE100",
-                "gift code AB12CD34 available now",
-                "redeem code ZZZHELLO99",
-            ],
-        )
 
 
 class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
@@ -146,7 +93,7 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
         )
         source = XSearchCodeSource(fake_scraper, config)
 
-        text = await source.fetch_source_text("")
+        text = await source.fetch_source_text()
 
         fake_scraper.fetch_search_tweets.assert_any_await("ZZZ Redemption Code", 20)
         fake_scraper.fetch_search_tweets.assert_any_await("Zenless Redemption Code", 20)
@@ -191,7 +138,6 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
     def _build_config(self, *, state_path: Path, bootstrap_silent: bool = True) -> MonitorConfig:
         return MonitorConfig(
             notify_channel_id=123456789,
-            source_url="https://www.reddit.com/r/Zenlesszonezeroleaks_/s/FgTCbGeaSC",
             state_path=state_path,
             user_data_dir=state_path.parent / "user-data",
             headless=True,
@@ -203,15 +149,6 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             lock_path=state_path.with_suffix(".lock"),
             disable_browser_sandbox=False,
             max_unknown_retries=3,
-            reddit_client_id="client-id",
-            reddit_client_secret="client-secret",
-            reddit_user_agent="seika-test-agent",
-            reddit_subreddit="Zenlesszonezeroleaks_",
-            reddit_search_query="code",
-            reddit_search_sort="new",
-            reddit_search_limit=8,
-            reddit_comment_limit=30,
-            source_kind="reddit_api",
             x_search_queries=["ZZZ Redemption Code"],
             x_search_limit=20,
             x_login_username="user@example.com",
