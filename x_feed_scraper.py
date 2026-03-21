@@ -102,18 +102,34 @@ class XScraper:
         try:
             with suppress(PlaywrightTimeoutError, PlaywrightError):
                 await page.wait_for_selector("main", timeout=min(self.timeout_ms, 8000), state="attached")
-            with suppress(PlaywrightTimeoutError, PlaywrightError):
-                await page.wait_for_timeout(1500)
-            body = await page.query_selector("body")
-            text = ""
-            if body is not None:
-                with suppress(PlaywrightTimeoutError, PlaywrightError):
-                    text = (await body.inner_text()).strip()
-            if text:
-                return text
+            max_attempts = max(6, min(self.timeout_ms, 12000) // 500)
+            best_text = ""
+            for _ in range(max_attempts):
+                text = await self._get_body_inner_text(page)
+                if len(text) >= 1000:
+                    return text
+                if len(text) > len(best_text):
+                    best_text = text
+                await page.wait_for_timeout(500)
+            if best_text:
+                return best_text
             raise RuntimeError("X 検索ページ本文を取得できませんでした。")
         finally:
             await page.close()
+
+    async def _get_body_inner_text(self, page) -> str:
+        text = ""
+        with suppress(PlaywrightTimeoutError, PlaywrightError):
+            evaluated = await page.evaluate("() => document.body ? document.body.innerText : ''")
+            if isinstance(evaluated, str):
+                text = evaluated.strip()
+        if text:
+            return text
+        body = await page.query_selector("body")
+        if body is not None:
+            with suppress(PlaywrightTimeoutError, PlaywrightError):
+                text = (await body.inner_text()).strip()
+        return text
 
     def _build_live_search_url(self, query: str) -> str:
         params = urlencode(
