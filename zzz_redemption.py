@@ -73,6 +73,7 @@ ZZZ_X_SEARCH_QUERY_DEFAULT = "ZZZ Redemption Code"
 ZZZ_X_SEARCH_LIMIT_DEFAULT = 20
 REDEMPTION_URL_TEMPLATE = "https://zenless.hoyoverse.com/redemption?code={code}"
 DISCORD_MESSAGE_MAX_LENGTH = 2000
+HOYOVERSE_REDEMPTION_SERVER = "Asia"
 HOYOVERSE_KEYCHAIN_SERVICE = "seika-hoyoverse"
 HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT = "login_email"
 HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT = "login_password"
@@ -105,6 +106,8 @@ ALREADY_USED_KEYWORDS = (
     "already in use",
     "すでに交換",
     "既に交換",
+    "すでに使用",
+    "既に使用",
     "受取済み",
 )
 INVALID_CODE_KEYWORDS = (
@@ -530,7 +533,9 @@ class HoyoverseRedeemer:
             await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
             with suppress(PlaywrightTimeoutError):
                 await page.wait_for_load_state("networkidle", timeout=min(self.timeout_ms, 10000))
+            await self._ensure_server_selected(page, HOYOVERSE_REDEMPTION_SERVER)
             await self._ensure_logged_in(page)
+            await self._ensure_server_selected(page, HOYOVERSE_REDEMPTION_SERVER)
             await self._ensure_code_filled(page, code)
             await self._submit(page)
             status, detail = await self._detect_result(page)
@@ -544,7 +549,8 @@ class HoyoverseRedeemer:
             await page.close()
 
     async def _ensure_logged_in(self, page) -> None:
-        if not await self._needs_login(page):
+        login_frame = self._find_login_frame(page)
+        if login_frame is None and not await self._needs_login(page):
             return
         if not self.login_email or not self.login_password:
             raise RuntimeError(
@@ -552,45 +558,103 @@ class HoyoverseRedeemer:
                 "`login_email` / `login_password` が見つかりません。"
             )
 
-        await self._click_first_visible(
-            page,
-            "button:has-text('Log In'), button:has-text('Login'), button:has-text('ログイン'), "
-            "a:has-text('Log In'), a:has-text('Login'), a:has-text('ログイン')",
-        )
-        await page.wait_for_timeout(1000)
+        if login_frame is None:
+            await self._click_first_visible(
+                page,
+                "button:has-text('Log In'), button:has-text('Login'), button:has-text('ログイン'), "
+                "a:has-text('Log In'), a:has-text('Login'), a:has-text('ログイン')",
+            )
+            await page.wait_for_timeout(1200)
+            login_frame = self._find_login_frame(page)
 
-        filled_email = await self._fill_first_visible(
-            page,
-            "input[type='email'], input[name='email'], input[autocomplete='email'], input[placeholder*='Email'], input[placeholder*='メール']",
+        login_root = login_frame or page
+
+        filled_email = await self._type_first_visible(
+            login_root,
+            "input[name='username'], input[type='email'], input[name='email'], "
+            "input[autocomplete='email'], input[placeholder*='Email'], input[placeholder*='メール']",
             self.login_email,
         )
         if not filled_email:
             raise RuntimeError("HoYoverse ログイン画面のメール入力欄を検出できませんでした。")
 
-        if not await self._fill_first_visible(
-            page,
+        if not await self._type_first_visible(
+            login_root,
             "input[type='password'], input[name='password'], input[autocomplete='current-password']",
             self.login_password,
         ):
             raise RuntimeError("HoYoverse ログイン画面のパスワード入力欄を検出できませんでした。")
 
+        await login_root.wait_for_timeout(300)
         clicked = await self._click_first_visible(
-            page,
+            login_root,
             "button:has-text('Log In'), button:has-text('Login'), button:has-text('ログイン'), "
             "button:has-text('Sign In'), div[role='button']:has-text('Log In'), div[role='button']:has-text('ログイン')",
         )
         if not clicked:
-            await page.keyboard.press("Enter")
-        await page.wait_for_timeout(1800)
+            password_target = await self._find_visible_target(
+                login_root,
+                "input[type='password'], input[name='password'], input[autocomplete='current-password']",
+                timeout_ms=min(self.timeout_ms, 3000),
+            )
+            if password_target is not None:
+                with suppress(PlaywrightTimeoutError, PlaywrightError):
+                    await password_target.press("Enter")
+        await page.wait_for_timeout(2500)
         with suppress(PlaywrightTimeoutError):
             await page.wait_for_load_state("networkidle", timeout=min(self.timeout_ms, 10000))
-        if await self._needs_login(page):
+        if self._find_login_frame(page) is not None or await self._needs_login(page):
             raise RuntimeError("HoYoverse ログイン後もログイン画面から遷移できませんでした。")
+
+    async def _ensure_server_selected(self, page, server_name: str) -> None:
+        current = await self._current_server_name(page)
+        if current == server_name:
+            return
+        toggle = await self._find_visible_target(
+            page,
+            ".web-cdkey-form__select--toggle",
+            timeout_ms=min(self.timeout_ms, 6000),
+        )
+        if toggle is None:
+            if current:
+                return
+            raise RuntimeError("HoYoVerse サーバープルダウンを検出できませんでした。")
+        try:
+            await toggle.click()
+        except (PlaywrightTimeoutError, PlaywrightError) as exc:
+            raise RuntimeError(f"HoYoVerse サーバープルダウンを開けませんでした: {exc}") from exc
+        await page.wait_for_timeout(500)
+        option_selected = await page.evaluate(
+            """
+() => {
+  const target = Array.from(document.querySelectorAll('.web-cdkey-form__select--option')).find(
+    (el) => (el.innerText || '').trim() === %s
+  );
+  if (!target) {
+    return false;
+  }
+  target.click();
+  target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  return true;
+}
+"""
+            % json.dumps(server_name)
+        )
+        if not option_selected:
+            raise RuntimeError(f"HoYoVerse サーバー `{server_name}` を選択できませんでした。")
+        await page.wait_for_timeout(1200)
+        current = await self._current_server_name(page)
+        if current != server_name:
+            raise RuntimeError(
+                f"HoYoVerse サーバー選択後の表示が想定外です。expected={server_name} actual={current or '<empty>'}"
+            )
 
     async def _ensure_code_filled(self, page, code: str) -> None:
         target = await self._find_visible_target(
             page,
-            "input[name='code'], input[placeholder*='Code'], input[placeholder*='コード'], input[type='text']",
+            "#web_cdkey_code, input[name='code'], input[placeholder*='Code'], input[placeholder*='コード']",
             timeout_ms=3000,
         )
         if target is None:
@@ -625,6 +689,25 @@ class HoyoverseRedeemer:
         deadline = asyncio.get_running_loop().time() + max(5, self.timeout_ms / 1000)
         last_text = ""
         while asyncio.get_running_loop().time() < deadline:
+            dialog_text = await self._read_first_visible_text(
+                page,
+                (
+                    ".exchange-res-dialog .state-msg",
+                    ".exchange-res-dialog",
+                    ".dialog-content",
+                    ".custom-mihoyo-common-container",
+                ),
+                timeout_ms=400,
+            )
+            if dialog_text:
+                normalized_dialog = " ".join(dialog_text.split()).lower()
+                if any(keyword in normalized_dialog for keyword in SUCCESS_KEYWORDS):
+                    return "success", "success"
+                if any(keyword in normalized_dialog for keyword in ALREADY_USED_KEYWORDS):
+                    return "already_redeemed", "already_redeemed"
+                if any(keyword in normalized_dialog for keyword in INVALID_CODE_KEYWORDS):
+                    return "invalid", "invalid"
+                return "submitted", normalized_dialog[:240]
             text = (await page.locator("body").inner_text()).strip()
             normalized = " ".join(text.split()).lower()
             last_text = normalized
@@ -635,17 +718,35 @@ class HoyoverseRedeemer:
             if any(keyword in normalized for keyword in INVALID_CODE_KEYWORDS):
                 return "invalid", "invalid"
             await page.wait_for_timeout(500)
-        return "unknown", last_text[:240]
+        return "submitted", last_text[:240]
 
     async def _needs_login(self, page) -> bool:
         url = (page.url or "").lower()
         if "login" in url or "account.hoyoverse.com" in url:
+            return True
+        if self._find_login_frame(page) is not None:
             return True
         return await self._has_visible(
             page,
             "input[type='password'], input[name='password'], button:has-text('Log In'), button:has-text('Login'), button:has-text('ログイン')",
             timeout_ms=1200,
         )
+
+    def _find_login_frame(self, page):
+        for frame in page.frames:
+            if "account.hoyoverse.com" in (frame.url or "").lower():
+                return frame
+        return None
+
+    async def _current_server_name(self, page) -> str:
+        try:
+            text = await page.locator(".web-cdkey-form__select--toggle").inner_text(timeout=3000)
+        except (PlaywrightTimeoutError, PlaywrightError):
+            return ""
+        normalized = " ".join(text.split())
+        if not normalized or normalized.lower() == "select a server":
+            return ""
+        return normalized
 
     async def _find_visible_target(self, page, selector: str, *, timeout_ms: int):
         locator = page.locator(selector)
@@ -668,6 +769,25 @@ class HoyoverseRedeemer:
     async def _has_visible(self, page, selector: str, *, timeout_ms: int = 1200) -> bool:
         return await self._find_visible_target(page, selector, timeout_ms=timeout_ms) is not None
 
+    async def _read_first_visible_text(
+        self,
+        page,
+        selectors: tuple[str, ...],
+        *,
+        timeout_ms: int,
+    ) -> str:
+        for selector in selectors:
+            target = await self._find_visible_target(page, selector, timeout_ms=timeout_ms)
+            if target is None:
+                continue
+            try:
+                text = (await target.inner_text()).strip()
+            except (PlaywrightTimeoutError, PlaywrightError):
+                continue
+            if text:
+                return text
+        return ""
+
     async def _fill_first_visible(self, page, selector: str, value: str) -> bool:
         if not value:
             return False
@@ -677,6 +797,21 @@ class HoyoverseRedeemer:
         try:
             await target.click()
             await target.fill(value)
+            return True
+        except (PlaywrightTimeoutError, PlaywrightError):
+            return False
+
+    async def _type_first_visible(self, page, selector: str, value: str) -> bool:
+        if not value:
+            return False
+        target = await self._find_visible_target(page, selector, timeout_ms=min(self.timeout_ms, 6000))
+        if target is None:
+            return False
+        try:
+            await target.click()
+            with suppress(PlaywrightTimeoutError, PlaywrightError):
+                await target.fill("")
+            await target.type(value, delay=30)
             return True
         except (PlaywrightTimeoutError, PlaywrightError):
             return False
@@ -787,24 +922,15 @@ class ZZZRedemptionMonitor:
                     soft_errors.append(f"{code}:{type(exc).__name__}")
                 continue
 
-            if result.status in {"success", "already_redeemed", "invalid"}:
-                self.state_store.mark_known(code)
-                if result.success:
-                    try:
-                        await self._notify_success(code)
-                    except Exception as exc:
-                        self.logger.exception("[zzz_redemption] failed to notify success code=%s", code)
-                        soft_errors.append(f"{code}:notify_failed:{type(exc).__name__}")
-                continue
-
-            retry_result = self.state_store.schedule_retry(
-                code,
-                now=now,
-                retry_limit=self.config.max_unknown_retries,
-                reason=result.status,
-            )
-            if retry_result == "exhausted":
-                soft_errors.append(f"{code}:unknown_exhausted")
+            self.state_store.mark_known(code)
+            if result.success:
+                try:
+                    await self._notify_success(code)
+                except Exception as exc:
+                    self.logger.exception("[zzz_redemption] failed to notify success code=%s", code)
+                    soft_errors.append(f"{code}:notify_failed:{type(exc).__name__}")
+            elif result.status not in {"already_redeemed", "invalid", "submitted"}:
+                soft_errors.append(f"{code}:{result.status}")
 
         self.state_store.save(force=True)
         self._note_success(soft_errors=soft_errors)
@@ -833,7 +959,9 @@ class ZZZRedemptionMonitor:
         channel = self.discord_client.get_channel(self.config.notify_channel_id)
         if channel is None:
             channel = await self.discord_client.fetch_channel(self.config.notify_channel_id)
-        await channel.send(f"ZZZ交換コードを自動入力しました: {code}"[:DISCORD_MESSAGE_MAX_LENGTH])
+        await channel.send(
+            f"交換コードを入力しました。交換コード：{code}"[:DISCORD_MESSAGE_MAX_LENGTH]
+        )
 
 
 def create_browser_context(playwright, config: MonitorConfig):
