@@ -120,6 +120,35 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
         mocked_login.assert_awaited_once_with(page)
         page.close.assert_awaited_once()
 
+    async def test_fetch_search_tweets_uses_live_search_url(self) -> None:
+        page = _FakePage(
+            [
+                "https://x.com/i/flow/login",
+                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+            ]
+        )
+        context = SimpleNamespace(new_page=AsyncMock(return_value=page))
+        scraper = XScraper(
+            context,
+            1000,
+            login_username="user@example.com",
+            login_password="password",
+        )
+
+        with patch.object(scraper, "_try_auto_login", AsyncMock(return_value=True)) as mocked_login:
+            result = await scraper.fetch_search_tweets("ZZZ Redemption Code", limit=5)
+
+        self.assertEqual(result, [])
+        mocked_login.assert_awaited_once_with(page)
+        self.assertEqual(
+            page.goto_calls,
+            [
+                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+            ],
+        )
+        page.close.assert_awaited_once()
+
     async def test_fill_first_visible_uses_second_candidate_when_first_hidden(self) -> None:
         selector = "input[name='text']"
         first = _FakeTarget(visible=False)
