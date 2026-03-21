@@ -54,12 +54,15 @@ from talk_memory import TalkMemoryStore
 from usage_tracker import UsageTracker
 from seika_codex_handlers import SeikaCodexHandlerDeps, SeikaCodexHandlers
 from seika_commands import SeikaCommandDeps, SeikaCommandHandlers
+from senryu_commands import SenryuCommandDeps, SenryuCommandHandlers
 from coveredge_feed_service import CoveredgeFeedService
 from cover_feed_service import CoverFeedService
 from apple_music_presence_service import AppleMusicPresenceService
 from apple_newsroom_feed_service import AppleNewsroomFeedService
 from openai_release_feed_service import OpenAIReleaseFeedService
 from white_house_feed_service import WhiteHouseFeedService
+from senryu_feature import SenryuFeature
+from senryu_store import SenryuStore
 from x_feed_service import XFeedService
 from pixiv_feed_service import PixivFeedService
 from youtube_feed_service import YouTubeFeedService
@@ -114,6 +117,8 @@ talk_memory = TalkMemoryStore(
     ),
     logger=logger,
 )
+senryu_store = SenryuStore(first_env("SEIKA_SENRYU_STATE_PATH", default="data/senryu_state.json"))
+senryu_feature = SenryuFeature(store=senryu_store)
 
 join_feature = JoinFeature(
     config=config,
@@ -139,6 +144,7 @@ pipeline = MessagePipeline(
     starter_feature=starter_feature,
     x_link_translation_feature=x_link_translation_feature,
     link_translation_feature=link_translation_feature,
+    senryu_feature=senryu_feature,
     feature_policy_resolver=lambda channel_id, feature: _channel_feature_enabled(
         channel_id, feature
     ),
@@ -1072,6 +1078,14 @@ async def _run_kintai_slash(
     )
 
 
+senryu_command_handlers = SenryuCommandHandlers(
+    SenryuCommandDeps(
+        tree=tree,
+        store=senryu_store,
+        is_operator=_is_operator,
+    )
+)
+
 command_handlers = SeikaCommandHandlers(
     SeikaCommandDeps(
         logger=logger,
@@ -1120,6 +1134,7 @@ command_handlers = SeikaCommandHandlers(
     )
 )
 command_handlers.register()
+senryu_command_handlers.register()
 pipeline.dm_codex_handler = codex_handlers.handle_dm_message
 pipeline.mention_codex_handler = (
     codex_handlers.handle_mention_message if config.direct_mention_enabled else None
