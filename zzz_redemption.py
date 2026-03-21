@@ -18,7 +18,6 @@ from urllib.parse import quote
 from json_state_backup import load_json_dict_with_backup
 from x_feed_config import build_browser_args
 from x_feed_scraper import XScraper
-from x_feed_state import Tweet
 
 try:
     import discord
@@ -462,9 +461,27 @@ class JsonStateStore:
         self.dirty = False
 
 
+def _line_focuses_code(line_upper: str, code: str) -> bool:
+    normalized = " ".join(line_upper.split())
+    if normalized == code:
+        return True
+    wrappers = (
+        f"[{code}]",
+        f"({code})",
+        f"「{code}」",
+        f'"{code}"',
+        f"CODE={code}",
+        f"CODE: {code}",
+        f"CODE {code}",
+        f"REDEEM CODE {code}",
+    )
+    return any(wrapper in normalized for wrapper in wrappers)
+
+
 def extract_candidate_codes(text: str) -> list[str]:
     candidates: list[str] = []
     seen: set[str] = set()
+    trigger_window = 0
     for raw_line in (text or "").splitlines():
         line = raw_line.strip()
         if not line:
@@ -472,18 +489,27 @@ def extract_candidate_codes(text: str) -> list[str]:
         line_upper = line.upper()
         line_lower = line.lower()
         line_has_trigger = any(keyword in line_lower for keyword in TRIGGER_KEYWORDS)
+        contextual_trigger = line_has_trigger or trigger_window > 0
         for match in CODE_TOKEN_RE.finditer(line_upper):
             code = match.group(0)
             digit_count = sum(char.isdigit() for char in code)
             alpha_count = sum(char.isalpha() for char in code)
-            if digit_count < 2 or alpha_count < 2:
+            if alpha_count < 4:
                 continue
-            if not line_has_trigger and not code.startswith("ZZZ"):
-                continue
+            line_focuses_code = _line_focuses_code(line_upper, code)
+            if digit_count >= 2:
+                if not contextual_trigger and not code.startswith("ZZZ"):
+                    continue
+            else:
+                if not line_focuses_code:
+                    continue
+                if not contextual_trigger and not code.startswith("ZZZ"):
+                    continue
             if code in seen:
                 continue
             seen.add(code)
             candidates.append(code)
+        trigger_window = 1 if line_has_trigger else max(trigger_window - 1, 0)
     return candidates
 
 
@@ -495,51 +521,18 @@ class XSearchCodeSource:
 
     async def fetch_source_text(self) -> str:
         chunks: list[str] = []
-        seen_tweets: set[str] = set()
+        seen_chunks: set[str] = set()
         errors: list[str] = []
         for query in self.config.x_search_queries:
             try:
-                tweets: list[Tweet] = await self.scraper.fetch_search_tweets(
-                    query,
-                    self.config.x_search_limit,
-                )
+                page_text = (await self.scraper.fetch_search_page_text(query)).strip()
             except Exception as exc:
-                self.logger.warning(
-                    "[zzz_redemption] structured search fetch failed query=%s: %s; falling back to page text",
-                    query,
-                    exc,
-                )
-                try:
-                    fallback_text = (await self.scraper.fetch_search_page_text(query)).strip()
-                except Exception as fallback_exc:
-                    errors.append(f"{query}:{type(fallback_exc).__name__}:{fallback_exc}")
-                    continue
-                if fallback_text:
-                    chunks.append(fallback_text)
+                errors.append(f"{query}:{type(exc).__name__}:{exc}")
                 continue
-
-            if not tweets:
-                self.logger.info(
-                    "[zzz_redemption] structured search returned no tweets query=%s; falling back to page text",
-                    query,
-                )
-                try:
-                    fallback_text = (await self.scraper.fetch_search_page_text(query)).strip()
-                except Exception as fallback_exc:
-                    errors.append(f"{query}:{type(fallback_exc).__name__}:{fallback_exc}")
-                    continue
-                if fallback_text:
-                    chunks.append(fallback_text)
+            if not page_text or page_text in seen_chunks:
                 continue
-
-            for tweet in tweets:
-                tweet_key = tweet.tweet_id or tweet.url or tweet.text
-                if tweet_key in seen_tweets:
-                    continue
-                seen_tweets.add(tweet_key)
-                normalized_text = (tweet.text or "").strip()
-                if normalized_text:
-                    chunks.append(normalized_text)
+            seen_chunks.add(page_text)
+            chunks.append(page_text)
         if chunks:
             return "\n".join(chunks)
         if errors:
