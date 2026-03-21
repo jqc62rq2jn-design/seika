@@ -14,6 +14,7 @@ class _FakePage:
         self.goto_calls: list[str] = []
         self.wait_for_selector = AsyncMock()
         self.query_selector_all = AsyncMock(return_value=[])
+        self.query_selector = AsyncMock(return_value=None)
         self.close = AsyncMock()
         self.wait_for_timeout = AsyncMock()
         self.wait_for_load_state = AsyncMock()
@@ -61,6 +62,14 @@ class _FakeLocatorPage:
 
     def locator(self, selector: str) -> _FakeLocator:
         return self._mapping.get(selector, _FakeLocator([]))
+
+
+class _FakeBody:
+    def __init__(self, text: str) -> None:
+        self._text = text
+
+    async def inner_text(self) -> str:
+        return self._text
 
 
 @unittest.skipUnless(PLAYWRIGHT_AVAILABLE, "playwright is not installed")
@@ -139,6 +148,36 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
             result = await scraper.fetch_search_tweets("ZZZ Redemption Code", limit=5)
 
         self.assertEqual(result, [])
+        mocked_login.assert_awaited_once_with(page)
+        self.assertEqual(
+            page.goto_calls,
+            [
+                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+            ],
+        )
+        page.close.assert_awaited_once()
+
+    async def test_fetch_search_page_text_uses_live_search_url(self) -> None:
+        page = _FakePage(
+            [
+                "https://x.com/i/flow/login",
+                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+            ]
+        )
+        page.query_selector.return_value = _FakeBody("ZZZ Redemption Code: ZZZFREE100")
+        context = SimpleNamespace(new_page=AsyncMock(return_value=page))
+        scraper = XScraper(
+            context,
+            1000,
+            login_username="user@example.com",
+            login_password="password",
+        )
+
+        with patch.object(scraper, "_try_auto_login", AsyncMock(return_value=True)) as mocked_login:
+            result = await scraper.fetch_search_page_text("ZZZ Redemption Code")
+
+        self.assertEqual(result, "ZZZ Redemption Code: ZZZFREE100")
         mocked_login.assert_awaited_once_with(page)
         self.assertEqual(
             page.goto_calls,
