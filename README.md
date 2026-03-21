@@ -387,11 +387,16 @@ python3 x_feed.py --prepare-login
 - `ZZZ_REDEMPTION_X_SEARCH_LIMIT` (default: `20`)
 - `ZZZ_REDEMPTION_X_LOGIN_USERNAME` / `ZZZ_REDEMPTION_X_LOGIN_PASSWORD` / `ZZZ_REDEMPTION_X_LOGIN_EMAIL`
   - 未指定時は `X_LOGIN_USERNAME` / `X_LOGIN_PASSWORD` / `X_LOGIN_EMAIL` を流用
-- `ZZZ_REDEMPTION_LOGIN_EMAIL` / `ZZZ_REDEMPTION_LOGIN_PASSWORD`
 - `ZZZ_REDEMPTION_DISABLE_BROWSER_SANDBOX` (`true`/`false`, default: `false`)
 - `ZZZ_REDEMPTION_MAX_UNKNOWN_RETRIES` (default: `3`)
 
 `zzz_redemption` は収集も入力も Playwright と Chromium を使います。収集側は X 検索のログイン済みセッションを前提にします。
+HoYoVerse ログイン情報は `.env` ではなく macOS Keychain `seika-hoyoverse` の `login_email` / `login_password` を参照します。
+
+```bash
+security add-generic-password -a login_email -s seika-hoyoverse -w 'you@example.com' -U
+security add-generic-password -a login_password -s seika-hoyoverse -w 'your-password' -U
+```
 
 ## Tests
 
