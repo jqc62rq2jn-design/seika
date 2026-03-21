@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 from conversation_agent import ConversationAgentReply, ConversationImageInput
 from conversation_images import PreparedConversationImages
+from dictionary_registration import DictionaryRegistrationResult, PreparedDictionaryRegistration
 from features.join_feature import JoinFeature
 from higuchi_seika_voice import HIGUCHI_SEIKA_PERSONA_NAME
 from seika_state import create_runtime_state
@@ -96,6 +97,30 @@ class _TypingContext:
         self.exit_count += 1
 
 
+class DummyDictionaryRegistrationClient:
+    def __init__(self) -> None:
+        self.prepare_calls: list[dict] = []
+        self.register_calls: list[PreparedDictionaryRegistration] = []
+        self.prepared = PreparedDictionaryRegistration()
+        self.result = DictionaryRegistrationResult(status="ignored")
+
+    async def prepare_request_for_message(
+        self,
+        message,
+        *,
+        prompt_text: str,
+    ) -> PreparedDictionaryRegistration:
+        self.prepare_calls.append({"message": message, "prompt_text": prompt_text})
+        return self.prepared
+
+    async def register_prepared_request(
+        self,
+        request: PreparedDictionaryRegistration,
+    ) -> DictionaryRegistrationResult:
+        self.register_calls.append(request)
+        return self.result
+
+
 class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.config = make_config()
@@ -103,12 +128,14 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.usage = DummyUsageTracker()
         self.discord_client = SimpleNamespace(user=SimpleNamespace(id=999))
         self.conversation_agent = DummyConversationAgent()
+        self.dictionary_registration_client = DummyDictionaryRegistrationClient()
         self.feature = JoinFeature(
             config=self.config,
             state=self.state,
             usage_tracker=self.usage,
             conversation_agent=self.conversation_agent,  # type: ignore[arg-type]
             discord_client=self.discord_client,  # type: ignore[arg-type]
+            dictionary_registration_client=self.dictionary_registration_client,  # type: ignore[arg-type]
         )
 
     def _build_message(self, channel_id: int = 456) -> SimpleNamespace:
@@ -811,6 +838,65 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             "talk:conversation:guild:123:channel:456",
         )
         self.assertEqual(generate_direct_reply.await_args.kwargs["guild_id"], 123)
+
+    async def test_handle_direct_mention_reply_operator_dictionary_registration_short_circuits_generation(self) -> None:
+        channel_id = 456
+        self.config = replace(self.config, operator_user_ids={123})
+        self.feature.config = self.config
+        message = self._build_message(channel_id=channel_id)
+        message.content = "<@999> 「テスト」を「てすと」で辞書登録して"
+        self.dictionary_registration_client.prepared = PreparedDictionaryRegistration(
+            intent_detected=True,
+            reading="てすと",
+            surface="テスト",
+        )
+        self.dictionary_registration_client.result = DictionaryRegistrationResult(
+            status="success",
+            reading="てすと",
+            surface="テスト",
+        )
+
+        with patch.object(
+            self.feature,
+            "generate_direct_reply",
+            new=AsyncMock(return_value=("unused", 1)),
+        ) as generate_direct_reply:
+            handled = await self.feature.handle_direct_mention_reply(
+                message,
+                prompt_text="「テスト」を「てすと」で辞書登録して",
+            )
+
+        self.assertTrue(handled)
+        generate_direct_reply.assert_not_called()
+        message.channel.send.assert_awaited_once_with("辞書登録したよ。読み: てすと / 語句: テスト")
+        self.assertEqual(len(self.dictionary_registration_client.register_calls), 1)
+        self.assertEqual(self.conversation_agent.requests, [])
+
+    async def test_handle_direct_mention_reply_operator_dictionary_registration_clarifies_when_incomplete(self) -> None:
+        channel_id = 456
+        self.config = replace(self.config, operator_user_ids={123})
+        self.feature.config = self.config
+        message = self._build_message(channel_id=channel_id)
+        message.content = "<@999> 辞書登録して"
+        self.dictionary_registration_client.prepared = PreparedDictionaryRegistration(
+            intent_detected=True,
+            reading="てすと",
+            surface="",
+        )
+        self.dictionary_registration_client.result = DictionaryRegistrationResult(
+            status="needs_clarification",
+            reading="てすと",
+            surface="",
+        )
+
+        handled = await self.feature.handle_direct_mention_reply(
+            message,
+            prompt_text="辞書登録して",
+        )
+
+        self.assertTrue(handled)
+        send_arg = message.channel.send.await_args.args[0]
+        self.assertIn("辞書登録は読みと語句の両方が必要", send_arg)
 
     async def test_generate_join_uses_conversation_agent(self) -> None:
         channel_id = 456
