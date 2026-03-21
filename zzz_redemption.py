@@ -68,8 +68,9 @@ except ModuleNotFoundError as exc:
         return _MissingPlaywrightManager()
 
 
-ZZZ_X_SEARCH_QUERY_DEFAULT = "ZZZ Redemption Code"
+ZZZ_X_SEARCH_QUERY_DEFAULT = "from:ZenlessWorld code"
 ZZZ_X_SEARCH_LIMIT_DEFAULT = 20
+ZZZ_MAX_KNOWN_CODES_DEFAULT = 500
 REDEMPTION_URL_TEMPLATE = "https://zenless.hoyoverse.com/redemption?code={code}"
 DISCORD_MESSAGE_MAX_LENGTH = 2000
 HOYOVERSE_REDEMPTION_SERVER = "Asia"
@@ -347,7 +348,7 @@ class JsonStateStore:
         self,
         path: Path,
         *,
-        max_known_codes: int = 500,
+        max_known_codes: int = ZZZ_MAX_KNOWN_CODES_DEFAULT,
         max_retry_codes: int = 200,
     ) -> None:
         self.path = path
@@ -932,11 +933,23 @@ class ZZZRedemptionMonitor:
             raise
 
         codes = extract_candidate_codes(text)
+        if codes:
+            self.logger.info(
+                "[zzz_redemption] candidate codes count=%d codes=%s",
+                len(codes),
+                ",".join(codes[:10]),
+            )
         if not self.state_store.is_bootstrapped():
             self.state_store.set_bootstrapped(True)
             if self.config.bootstrap_silent:
                 self.state_store.mark_known_many(codes)
                 self.state_store.save(force=True)
+                if codes:
+                    self.logger.info(
+                        "[zzz_redemption] bootstrap marked known codes count=%d codes=%s",
+                        len(codes),
+                        ",".join(codes[:10]),
+                    )
                 self._note_success()
                 return
 
@@ -945,6 +958,7 @@ class ZZZRedemptionMonitor:
         for code in codes:
             if not self.state_store.can_attempt(code, now=now):
                 continue
+            self.logger.info("[zzz_redemption] attempting code=%s", code)
             try:
                 result = await self.redeemer.redeem_code(code)
             except Exception as exc:
@@ -954,6 +968,12 @@ class ZZZRedemptionMonitor:
                     retry_limit=self.config.max_unknown_retries,
                     reason=f"{type(exc).__name__}: {exc}",
                 )
+                self.logger.warning(
+                    "[zzz_redemption] attempt failed code=%s retry=%s reason=%s",
+                    code,
+                    retry_result,
+                    type(exc).__name__,
+                )
                 if retry_result == "exhausted":
                     soft_errors.append(f"{code}:retry_exhausted")
                 else:
@@ -961,6 +981,13 @@ class ZZZRedemptionMonitor:
                 continue
 
             self.state_store.mark_known(code)
+            result_detail = getattr(result, "detail", result.status)
+            self.logger.info(
+                "[zzz_redemption] result code=%s status=%s detail=%s",
+                code,
+                result.status,
+                result_detail,
+            )
             if result.success:
                 try:
                     await self._notify_success(code)

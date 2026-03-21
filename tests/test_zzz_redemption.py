@@ -17,6 +17,7 @@ from zzz_redemption import (
     MonitorConfig,
     XSearchCodeSource,
     ZZZRedemptionMonitor,
+    ZZZ_X_SEARCH_QUERY_DEFAULT,
     extract_candidate_codes,
     load_hoyoverse_keychain_credentials,
     read_keychain_generic_password,
@@ -115,6 +116,19 @@ class ZZZKeychainTests(unittest.TestCase):
         self.assertEqual(config.login_email, "")
         self.assertEqual(config.login_password, "")
 
+    def test_monitor_config_uses_new_x_search_default_query(self) -> None:
+        env = {
+            "ZZZ_REDEMPTION_NOTIFY_CHANNEL_ID": "123456789",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            with patch("zzz_redemption.load_dotenv"):
+                with patch(
+                    "zzz_redemption.load_hoyoverse_keychain_credentials",
+                    return_value=("keychain-mail@example.com", "keychain-secret"),
+                ):
+                    config = MonitorConfig.from_env()
+        self.assertEqual(config.x_search_queries, [ZZZ_X_SEARCH_QUERY_DEFAULT])
+
 
 class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
     async def test_fetch_source_text_combines_unique_page_texts_from_queries(self) -> None:
@@ -175,6 +189,19 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ZZZRedemptionStateTests(unittest.TestCase):
+    def test_mark_known_keeps_latest_codes_up_to_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = JsonStateStore(
+                Path(tmp_dir) / "zzz_redemption_state.json",
+                max_known_codes=3,
+            )
+            for code in ("CODE0001", "CODE0002", "CODE0003", "CODE0004"):
+                store.mark_known(code)
+            self.assertEqual(
+                store.state["known_codes"],
+                ["CODE0002", "CODE0003", "CODE0004"],
+            )
+
     def test_schedule_retry_respects_due_time(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             store = JsonStateStore(Path(tmp_dir) / "zzz_redemption_state.json")
@@ -306,6 +333,34 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             redeemer.redeem_code.assert_awaited_once_with("ZZZFREE100")
             discord_channel.send.assert_not_awaited()
             self.assertTrue(state_store.is_known("ZZZFREE100"))
+
+    async def test_logs_code_attempt_and_result(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "zzz_redemption_state.json"
+            state_store = JsonStateStore(state_path)
+            state_store.set_bootstrapped(True)
+            config = self._build_config(state_path=state_path, bootstrap_silent=False)
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            source = SimpleNamespace(fetch_source_text=AsyncMock(return_value="code: ZZZFREE100"))
+            redeemer = SimpleNamespace(
+                redeem_code=AsyncMock(
+                    return_value=SimpleNamespace(
+                        success=False,
+                        status="already_redeemed",
+                        detail="already_redeemed",
+                    )
+                )
+            )
+            monitor = ZZZRedemptionMonitor(client, config, source, redeemer, state_store)
+
+            with self.assertLogs("zzz_redemption", level="INFO") as logs:
+                await monitor.check_feed()
+
+            joined = "\n".join(logs.output)
+            self.assertIn("candidate codes count=1 codes=ZZZFREE100", joined)
+            self.assertIn("attempting code=ZZZFREE100", joined)
+            self.assertIn("result code=ZZZFREE100 status=already_redeemed", joined)
 
     async def test_multiple_new_codes_are_redeemed_in_sequence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
