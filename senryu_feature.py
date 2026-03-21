@@ -11,14 +11,8 @@ from senryu_store import SenryuStore, StoredSenryu
 
 
 class SenryuFeature:
-    def __init__(
-        self,
-        *,
-        store: SenryuStore,
-        excluded_user_ids: set[int] | None = None,
-    ) -> None:
+    def __init__(self, *, store: SenryuStore) -> None:
         self.store = store
-        self.excluded_user_ids = set(excluded_user_ids or set())
         self.logger = logging.getLogger(__name__)
 
     async def handle_message(self, message: discord.Message, channel_id: int) -> bool:
@@ -31,8 +25,6 @@ class SenryuFeature:
         if not isinstance(guild_id, int) or guild_id <= 0:
             return False
         author_id = int(getattr(message.author, "id", 0) or 0)
-        if author_id in self.excluded_user_ids:
-            return False
         if await asyncio.to_thread(
             self.store.is_channel_muted,
             guild_id,

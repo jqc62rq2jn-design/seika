@@ -38,9 +38,9 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
             talk_memory=self.talk_memory,  # type: ignore[arg-type]
         )
 
-    def _build_message(self, *, content: str = "hello world") -> SimpleNamespace:
+    def _build_message(self, *, content: str = "hello world", bot: bool = False) -> SimpleNamespace:
         return SimpleNamespace(
-            author=SimpleNamespace(bot=False, id=10, display_name="alice"),
+            author=SimpleNamespace(bot=bot, id=10, display_name="alice"),
             guild=SimpleNamespace(id=123),
             channel=SimpleNamespace(id=456),
             created_at=dt.datetime.now(dt.timezone.utc),
@@ -69,6 +69,17 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
 
         self.dm_codex_handler.assert_awaited_once_with(message)
         self.mention_codex_handler.assert_not_called()
+        self.join_feature.handle_message.assert_not_called()
+
+    async def test_pipeline_ignores_bot_message_before_senryu_and_join(self) -> None:
+        message = self._build_message(content="ふるいけやかわずとびこむみずのおと", bot=True)
+
+        await self.pipeline.handle_message(message)
+
+        self.mention_codex_handler.assert_not_called()
+        self.x_link_feature.handle_message.assert_not_called()
+        self.link_feature.handle_message.assert_not_called()
+        self.senryu_feature.handle_message.assert_not_called()
         self.join_feature.handle_message.assert_not_called()
 
     async def test_pipeline_stops_when_mention_codex_handler_handles_message(self) -> None:
