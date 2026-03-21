@@ -31,6 +31,7 @@ FeatureName = Literal[
     "apple_newsroom_feed",
     "white_house_feed",
     "openai_release_feed",
+    "zzz_redemption",
 ]
 
 PolicyFeatureName = Literal[
@@ -46,6 +47,7 @@ PolicyFeatureName = Literal[
     "apple_newsroom_feed",
     "white_house_feed",
     "openai_release_feed",
+    "zzz_redemption",
     "codex_output_mode",
 ]
 
@@ -87,6 +89,7 @@ class SeikaCommandDeps:
     apple_newsroom_feed_service: Any
     white_house_feed_service: Any
     openai_release_feed_service: Any
+    zzz_redemption_service: Any
     x_feed_lock_path: Path
     pixiv_feed_lock_path: Path
     youtube_feed_lock_path: Path
@@ -95,6 +98,7 @@ class SeikaCommandDeps:
     apple_newsroom_feed_lock_path: Path
     white_house_feed_lock_path: Path
     openai_release_feed_lock_path: Path
+    zzz_redemption_lock_path: Path
     codex_worker_claim_failures: Any
     codex_worker_last_error: Any
     seika_restart_notifier: Any
@@ -131,6 +135,7 @@ class SeikaCommandHandlers:
             "apple_newsroom_feed": self.deps.apple_newsroom_feed_service,
             "white_house_feed": self.deps.white_house_feed_service,
             "openai_release_feed": self.deps.openai_release_feed_service,
+            "zzz_redemption": self.deps.zzz_redemption_service,
         }
         service = service_by_feature.get(feature)
         if service is None or getattr(service, "started", False):
@@ -299,7 +304,7 @@ class SeikaCommandHandlers:
         feed_status_entries = self._feed_status_entries()
         active_quiet_hours_features = tuple(
             feature
-            for feature in ("join", "starter", "x_feed")
+            for feature in ("join", "starter", "x_feed", "zzz_redemption")
             if self.deps.feature_in_quiet_hours(feature)
         )
         status_lines = build_status_lines(
@@ -806,6 +811,7 @@ class SeikaCommandHandlers:
             "apple_newsroom_feed",
             "white_house_feed",
             "openai_release_feed",
+            "zzz_redemption",
         ):
             value = policy.get(feature)
             text = "inherit" if not isinstance(value, bool) else ("enabled" if value else "disabled")

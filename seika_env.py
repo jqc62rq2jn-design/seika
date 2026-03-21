@@ -146,6 +146,7 @@ def _load_quiet_hours_rules() -> dict[str, tuple[tuple[int, int], ...]]:
         "join": parse_quiet_hours_spec(first_env("SEIKA_QUIET_HOURS_JOIN")),
         "starter": parse_quiet_hours_spec(first_env("SEIKA_QUIET_HOURS_STARTER")),
         "x_feed": parse_quiet_hours_spec(first_env("SEIKA_QUIET_HOURS_X_FEED")),
+        "zzz_redemption": parse_quiet_hours_spec(first_env("SEIKA_QUIET_HOURS_ZZZ_REDEMPTION")),
     }
 
 
@@ -478,6 +479,7 @@ def _load_feature_flags() -> dict[str, object]:
         "apple_newsroom_feed_enabled": env_bool("APPLE_NEWSROOM_FEED_ENABLED", True),
         "white_house_feed_enabled": env_bool("WHITE_HOUSE_FEED_ENABLED", True),
         "openai_release_feed_enabled": env_bool("OPENAI_RELEASE_FEED_ENABLED", True),
+        "zzz_redemption_enabled": env_bool("ZZZ_REDEMPTION_ENABLED", False),
     }
 
 
@@ -593,6 +595,7 @@ class SeikaConfig:
     apple_newsroom_feed_enabled: bool
     white_house_feed_enabled: bool
     openai_release_feed_enabled: bool
+    zzz_redemption_enabled: bool
     prompt_safety_log_suspicious_inputs: bool
     prompt_safety_log_snippet_chars: int
     prompt_injection_extra_keywords: tuple[str, ...]
@@ -709,6 +712,7 @@ def load_config() -> SeikaConfig:
         apple_newsroom_feed_enabled=feature_flags["apple_newsroom_feed_enabled"],  # type: ignore[arg-type]
         white_house_feed_enabled=feature_flags["white_house_feed_enabled"],  # type: ignore[arg-type]
         openai_release_feed_enabled=feature_flags["openai_release_feed_enabled"],  # type: ignore[arg-type]
+        zzz_redemption_enabled=feature_flags["zzz_redemption_enabled"],  # type: ignore[arg-type]
         prompt_safety_log_suspicious_inputs=prompt_safety_config["prompt_safety_log_suspicious_inputs"],  # type: ignore[arg-type]
         prompt_safety_log_snippet_chars=prompt_safety_config["prompt_safety_log_snippet_chars"],  # type: ignore[arg-type]
         prompt_injection_extra_keywords=prompt_safety_config["prompt_injection_extra_keywords"],  # type: ignore[arg-type]

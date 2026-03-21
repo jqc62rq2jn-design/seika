@@ -63,6 +63,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertTrue(config.apple_newsroom_feed_enabled)
         self.assertTrue(config.white_house_feed_enabled)
         self.assertTrue(config.openai_release_feed_enabled)
+        self.assertFalse(config.zzz_redemption_enabled)
         self.assertEqual(config.tmdb_api_key, "")
         self.assertEqual(config.tmdb_region, "JP")
         self.assertEqual(config.tmdb_language, "ja-JP")
@@ -90,6 +91,7 @@ class SeikaEnvTests(unittest.TestCase):
             "SEIKA_AUDIT_LOG_MAX_ENTRIES": "50",
             "SEIKA_QUIET_HOURS_TIMEZONE": "UTC",
             "SEIKA_QUIET_HOURS_JOIN": "00:00-08:00",
+            "SEIKA_QUIET_HOURS_ZZZ_REDEMPTION": "01:00-06:00",
             "JOIN_SCORE_THRESHOLD": "0.7",
             "JOIN_DELAY_MIN_SECONDS": "3",
             "JOIN_DELAY_MAX_SECONDS": "9",
@@ -118,6 +120,7 @@ class SeikaEnvTests(unittest.TestCase):
             "APPLE_NEWSROOM_FEED_ENABLED": "true",
             "WHITE_HOUSE_FEED_ENABLED": "true",
             "OPENAI_RELEASE_FEED_ENABLED": "true",
+            "ZZZ_REDEMPTION_ENABLED": "true",
             "KINTAI_AUTO_RUN_ENABLED": "true",
             "KINTAI_AUTO_RUN_WINDOW_START": "08:35",
             "KINTAI_AUTO_RUN_WINDOW_END": "08:55",
@@ -158,6 +161,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.audit_log_max_entries, 50)
         self.assertEqual(config.quiet_hours_timezone, "UTC")
         self.assertEqual(config.quiet_hours_rules["join"], ((0, 480),))
+        self.assertEqual(config.quiet_hours_rules["zzz_redemption"], ((60, 360),))
         self.assertAlmostEqual(config.join_score_threshold, 0.7)
         self.assertEqual(config.join_delay_min_seconds, 3.0)
         self.assertEqual(config.join_delay_max_seconds, 9.0)
@@ -202,6 +206,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertTrue(config.apple_newsroom_feed_enabled)
         self.assertTrue(config.white_house_feed_enabled)
         self.assertTrue(config.openai_release_feed_enabled)
+        self.assertTrue(config.zzz_redemption_enabled)
         self.assertEqual(config.tmdb_api_key, "tmdb-key")
         self.assertEqual(config.tmdb_region, "JP")
         self.assertEqual(config.tmdb_language, "en-US")
