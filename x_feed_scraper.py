@@ -66,29 +66,16 @@ class XScraper:
         return await self._fetch_tweets_from_url(url, limit)
 
     async def fetch_search_tweets(self, query: str, limit: int) -> list[Tweet]:
-        params = urlencode(
-            {
-                "q": query,
-                "src": "typed_query",
-                "f": "live",
-            }
-        )
-        url = f"https://x.com/search?{params}"
+        url = self._build_live_search_url(query)
         return await self._fetch_tweets_from_url(url, limit)
 
+    async def fetch_search_page_text(self, query: str) -> str:
+        url = self._build_live_search_url(query)
+        return await self._fetch_page_text_from_url(url)
+
     async def _fetch_tweets_from_url(self, url: str, limit: int) -> list[Tweet]:
-        page = await self.context.new_page()
+        page = await self._open_ready_page(url)
         try:
-            await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
-            if self._is_login_flow_url(page.url):
-                logged_in = await self._try_auto_login(page)
-                if logged_in:
-                    await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
-            if self._is_login_flow_url(page.url):
-                raise RuntimeError(
-                    "X のログインセッションがありません。"
-                    "X_LOGIN_USERNAME / X_LOGIN_PASSWORD を設定するか、`python3 x_feed.py --prepare-login` を実行してください。"
-                )
             try:
                 await page.wait_for_selector(
                     "article[data-testid='tweet']",
@@ -109,6 +96,55 @@ class XScraper:
             return tweets
         finally:
             await page.close()
+
+    async def _fetch_page_text_from_url(self, url: str) -> str:
+        page = await self._open_ready_page(url)
+        try:
+            with suppress(PlaywrightTimeoutError, PlaywrightError):
+                await page.wait_for_selector("main", timeout=min(self.timeout_ms, 8000), state="attached")
+            with suppress(PlaywrightTimeoutError, PlaywrightError):
+                await page.wait_for_timeout(1500)
+            body = await page.query_selector("body")
+            text = ""
+            if body is not None:
+                with suppress(PlaywrightTimeoutError, PlaywrightError):
+                    text = (await body.inner_text()).strip()
+            if text:
+                return text
+            raise RuntimeError("X 検索ページ本文を取得できませんでした。")
+        finally:
+            await page.close()
+
+    def _build_live_search_url(self, query: str) -> str:
+        params = urlencode(
+            {
+                "q": query,
+                "src": "typed_query",
+                "f": "live",
+            }
+        )
+        return f"https://x.com/search?{params}"
+
+    def _login_required_error(self) -> RuntimeError:
+        return RuntimeError(
+            "X のログインセッションがありません。"
+            "X_LOGIN_USERNAME / X_LOGIN_PASSWORD を設定するか、`python3 x_feed.py --prepare-login` を実行してください。"
+        )
+
+    async def _open_ready_page(self, url: str):
+        page = await self.context.new_page()
+        try:
+            await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+            if self._is_login_flow_url(page.url):
+                logged_in = await self._try_auto_login(page)
+                if logged_in:
+                    await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+            if self._is_login_flow_url(page.url):
+                raise self._login_required_error()
+            return page
+        except Exception:
+            await page.close()
+            raise
 
     @staticmethod
     def _is_login_flow_url(url: str) -> bool:
