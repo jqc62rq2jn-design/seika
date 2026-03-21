@@ -479,7 +479,7 @@ def _load_feature_flags() -> dict[str, object]:
         "apple_newsroom_feed_enabled": env_bool("APPLE_NEWSROOM_FEED_ENABLED", True),
         "white_house_feed_enabled": env_bool("WHITE_HOUSE_FEED_ENABLED", True),
         "openai_release_feed_enabled": env_bool("OPENAI_RELEASE_FEED_ENABLED", True),
-        "zzz_redemption_enabled": env_bool("ZZZ_REDEMPTION_ENABLED", False),
+        "zzz_redemption_enabled": env_bool("ZZZ_REDEMPTION_ENABLED", True),
     }
 
 
