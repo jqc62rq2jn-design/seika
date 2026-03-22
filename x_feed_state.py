@@ -17,6 +17,7 @@ class Tweet:
     text: str
     is_reply: bool
     is_pinned: bool
+    display_name: str = ""
 
 
 class JsonStateStore:

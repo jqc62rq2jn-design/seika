@@ -12,7 +12,7 @@ import discord
 from feed_target_status import TargetHealth, log_target_exception, summarize_degraded_targets
 from feed_sync import split_startup_sync_items
 from x_feed_config import DISCORD_MESSAGE_MAX_LENGTH, MonitorConfig
-from x_feed_parsing import x_to_fxtwitter
+from x_feed_parsing import x_to_gfxtwitter
 from x_feed_scraper import PlaywrightError, PlaywrightTimeoutError, XScraper
 from x_feed_state import JsonStateStore, Tweet
 
@@ -272,28 +272,33 @@ class XFeedMonitor:
         if channel is None:
             channel = await self.client.fetch_channel(self.config.notify_channel_id)
 
-        share_url = x_to_fxtwitter(tweet.url) if self.config.use_fxtwitter else tweet.url
-        message = self._build_notify_message(tweet, share_url)
-        await channel.send(message)
+        share_url = x_to_gfxtwitter(tweet.url) if self.config.use_fxtwitter else tweet.url
+        embed = self._build_notify_embed(tweet, share_url)
+        await channel.send(embed=embed)
 
-    def _build_notify_message(self, tweet: Tweet, share_url: str) -> str:
-        prefix = f"@{tweet.account} の新しいポスト\n"
+    def _build_notify_embed(self, tweet: Tweet, share_url: str) -> discord.Embed:
+        author_label = self._build_author_label(tweet)
         body = tweet.text.replace("\r\n", "\n").replace("\r", "\n").strip()
+        embed = discord.Embed(url=share_url)
+        embed.set_author(name=author_label, url=share_url)
+        embed.set_footer(text=author_label)
         if not body:
-            return f"{prefix}{share_url}"
+            return embed
 
-        suffix = f"\n{share_url}"
-        allowed_body = DISCORD_MESSAGE_MAX_LENGTH - len(prefix) - len(suffix)
-        if allowed_body <= 0:
-            return f"{prefix}{share_url}"
-
+        allowed_body = DISCORD_MESSAGE_MAX_LENGTH
         if len(body) > allowed_body:
-            if allowed_body == 1:
+            if allowed_body <= 1:
                 body = "…"
             else:
                 body = body[: allowed_body - 1].rstrip() + "…"
+        embed.description = body
+        return embed
 
-        return f"{prefix}{body}{suffix}"
+    def _build_author_label(self, tweet: Tweet) -> str:
+        display_name = tweet.display_name.strip()
+        if not display_name:
+            return f"@{tweet.account}"
+        return f"{display_name} (@{tweet.account})"
 
     async def _sleep_until_next_tick(self) -> None:
         interval = self.config.interval_seconds
