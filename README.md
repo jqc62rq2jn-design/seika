@@ -12,7 +12,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
   - `talk.dictionary_registration`: 運用者の direct mention で自然文の辞書登録依頼を解釈し、macOS の Text Replacements へ追加
 - `year_progress`: 1年の経過率を 5% 刻みで通知
 - `apple_music_presence`: Apple Music ライブラリからランダム曲を選び、曲長ぶん Discord presence を更新
-- `x_feed`: X(Twitter) の監視通知（`seika.py` 起動時に同時起動）
+- `x_feed`: X(Twitter) の監視通知（`seika.py` 起動時に同時起動、native embed で表示）
 - `pixiv_feed`: Pixiv の新規投稿監視通知（`seika.py` 起動時に同時起動）
 - `youtube_feed`: YouTube の新着動画監視通知（`seika.py` 起動時に同時起動）
 - `cover_feed`: COVER Corp News の最新記事通知（`seika.py` 起動時に同時起動）
@@ -246,6 +246,8 @@ python3 scripts/smoke_public_feeds.py
 - `X_LOGIN_USERNAME`（任意）
 - `X_LOGIN_PASSWORD`（任意）
 - `X_LOGIN_EMAIL`（任意: 追加確認画面が出るアカウント向け）
+- `X_USE_FXTWITTER` (`true`/`false`, default: `true`)
+  - `true` の場合、通知 embed のリンク先には `g.fxtwitter.com` を使います。
 
 `x_feed.py` 単体起動と `seika.py` 統合起動の二重監視を防ぐため、`X_FEED_LOCK_PATH` のロックファイルで単一起動を強制します。既に他プロセスが保持中なら起動は失敗します。
 

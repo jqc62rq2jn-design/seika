@@ -41,7 +41,12 @@ except ModuleNotFoundError as exc:
         return _MissingPlaywrightManager()
 
 from x_feed_config import clean_env
-from x_feed_parsing import is_pinned_tweet, is_reply_tweet, parse_status_href
+from x_feed_parsing import (
+    is_pinned_tweet,
+    is_reply_tweet,
+    parse_status_href,
+    pick_display_name,
+)
 from x_feed_state import Tweet
 
 
@@ -309,6 +314,7 @@ class XScraper:
             return None
 
         account, tweet_id, url = status
+        display_name = await self._extract_display_name(article, account)
 
         text_node = await article.query_selector("[data-testid='tweetText']")
         text = (await text_node.inner_text()).strip() if text_node else ""
@@ -327,7 +333,15 @@ class XScraper:
             text=text,
             is_reply=is_reply,
             is_pinned=is_pinned,
+            display_name=display_name,
         )
+
+    async def _extract_display_name(self, article, account: str) -> str:
+        user_name_node = await article.query_selector("[data-testid='User-Name']")
+        if user_name_node is None:
+            return account
+        raw = (await user_name_node.inner_text()).strip()
+        return pick_display_name(raw, account)
 
     async def _extract_status(self, article) -> tuple[str, str, str] | None:
         time_nodes = await article.query_selector_all("a[href*='/status/'] time")

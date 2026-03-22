@@ -9,6 +9,7 @@ STATUS_URL_RE = re.compile(
 )
 REPLY_HINT_RE = re.compile(r"(replying to|in reply to|返信先)", re.IGNORECASE)
 PINNED_HINTS = ("pinned", "固定", "固定された")
+TIMESTAMP_LINE_RE = re.compile(r"^\d+\s*(?:秒|分|時間|日|週|月|年|s|m|h|d|w)$", re.IGNORECASE)
 
 
 def normalize_handle(handle: str) -> str:
@@ -33,6 +34,32 @@ def x_to_fxtwitter(url: str) -> str:
         "https://fxtwitter.com",
         url,
     )
+
+
+def x_to_gfxtwitter(url: str) -> str:
+    return re.sub(
+        r"^https?://(?:www\.|mobile\.|g\.)?(?:x|twitter|fxtwitter|fixupx)\.com",
+        "https://g.fxtwitter.com",
+        url,
+    )
+
+
+def pick_display_name(raw: str, handle: str) -> str:
+    normalized_handle = normalize_handle(handle)
+    lines = [
+        line.strip()
+        for line in raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    ]
+    for line in lines:
+        if (
+            not line
+            or line.startswith("@")
+            or line == "·"
+            or TIMESTAMP_LINE_RE.fullmatch(line)
+        ):
+            continue
+        return line
+    return normalized_handle
 
 
 def parse_status_href(href: str | None) -> tuple[str, str, str] | None:

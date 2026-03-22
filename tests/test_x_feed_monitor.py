@@ -124,6 +124,44 @@ class XFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
 
         channel.send.assert_not_awaited()
 
+    async def test_notify_tweet_sends_native_embed_with_gfxtwitter_url(self) -> None:
+        channel = SimpleNamespace(send=AsyncMock())
+        monitor = XFeedMonitor(
+            client=SimpleNamespace(
+                get_channel=lambda _: channel,
+                fetch_channel=AsyncMock(return_value=channel),
+            ),
+            config=SimpleNamespace(
+                parallelism=1,
+                target_accounts=["zenlessworld"],
+                interval_seconds=60,
+                notify_channel_id=123,
+                use_fxtwitter=True,
+            ),
+            scraper=SimpleNamespace(),
+            state_store=SimpleNamespace(save=Mock()),
+        )
+
+        await monitor._notify_tweet(
+            Tweet(
+                account="zenlessworld",
+                tweet_id="1",
+                url="https://x.com/zenlessworld/status/1",
+                text="AoD Bangboos Low cortisol",
+                is_reply=False,
+                is_pinned=False,
+                display_name="ZenlessWorld",
+            )
+        )
+
+        channel.send.assert_awaited_once()
+        embed = channel.send.await_args.kwargs["embed"]
+        self.assertEqual(embed.url, "https://g.fxtwitter.com/zenlessworld/status/1")
+        self.assertEqual(embed.author.name, "ZenlessWorld (@zenlessworld)")
+        self.assertEqual(embed.author.url, "https://g.fxtwitter.com/zenlessworld/status/1")
+        self.assertEqual(embed.description, "AoD Bangboos Low cortisol")
+        self.assertEqual(embed.footer.text, "ZenlessWorld (@zenlessworld)")
+
     async def test_startup_sync_keeps_downtime_tweets_notified_after_restart(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             state_store = JsonStateStore(Path(tmp_dir) / "x_feed_state.json", max_notified_ids=20)
