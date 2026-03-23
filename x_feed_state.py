@@ -18,6 +18,7 @@ class Tweet:
     is_reply: bool
     is_pinned: bool
     display_name: str = ""
+    media_kind: str = "none"
 
 
 class JsonStateStore:
