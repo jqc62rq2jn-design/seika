@@ -65,6 +65,14 @@ class _FakeLocatorPage:
         return self._mapping.get(selector, _FakeLocator([]))
 
 
+class _FakeArticle:
+    def __init__(self, selector_hits: dict[str, object | None]) -> None:
+        self._selector_hits = selector_hits
+
+    async def query_selector(self, selector: str):
+        return self._selector_hits.get(selector)
+
+
 @unittest.skipUnless(PLAYWRIGHT_AVAILABLE, "playwright is not installed")
 class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
     async def test_fetch_recent_tweets_retries_with_auto_login(self) -> None:
@@ -223,3 +231,39 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(ok)
         page.goto.assert_not_awaited()
+
+    async def test_extract_media_kind_detects_video_thumbnail(self) -> None:
+        article = _FakeArticle(
+            {"video, img[src*='ext_tw_video_thumb/'], img[src*='amplify_video_thumb/']": object()}
+        )
+        scraper = XScraper(SimpleNamespace(), 1000)
+
+        media_kind = await scraper._extract_media_kind(article)
+
+        self.assertEqual(media_kind, "video")
+
+    async def test_extract_media_kind_detects_image_when_no_video(self) -> None:
+        article = _FakeArticle(
+            {
+                "video, img[src*='ext_tw_video_thumb/'], img[src*='amplify_video_thumb/']": None,
+                "[data-testid='tweetPhoto'], a[href*='/photo/'], img[src*='pbs.twimg.com/media/']": object(),
+            }
+        )
+        scraper = XScraper(SimpleNamespace(), 1000)
+
+        media_kind = await scraper._extract_media_kind(article)
+
+        self.assertEqual(media_kind, "image")
+
+    async def test_extract_media_kind_returns_none_for_text_only(self) -> None:
+        article = _FakeArticle(
+            {
+                "video, img[src*='ext_tw_video_thumb/'], img[src*='amplify_video_thumb/']": None,
+                "[data-testid='tweetPhoto'], a[href*='/photo/'], img[src*='pbs.twimg.com/media/']": None,
+            }
+        )
+        scraper = XScraper(SimpleNamespace(), 1000)
+
+        media_kind = await scraper._extract_media_kind(article)
+
+        self.assertEqual(media_kind, "none")

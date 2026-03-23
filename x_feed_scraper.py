@@ -315,6 +315,7 @@ class XScraper:
 
         account, tweet_id, url = status
         display_name = await self._extract_display_name(article, account)
+        media_kind = await self._extract_media_kind(article)
 
         text_node = await article.query_selector("[data-testid='tweetText']")
         text = (await text_node.inner_text()).strip() if text_node else ""
@@ -334,6 +335,7 @@ class XScraper:
             is_reply=is_reply,
             is_pinned=is_pinned,
             display_name=display_name,
+            media_kind=media_kind,
         )
 
     async def _extract_display_name(self, article, account: str) -> str:
@@ -342,6 +344,17 @@ class XScraper:
             return account
         raw = (await user_name_node.inner_text()).strip()
         return pick_display_name(raw, account)
+
+    async def _extract_media_kind(self, article) -> str:
+        if await article.query_selector(
+            "video, img[src*='ext_tw_video_thumb/'], img[src*='amplify_video_thumb/']"
+        ):
+            return "video"
+        if await article.query_selector(
+            "[data-testid='tweetPhoto'], a[href*='/photo/'], img[src*='pbs.twimg.com/media/']"
+        ):
+            return "image"
+        return "none"
 
     async def _extract_status(self, article) -> tuple[str, str, str] | None:
         time_nodes = await article.query_selector_all("a[href*='/status/'] time")

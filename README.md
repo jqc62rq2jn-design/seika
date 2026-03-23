@@ -247,7 +247,7 @@ python3 scripts/smoke_public_feeds.py
 - `X_LOGIN_PASSWORD`（任意）
 - `X_LOGIN_EMAIL`（任意: 追加確認画面が出るアカウント向け）
 - `X_USE_FXTWITTER` (`true`/`false`, default: `true`)
-  - `true` の場合、通知メッセージ本文に `g.fxtwitter.com` を添えてカード表示を使います。
+  - `true` の場合、画像/動画付きポストに限って通知メッセージ本文へ `g.fxtwitter.com` を添え、カード表示を使います。
 
 `x_feed.py` 単体起動と `seika.py` 統合起動の二重監視を防ぐため、`X_FEED_LOCK_PATH` のロックファイルで単一起動を強制します。既に他プロセスが保持中なら起動は失敗します。
 
