@@ -151,6 +151,7 @@ class XFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
                 is_reply=False,
                 is_pinned=False,
                 display_name="ZenlessWorld",
+                media_kind="video",
             )
         )
 
@@ -165,6 +166,40 @@ class XFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(embed.author.url, "https://x.com/zenlessworld/status/1")
         self.assertEqual(embed.description, "AoD Bangboos Low cortisol")
         self.assertEqual(embed.footer.text, "ZenlessWorld (@zenlessworld)")
+
+    async def test_notify_tweet_skips_gfxtwitter_card_for_text_only_posts(self) -> None:
+        channel = SimpleNamespace(send=AsyncMock())
+        monitor = XFeedMonitor(
+            client=SimpleNamespace(
+                get_channel=lambda _: channel,
+                fetch_channel=AsyncMock(return_value=channel),
+            ),
+            config=SimpleNamespace(
+                parallelism=1,
+                target_accounts=["openai"],
+                interval_seconds=60,
+                notify_channel_id=123,
+                use_fxtwitter=True,
+            ),
+            scraper=SimpleNamespace(),
+            state_store=SimpleNamespace(save=Mock()),
+        )
+
+        await monitor._notify_tweet(
+            Tweet(
+                account="openai",
+                tweet_id="1",
+                url="https://x.com/openai/status/1",
+                text="text only post",
+                is_reply=False,
+                is_pinned=False,
+                display_name="OpenAI",
+                media_kind="none",
+            )
+        )
+
+        channel.send.assert_awaited_once()
+        self.assertIsNone(channel.send.await_args.kwargs["content"])
 
     async def test_startup_sync_keeps_downtime_tweets_notified_after_restart(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

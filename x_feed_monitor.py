@@ -274,7 +274,7 @@ class XFeedMonitor:
 
         share_url = x_to_gfxtwitter(tweet.url) if self.config.use_fxtwitter else tweet.url
         embed = self._build_notify_embed(tweet)
-        content = share_url if self.config.use_fxtwitter else None
+        content = share_url if self.config.use_fxtwitter and tweet.media_kind != "none" else None
         await channel.send(content=content, embed=embed)
 
     def _build_notify_embed(self, tweet: Tweet) -> discord.Embed:
