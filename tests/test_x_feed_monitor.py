@@ -124,7 +124,7 @@ class XFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
 
         channel.send.assert_not_awaited()
 
-    async def test_notify_tweet_sends_native_embed_with_gfxtwitter_url(self) -> None:
+    async def test_notify_tweet_sends_single_message_with_native_embed_and_gfxtwitter_card(self) -> None:
         channel = SimpleNamespace(send=AsyncMock())
         monitor = XFeedMonitor(
             client=SimpleNamespace(
@@ -155,10 +155,14 @@ class XFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
         )
 
         channel.send.assert_awaited_once()
+        self.assertEqual(
+            channel.send.await_args.kwargs["content"],
+            "https://g.fxtwitter.com/zenlessworld/status/1",
+        )
         embed = channel.send.await_args.kwargs["embed"]
-        self.assertEqual(embed.url, "https://g.fxtwitter.com/zenlessworld/status/1")
+        self.assertEqual(embed.url, "https://x.com/zenlessworld/status/1")
         self.assertEqual(embed.author.name, "ZenlessWorld (@zenlessworld)")
-        self.assertEqual(embed.author.url, "https://g.fxtwitter.com/zenlessworld/status/1")
+        self.assertEqual(embed.author.url, "https://x.com/zenlessworld/status/1")
         self.assertEqual(embed.description, "AoD Bangboos Low cortisol")
         self.assertEqual(embed.footer.text, "ZenlessWorld (@zenlessworld)")
 

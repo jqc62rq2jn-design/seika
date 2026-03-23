@@ -273,14 +273,15 @@ class XFeedMonitor:
             channel = await self.client.fetch_channel(self.config.notify_channel_id)
 
         share_url = x_to_gfxtwitter(tweet.url) if self.config.use_fxtwitter else tweet.url
-        embed = self._build_notify_embed(tweet, share_url)
-        await channel.send(embed=embed)
+        embed = self._build_notify_embed(tweet)
+        content = share_url if self.config.use_fxtwitter else None
+        await channel.send(content=content, embed=embed)
 
-    def _build_notify_embed(self, tweet: Tweet, share_url: str) -> discord.Embed:
+    def _build_notify_embed(self, tweet: Tweet) -> discord.Embed:
         author_label = self._build_author_label(tweet)
         body = tweet.text.replace("\r\n", "\n").replace("\r", "\n").strip()
-        embed = discord.Embed(url=share_url)
-        embed.set_author(name=author_label, url=share_url)
+        embed = discord.Embed(url=tweet.url)
+        embed.set_author(name=author_label, url=tweet.url)
         embed.set_footer(text=author_label)
         if not body:
             return embed
