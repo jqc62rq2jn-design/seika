@@ -29,7 +29,7 @@ def make_config(**overrides) -> SeikaConfig:
         "persona_humor_rate": 0.20,
         "persona_assertiveness": 0.40,
         "persona_question_rate": 0.35,
-        "persona_max_sentences": 2,
+        "persona_max_sentences": 3,
         "persona_style_notes": "",
         "persona_stance_notes": "",
         "usage_file": "reply_usage.json",

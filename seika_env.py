@@ -405,7 +405,7 @@ def _load_persona_config() -> dict[str, object]:
             0.0,
             1.0,
         ),
-        "persona_max_sentences": env_int("PERSONA_MAX_SENTENCES", 2, minimum=1),
+        "persona_max_sentences": env_int("PERSONA_MAX_SENTENCES", 3, minimum=1),
         "persona_style_notes": first_env("PERSONA_STYLE_NOTES"),
         "persona_stance_notes": first_env("PERSONA_STANCE_NOTES"),
     }
