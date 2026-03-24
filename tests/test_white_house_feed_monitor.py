@@ -72,7 +72,7 @@ class WhiteHouseFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
             message = discord_channel.send.await_args.args[0]
             self.assertIn("White House News: Articles", message)
             self.assertIn("A White House update", message)
-            self.assertIn("Summary text for the White House update.", message)
+            self.assertNotIn("Summary text for the White House update.", message)
             self.assertIn(article.url, message)
             self.assertTrue(state_store.has_notified(article.article_id))
 
