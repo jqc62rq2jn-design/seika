@@ -575,19 +575,12 @@ class CoverFeedMonitor:
 
         url = article.url.strip()
         title = clean_text(article.title)
-        summary = clean_text(article.summary)
         if not title:
             return f"{header}\n{url}"
 
         allowed_title = DISCORD_MESSAGE_MAX_LENGTH - len(f"{header}\n\n{url}")
         title_line = truncate_text(title, allowed_title)
-        base_message = f"{header}\n{title_line}\n{url}"
-        allowed_summary = DISCORD_MESSAGE_MAX_LENGTH - len(base_message) - 1
-        if summary and allowed_summary > 1:
-            summary_line = truncate_text(summary, allowed_summary)
-            if summary_line:
-                return f"{header}\n{title_line}\n{summary_line}\n{url}"
-        return base_message
+        return f"{header}\n{title_line}\n{url}"
 
     async def _sleep_until_next_tick(self) -> None:
         interval = self.config.interval_seconds

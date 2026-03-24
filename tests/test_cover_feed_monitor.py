@@ -64,7 +64,7 @@ class CoverFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
             message = discord_channel.send.await_args.args[0]
             self.assertIn("COVER News: コーポレート", message)
             self.assertIn("COVER、テスト記事を公開", message)
-            self.assertIn("これは COVER News の要約です。", message)
+            self.assertNotIn("これは COVER News の要約です。", message)
             self.assertIn(article.url, message)
             self.assertTrue(state_store.has_notified(article.article_id))
 
