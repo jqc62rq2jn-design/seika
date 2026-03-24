@@ -159,7 +159,7 @@ python3 scripts/smoke_public_feeds.py
 - `PERSONA_HUMOR_RATE` (default: `0.20`)
 - `PERSONA_ASSERTIVENESS` (default: `0.40`)
 - `PERSONA_QUESTION_RATE` (default: `0.35`)
-- `PERSONA_MAX_SENTENCES` (default: `2`)
+- `PERSONA_MAX_SENTENCES` (default: `3`)
 - `PERSONA_STYLE_NOTES` (default: empty)
 - `PERSONA_STANCE_NOTES` (default: empty)
 - `STARTER_IDLE_START_SECONDS`

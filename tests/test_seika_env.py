@@ -40,7 +40,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertAlmostEqual(config.persona_humor_rate, 0.20)
         self.assertAlmostEqual(config.persona_assertiveness, 0.40)
         self.assertAlmostEqual(config.persona_question_rate, 0.35)
-        self.assertEqual(config.persona_max_sentences, 2)
+        self.assertEqual(config.persona_max_sentences, 3)
         self.assertEqual(config.persona_style_notes, "")
         self.assertEqual(config.persona_stance_notes, "")
         self.assertEqual(config.starter_delay_min_seconds, 10.0)
