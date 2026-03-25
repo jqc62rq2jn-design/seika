@@ -27,6 +27,7 @@ from dictionary_registration import (
 from features.common import format_prompt_chat_transcript
 from features.common import is_low_signal
 from features.common import normalize_text
+from features.common import resolve_referenced_message
 from features.common import send_chat_response
 from features.common import is_reply_to_user_id
 from features.common import prompt_injection_risk_reason
@@ -892,6 +893,30 @@ class JoinFeature:
                 lines.append(f"メモ: {safe_note}")
         return "\n".join(lines)
 
+    def _build_reply_target_context_text(self, referenced_message: discord.Message | None) -> str:
+        if referenced_message is None:
+            return ""
+
+        author_name = self._prompt_safe_model_text(
+            str(
+                getattr(
+                    getattr(referenced_message, "author", None),
+                    "display_name",
+                    "user",
+                )
+                or "user"
+            ),
+            max_chars=80,
+            redaction_text="user",
+        )
+        text = self._prompt_safe_model_text(
+            normalize_text(self.config.join_max_message_chars, referenced_message),
+            max_chars=self.config.join_max_message_chars,
+        )
+        if not text:
+            text = "(本文なし)"
+        return f"発言者: {author_name}\n本文: {text}"
+
     def build_prompt(
         self,
         channel_name: str,
@@ -1054,6 +1079,7 @@ class JoinFeature:
         prompt_text: str,
         intent: str,
         response_mode: ConversationResponseMode,
+        reply_target_context_text: str = "",
         x_status_context_text: str = "",
         tmdb_availability_context_text: str = "",
     ) -> list[dict]:
@@ -1148,6 +1174,20 @@ class JoinFeature:
                 "注意: 上のTMDb情報を優先して読み、配信なしと取得失敗を混同しない。"
                 "不確実なら確認質問または留保表現を使う。\n\n"
             )
+        reply_target_block = ""
+        if reply_target_context_text.strip():
+            safe_reply_target_context = self._prompt_safe_model_text(
+                reply_target_context_text,
+                max_chars=1000,
+            )
+            reply_target_block = (
+                "返信先メッセージ:\n"
+                f"```reply_target\n{safe_reply_target_context}\n```\n"
+                "注意: 返信先メッセージは、今の相手が反応している主題。"
+                "相手の質問や依頼に答える時は、必要に応じてこの返信先の内容を対象として扱う。"
+                "ファクトチェックや意見を求められている場合は、まず返信先の主張を見て返す。"
+                "不確実なら留保する。\n\n"
+            )
         user_prompt = (
             f"チャンネル: {safe_channel_name}\n"
             f"{response_mode_guidance}\n"
@@ -1156,6 +1196,7 @@ class JoinFeature:
             f"{persona_guidance}\n"
             "最近の会話:\n"
             f"{transcript}\n\n"
+            f"{reply_target_block}"
             f"{x_status_block}"
             f"{tmdb_block}"
             f"相手({safe_author_name})からのメンション/返信:\n"
@@ -1180,6 +1221,7 @@ class JoinFeature:
         prompt_text: str,
         intent: str,
         response_mode: ConversationResponseMode,
+        reply_target_context_text: str = "",
         image_inputs: tuple[ConversationImageInput, ...] = (),
         image_notes: tuple[str, ...] = (),
         x_status_context_text: str = "",
@@ -1192,6 +1234,7 @@ class JoinFeature:
             prompt_text=prompt_text,
             intent=intent,
             response_mode=response_mode,
+            reply_target_context_text=reply_target_context_text,
             x_status_context_text=x_status_context_text,
             tmdb_availability_context_text=tmdb_availability_context_text,
         )
@@ -1233,6 +1276,7 @@ class JoinFeature:
         prompt_text: str,
         intent: str,
         response_mode: ConversationResponseMode,
+        reply_target_context_text: str = "",
         image_inputs: tuple[ConversationImageInput, ...] = (),
         image_notes: tuple[str, ...] = (),
         x_status_context_text: str = "",
@@ -1249,6 +1293,7 @@ class JoinFeature:
                 prompt_text=prompt_text,
                 intent=intent,
                 response_mode=response_mode,
+                reply_target_context_text=reply_target_context_text,
                 image_inputs=image_inputs,
                 image_notes=image_notes,
                 x_status_context_text=x_status_context_text,
@@ -1272,6 +1317,7 @@ class JoinFeature:
         prepared_images = PreparedConversationImages()
         prepared_x_status = PreparedXStatusContext()
         prepared_tmdb_availability = PreparedTmdbAvailabilityContext()
+        reply_target_context_text = ""
         try:
             try:
                 prepared_images = await prepare_conversation_images(
@@ -1309,6 +1355,8 @@ class JoinFeature:
                         "TMDbの配信確認をうまく取得できなかったため、配信可否は断定せず本文ベースで返答してください。",
                     ),
                 )
+            referenced_message = await resolve_referenced_message(message)
+            reply_target_context_text = self._build_reply_target_context_text(referenced_message)
 
             normalized_prompt = self._record_direct_reply_trigger(
                 message=message,
@@ -1344,6 +1392,7 @@ class JoinFeature:
             if (
                 not normalized_prompt
                 and not prepared_images.has_context()
+                and not reply_target_context_text.strip()
                 and not prepared_x_status.has_context()
             ):
                 fallback = self._direct_reply_fallback_text(reason="empty", has_prompt=False)
@@ -1482,6 +1531,7 @@ class JoinFeature:
                             prompt_text=normalized_prompt,
                             intent=intent,
                             response_mode=response_mode,
+                            reply_target_context_text=reply_target_context_text,
                             image_inputs=image_inputs,
                             image_notes=image_notes,
                             x_status_context_text=x_status_context_text,
