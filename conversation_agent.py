@@ -28,6 +28,8 @@ class ConversationAgentRequest:
     system_guidance: str
     conversation_transcript: str
     max_reply_chars: int
+    direct_user_input_text: str = ""
+    reply_target_context_text: str = ""
     working_memory_summary: str = ""
     retrieved_memories: tuple[str, ...] = ()
     image_inputs: tuple[ConversationImageInput, ...] = ()
@@ -71,6 +73,17 @@ def render_memory_sections(request: ConversationAgentRequest) -> str:
     working_summary = str(request.working_memory_summary or "").strip()
     if working_summary:
         parts.append("working_memory:\n" + working_summary)
+    return "\n\n".join(parts)
+
+
+def render_direct_reply_sections(request: ConversationAgentRequest) -> str:
+    parts: list[str] = []
+    direct_user_input = str(request.direct_user_input_text or "").strip()
+    if direct_user_input:
+        parts.append("direct_request:\n" + direct_user_input)
+    reply_target = str(request.reply_target_context_text or "").strip()
+    if reply_target:
+        parts.append("reply_target:\n" + reply_target)
     return "\n\n".join(parts)
 
 
