@@ -53,6 +53,21 @@ class MessagePipeline:
                 await self.dm_codex_handler(message)
             return
 
+        channel_id = message.channel.id
+        if (
+            getattr(message, "reference", None) is not None
+            and self.join_feature.has_explicit_mention(message)
+            and in_target_scope(self.config, message)
+            and self._feature_allowed(channel_id, "join")
+            and not self.state.feature_paused.get("join", False)
+        ):
+            handled = await self.join_feature.handle_reference_task_mention(
+                message,
+                prompt_text=self.join_feature.extract_direct_address_prompt(message),
+            )
+            if handled:
+                return
+
         if self.mention_codex_handler is not None:
             handled = await self.mention_codex_handler(message)
             if handled:
@@ -61,7 +76,6 @@ class MessagePipeline:
         if not in_target_scope(self.config, message):
             return
 
-        channel_id = message.channel.id
         self.state.last_human_message_at[channel_id] = message.created_at
         record_human_message_activity(
             state=self.state,

@@ -13,7 +13,7 @@ from codex_request import run_codex_request, validate_codex_prompt
 from sensitive_masking import mask_sensitive_ids
 from codex_exec import reset_saved_thread_id
 from conversation_images import prepare_conversation_images
-from features.common import is_reply_to_user_id
+from features.common import is_reply_to_user_id, resolve_referenced_message
 
 
 @dataclass(frozen=True)
