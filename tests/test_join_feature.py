@@ -798,6 +798,23 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(join_request.thread_key, direct_request.thread_key)
         self.assertEqual(direct_request.purpose, "direct_mention")
 
+    def test_build_reference_task_request_ignores_recent_context_and_memory(self) -> None:
+        request = self.feature.build_reference_task_request(
+            "general",
+            456,
+            author_name="alice",
+            prompt_text="これスペイン語にして",
+            reply_target_context_text="発言者: bob\n本文: 普通のメンションの挙動が先にトリガーされてるだけか？これ",
+        )
+
+        self.assertEqual(request.purpose, "direct_mention")
+        self.assertEqual(request.response_mode, "answer")
+        self.assertIn("reply_target の本文に対して必ず実行する。", request.direct_user_input_text)
+        self.assertIn("reply_target の本文に direct_request を適用する専用ルート", request.system_guidance)
+        self.assertIn("recent_conversation は状況メモ", request.conversation_transcript)
+        self.assertEqual(request.working_memory_summary, "")
+        self.assertEqual(request.retrieved_memories, ())
+
     async def test_handle_direct_mention_reply_sends_generated_reply_and_updates_state(self) -> None:
         channel_id = 456
         message = self._build_message(channel_id=channel_id)
@@ -838,6 +855,72 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             "talk:conversation:guild:123:channel:456",
         )
         self.assertEqual(generate_direct_reply.await_args.kwargs["guild_id"], 123)
+
+    async def test_handle_reference_task_mention_replies_to_reference_and_ignores_recent_context(self) -> None:
+        channel_id = 456
+        self.state.recent_messages[channel_id].extend(
+            [
+                {"author_id": 1, "author_name": "foo", "text": "直近の雑談A"},
+                {"author_id": 2, "author_name": "bar", "text": "直近の雑談B"},
+            ]
+        )
+        message = self._build_message(channel_id=channel_id)
+        message.id = 777
+        message.content = "<@999> これスペイン語にして"
+        referenced_message = SimpleNamespace(
+            id=55,
+            content="普通のメンションの挙動が先にトリガーされてるだけか？これ",
+            attachments=[],
+            author=SimpleNamespace(id=222, display_name="bob"),
+        )
+        message.reference = SimpleNamespace(
+            resolved=referenced_message,
+            message_id=55,
+        )
+
+        handled = await self.feature.handle_reference_task_mention(
+            message,
+            prompt_text="これスペイン語にして",
+        )
+
+        self.assertTrue(handled)
+        self.assertEqual(len(message.channel.send.await_args_list), 1)
+        send_call = message.channel.send.await_args_list[0]
+        self.assertEqual(send_call.args[0], "ok")
+        self.assertIs(send_call.kwargs["reference"], referenced_message)
+        self.assertFalse(send_call.kwargs["mention_author"])
+        request = self.conversation_agent.requests[-1]
+        self.assertIn("これスペイン語にして", request.direct_user_input_text)
+        self.assertIn("reply_target の本文に対して必ず実行する。", request.direct_user_input_text)
+        self.assertIn("発言者: bob", request.reply_target_context_text)
+        self.assertIn(
+            "本文: 普通のメンションの挙動が先にトリガーされてるだけか？これ",
+            request.reply_target_context_text,
+        )
+        self.assertIn("reply_target の本文に direct_request を適用する専用ルート", request.system_guidance)
+        self.assertIn("recent_conversation は状況メモ", request.conversation_transcript)
+        self.assertNotIn("直近の雑談A", request.conversation_transcript)
+        self.assertEqual(request.working_memory_summary, "")
+        self.assertEqual(request.retrieved_memories, ())
+
+    async def test_handle_reference_task_mention_without_resolved_reference_sends_fallback(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.id = 777
+        message.content = "<@999> これどうして"
+        message.reference = SimpleNamespace(resolved=None, message_id=None)
+
+        handled = await self.feature.handle_reference_task_mention(
+            message,
+            prompt_text="これどうして",
+        )
+
+        self.assertTrue(handled)
+        self.assertEqual(len(message.channel.send.await_args_list), 1)
+        send_call = message.channel.send.await_args_list[0]
+        self.assertIn("返信先のメッセージを取得できなかった", send_call.args[0])
+        self.assertIs(send_call.kwargs["reference"], message)
+        self.assertFalse(self.conversation_agent.requests)
 
     async def test_handle_direct_mention_reply_operator_dictionary_registration_short_circuits_generation(self) -> None:
         channel_id = 456

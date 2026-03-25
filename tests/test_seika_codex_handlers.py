@@ -70,7 +70,10 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
                 codex_exec_max_reply_chars=1800,
             ),
             logger=SimpleNamespace(info=Mock(), warning=Mock(), exception=Mock()),
-            join_feature=SimpleNamespace(handle_direct_mention_reply=AsyncMock(return_value=True)),
+            join_feature=SimpleNamespace(
+                handle_direct_mention_reply=AsyncMock(return_value=True),
+                handle_reference_task_mention=AsyncMock(return_value=True),
+            ),
             codex_exec_config=SimpleNamespace(thread_state_path="data/test.json"),
             codex_exec_locks=SimpleNamespace(try_acquire=AsyncMock(), release=AsyncMock()),
             codex_restart_notifier=SimpleNamespace(
@@ -184,6 +187,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(handled)
         deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
+        deps.join_feature.handle_reference_task_mention.assert_not_awaited()
         deps.enqueue_codex_job.assert_not_awaited()
 
     async def test_handle_mention_message_skips_natural_reply_when_guard_disallows_it(self) -> None:
@@ -202,6 +206,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(handled)
         deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
+        deps.join_feature.handle_reference_task_mention.assert_not_awaited()
         deps.enqueue_codex_job.assert_not_awaited()
         message.channel.send.assert_not_awaited()
 
@@ -224,6 +229,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
             message,
             prompt_text="こんにちは",
         )
+        deps.join_feature.handle_reference_task_mention.assert_not_awaited()
         deps.enqueue_codex_job.assert_not_awaited()
 
     async def test_handle_mention_message_operator_path_ignores_natural_reply_guard(self) -> None:
@@ -242,9 +248,10 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(handled)
         deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
+        deps.join_feature.handle_reference_task_mention.assert_not_awaited()
         deps.enqueue_codex_job.assert_awaited_once()
 
-    async def test_handle_mention_message_reply_reference_routes_to_talk_before_operator_path(self) -> None:
+    async def test_handle_mention_message_reply_reference_routes_to_reference_task_before_operator_path(self) -> None:
         handler, deps = self._build_handler(
             enqueue_result=CodexJobEnqueueResult(
                 accepted=True,
@@ -267,13 +274,14 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
         handled = await handler.handle_mention_message(message)  # type: ignore[arg-type]
 
         self.assertTrue(handled)
-        deps.join_feature.handle_direct_mention_reply.assert_awaited_once_with(
+        deps.join_feature.handle_reference_task_mention.assert_awaited_once_with(
             message,
             prompt_text="これを見て",
         )
+        deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
         deps.enqueue_codex_job.assert_not_awaited()
 
-    async def test_handle_mention_message_reply_reference_routes_to_talk_even_without_guard(self) -> None:
+    async def test_handle_mention_message_reply_reference_routes_to_reference_task_even_without_guard(self) -> None:
         handler, deps = self._build_handler(
             enqueue_result=CodexJobEnqueueResult(
                 accepted=True,
@@ -296,13 +304,14 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
         handled = await handler.handle_mention_message(message)  # type: ignore[arg-type]
 
         self.assertTrue(handled)
-        deps.join_feature.handle_direct_mention_reply.assert_awaited_once_with(
+        deps.join_feature.handle_reference_task_mention.assert_awaited_once_with(
             message,
             prompt_text="ファクトチェックして",
         )
+        deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
         deps.enqueue_codex_job.assert_not_awaited()
 
-    async def test_handle_mention_message_accepts_unresolved_reply_to_bot(self) -> None:
+    async def test_handle_mention_message_routes_unresolved_reply_to_reference_task(self) -> None:
         handler, deps = self._build_handler(
             enqueue_result=CodexJobEnqueueResult(
                 accepted=True,
@@ -321,11 +330,11 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
         handled = await handler.handle_mention_message(message)  # type: ignore[arg-type]
 
         self.assertTrue(handled)
-        message.channel.fetch_message.assert_awaited_once_with(55)
-        deps.join_feature.handle_direct_mention_reply.assert_awaited_once_with(
+        deps.join_feature.handle_reference_task_mention.assert_awaited_once_with(
             message,
             prompt_text="これどうしたらいい？",
         )
+        deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
 
     async def test_handle_mention_message_routes_image_only_empty_mention_to_natural_reply(self) -> None:
         handler, deps = self._build_handler(
@@ -348,6 +357,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
             message,
             prompt_text="",
         )
+        deps.join_feature.handle_reference_task_mention.assert_not_awaited()
         deps.enqueue_codex_job.assert_not_awaited()
 
     async def test_handle_mention_message_ignores_non_image_only_attachment(self) -> None:
@@ -368,6 +378,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(handled)
         deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
+        deps.join_feature.handle_reference_task_mention.assert_not_awaited()
 
     async def test_handle_mention_message_routes_image_only_explicit_mention_to_natural_reply(self) -> None:
         handler, deps = self._build_handler(
@@ -397,6 +408,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
             message,
             prompt_text="",
         )
+        deps.join_feature.handle_reference_task_mention.assert_not_awaited()
 
     async def test_handle_mention_message_operator_image_mention_bypasses_worker_queue(self) -> None:
         handler, deps = self._build_handler(
@@ -424,6 +436,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(handled)
         deps.enqueue_codex_job.assert_not_awaited()
         handler._run_direct_request.assert_awaited_once()  # type: ignore[attr-defined]
+        deps.join_feature.handle_reference_task_mention.assert_not_awaited()
         kwargs = handler._run_direct_request.await_args.kwargs  # type: ignore[attr-defined]
         self.assertEqual(kwargs["image_paths"], tuple(str(path) for path in kwargs["image_paths"]))
         self.assertEqual(len(kwargs["image_paths"]), 1)
