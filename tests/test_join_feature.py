@@ -1311,6 +1311,40 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(message.channel.send.await_args_list[1].args, ("二文。",))
         self.assertEqual(message.channel.send.await_args_list[2].args, ("三文。",))
 
+    async def test_handle_direct_mention_reply_to_other_user_references_original_message(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.id = 777
+        message.content = "<@999> これ本当？"
+        referenced_message = SimpleNamespace(
+            id=55,
+            content="Appleが価格改定したらしい",
+            attachments=[],
+            author=SimpleNamespace(id=222, display_name="bob"),
+        )
+        message.reference = SimpleNamespace(
+            resolved=referenced_message,
+            message_id=55,
+        )
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            with patch.object(
+                self.feature,
+                "generate_direct_reply",
+                new=AsyncMock(return_value=("確認したよ。補足するね。", 9)),
+            ):
+                handled = await self.feature.handle_direct_mention_reply(
+                    message,
+                    prompt_text="これ本当？",
+                )
+
+        self.assertTrue(handled)
+        self.assertEqual(len(message.channel.send.await_args_list), 2)
+        send_call = message.channel.send.await_args_list[0]
+        self.assertEqual(send_call.args, ("確認したよ。",))
+        self.assertIs(send_call.kwargs["reference"], referenced_message)
+        self.assertFalse(send_call.kwargs["mention_author"])
+
     async def test_handle_direct_mention_reply_includes_reply_target_images(self) -> None:
         channel_id = 456
         message = self._build_message(channel_id=channel_id)
