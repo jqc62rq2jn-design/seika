@@ -4,19 +4,28 @@ import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 from uuid import uuid4
 
 import discord
 from discord import app_commands
 
+from apple_newsroom_feed import MonitorConfig as AppleNewsroomMonitorConfig
+from cover_feed import MonitorConfig as CoverMonitorConfig
+from coveredge_feed import MonitorConfig as CoveredgeMonitorConfig
 from feed_health import FEED_FEATURES, coerce_feed_health_snapshot
 from features.common import summarize_bot_behavior_metrics
+from openai_release_feed import MonitorConfig as OpenAIReleaseMonitorConfig
 from pixiv_feed import MonitorConfig as PixivMonitorConfig, PIXIV_BASE_URL
 from seika_doctor import generate_doctor_checks
 from seika_runtime_policy import describe_quiet_hours
 from seika_status import FeedStatusEntry, build_behavior_metric_lines, build_status_lines
 from seika_restart_scheduler import schedule_service_restart
 from sensitive_masking import mask_sensitive_ids
+from white_house_feed import MonitorConfig as WhiteHouseMonitorConfig
+from x_feed_config import MonitorConfig as XMonitorConfig
+from youtube_feed import CHANNEL_ID_RE, MonitorConfig as YouTubeMonitorConfig
+from zzz_redemption import MonitorConfig as ZZZRedemptionMonitorConfig
 
 FeatureName = Literal[
     "join",
@@ -50,6 +59,18 @@ PolicyFeatureName = Literal[
     "openai_release_feed",
     "zzz_redemption",
     "codex_output_mode",
+]
+
+LinkFeedName = Literal[
+    "x",
+    "pixiv",
+    "youtube",
+    "cover",
+    "coveredge",
+    "apple_newsroom",
+    "white_house",
+    "openai_release",
+    "zzz",
 ]
 
 
@@ -270,9 +291,13 @@ class SeikaCommandHandlers:
         async def seika_restart(interaction: discord.Interaction) -> None:
             await self.restart(interaction)
 
-        @seika_group.command(name="pixiv", description="pixiv_feedの監視URLを表示")
-        async def seika_pixiv(interaction: discord.Interaction) -> None:
-            await self.pixiv(interaction)
+        @seika_group.command(name="link", description="feedの監視リンクを表示")
+        @app_commands.describe(feed="表示するfeed")
+        async def seika_link(
+            interaction: discord.Interaction,
+            feed: LinkFeedName,
+        ) -> None:
+            await self.link(interaction, feed=feed)
 
         @self.deps.tree.command(name="kintai", description="勤怠を申請（メール送信まで実行）")
         async def kintai(interaction: discord.Interaction) -> None:
@@ -789,34 +814,90 @@ class SeikaCommandHandlers:
             ephemeral=False,
         )
 
-    async def pixiv(self, interaction: discord.Interaction) -> None:
+    async def link(self, interaction: discord.Interaction, *, feed: LinkFeedName) -> None:
         if not await self.deps.ensure_operator(interaction):
             return
 
         await interaction.response.defer(ephemeral=False, thinking=True)
         try:
-            config = PixivMonitorConfig.from_env()
+            feature_name, urls = self._build_feed_links(feed)
         except Exception as exc:
-            self.deps.logger.warning("[command] pixiv config load failed: %s", exc)
+            self.deps.logger.warning("[command] link config load failed feed=%s: %s", feed, exc)
             await interaction.followup.send(
-                f"pixiv_feed の監視URLを読み取れませんでした。詳細: {mask_sensitive_ids(str(exc))}",
+                f"{self._link_feed_feature_name(feed)} の監視リンクを読み取れませんでした。詳細: {mask_sensitive_ids(str(exc))}",
                 ephemeral=False,
             )
             return
 
-        urls = [
-            f"{PIXIV_BASE_URL}/users/{user_id}/artworks"
-            for user_id in config.target_user_ids
-        ]
-        lines = ["pixiv_feed_urls:"] + urls
+        if not urls:
+            await interaction.followup.send(
+                f"{feature_name} の監視リンクはありません。",
+                ephemeral=False,
+            )
+            return
+
+        lines = [f"{feature_name}_urls:"] + urls
         self.deps.record_audit(
             user_id=interaction.user.id,
-            command="/seika pixiv",
+            command="/seika link",
             result="ok",
-            detail=f"count={len(urls)}",
+            detail=f"feed={feed} count={len(urls)}",
         )
         for chunk in self.deps.split_discord_message("\n".join(lines), 1800):
             await interaction.followup.send(chunk, ephemeral=False)
+
+    def _build_feed_links(self, feed: LinkFeedName) -> tuple[str, list[str]]:
+        if feed == "x":
+            config = XMonitorConfig.from_env()
+            return "x_feed", [f"https://x.com/{account}" for account in config.target_accounts]
+        if feed == "pixiv":
+            config = PixivMonitorConfig.from_env()
+            return "pixiv_feed", [
+                f"{PIXIV_BASE_URL}/users/{user_id}/artworks"
+                for user_id in config.target_user_ids
+            ]
+        if feed == "youtube":
+            config = YouTubeMonitorConfig.from_env()
+            return "youtube_feed", [
+                self._build_youtube_channel_url(source)
+                for source in config.target_channels
+            ]
+        if feed == "cover":
+            return "cover_feed", [CoverMonitorConfig.from_env().feed_url]
+        if feed == "coveredge":
+            return "coveredge_feed", [CoveredgeMonitorConfig.from_env().feed_url]
+        if feed == "apple_newsroom":
+            return "apple_newsroom_feed", [AppleNewsroomMonitorConfig.from_env().feed_url]
+        if feed == "white_house":
+            return "white_house_feed", [WhiteHouseMonitorConfig.from_env().feed_url]
+        if feed == "openai_release":
+            return "openai_release_feed", [OpenAIReleaseMonitorConfig.from_env().feed_url]
+        if feed == "zzz":
+            config = ZZZRedemptionMonitorConfig.from_env()
+            return "zzz_redemption", [
+                f"https://x.com/search?q={quote(query, safe='')}&src=typed_query&f=live"
+                for query in config.x_search_queries
+            ]
+        raise ValueError(f"unsupported feed: {feed}")
+
+    def _build_youtube_channel_url(self, source: str) -> str:
+        normalized = source.strip()
+        if CHANNEL_ID_RE.match(normalized):
+            return f"https://www.youtube.com/channel/{normalized}"
+        return normalized
+
+    def _link_feed_feature_name(self, feed: LinkFeedName) -> str:
+        return {
+            "x": "x_feed",
+            "pixiv": "pixiv_feed",
+            "youtube": "youtube_feed",
+            "cover": "cover_feed",
+            "coveredge": "coveredge_feed",
+            "apple_newsroom": "apple_newsroom_feed",
+            "white_house": "white_house_feed",
+            "openai_release": "openai_release_feed",
+            "zzz": "zzz_redemption",
+        }[feed]
 
     def _resolve_policy_channel_id(
         self,
