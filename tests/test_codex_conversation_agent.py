@@ -169,6 +169,44 @@ class CodexConversationAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("同じメッセージの添付画像 / photo.png", kwargs["prompt"])
         self.assertIn("image_read_notes:", kwargs["prompt"])
 
+    async def test_generate_reply_includes_structured_direct_reply_sections(self) -> None:
+        request = ConversationAgentRequest(
+            channel_id=456,
+            thread_key="conversation:456",
+            purpose="direct_mention",
+            response_mode="answer",
+            persona_name="seika-default",
+            system_guidance="依頼内容と対象を分けて読む",
+            conversation_transcript="最近の会話(補助情報):\n```chatlog\n[1] alice: 直近の雑談\n```",
+            max_reply_chars=300,
+            direct_user_input_text="相手(alice)からの依頼: これ本当？",
+            reply_target_context_text="発言者: bob 本文: Appleが価格改定したらしい",
+        )
+
+        with patch(
+            "codex_conversation_agent.run_codex_exec",
+            new=AsyncMock(
+                return_value=CodexExecResult(
+                    run_id="run-direct-structure",
+                    ok=True,
+                    final_message="それはまだ断定できないね",
+                    progress_message_count=0,
+                    progress_agent_message_count=0,
+                    return_code=0,
+                    timed_out=False,
+                )
+            ),
+        ) as run_codex_exec:
+            with patch("codex_conversation_agent.read_saved_thread_id", return_value="thread-direct-structure"):
+                await self.agent.generate_reply(request)
+
+        prompt = run_codex_exec.await_args.kwargs["prompt"]
+        self.assertIn("direct_request:", prompt)
+        self.assertIn("相手(alice)からの依頼: これ本当？", prompt)
+        self.assertIn("reply_target:", prompt)
+        self.assertIn("発言者: bob 本文: Appleが価格改定したらしい", prompt)
+        self.assertIn("recent_conversation:", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()
