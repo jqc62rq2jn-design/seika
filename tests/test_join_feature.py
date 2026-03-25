@@ -1333,6 +1333,58 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.image_inputs[0].source_label, "返信先メッセージの添付画像")
         self.assertEqual(request.image_inputs[0].filename, "reply.png")
 
+    async def test_handle_direct_mention_reply_includes_reply_target_text_context(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.content = "<@999> これ本当？"
+        message.reference = SimpleNamespace(
+            resolved=SimpleNamespace(
+                content="Appleが価格改定したらしい",
+                attachments=[],
+                author=SimpleNamespace(id=222, display_name="bob"),
+            ),
+            message_id=55,
+        )
+
+        handled = await self.feature.handle_direct_mention_reply(
+            message,
+            prompt_text="これ本当？",
+        )
+
+        self.assertTrue(handled)
+        request = self.conversation_agent.requests[-1]
+        self.assertIn("返信先メッセージ", request.conversation_transcript)
+        self.assertIn("発言者: bob", request.conversation_transcript)
+        self.assertIn("本文: Appleが価格改定したらしい", request.conversation_transcript)
+        self.assertEqual(request.response_mode, "answer")
+
+    async def test_handle_direct_mention_reply_empty_prompt_with_reply_target_still_generates(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.content = ""
+        message.reference = SimpleNamespace(
+            resolved=SimpleNamespace(
+                content="この発表どう見る？",
+                attachments=[],
+                author=SimpleNamespace(id=222, display_name="bob"),
+            ),
+            message_id=55,
+        )
+
+        with patch.object(
+            self.feature,
+            "generate_direct_reply",
+            new=AsyncMock(return_value=("返信したよ", 5)),
+        ) as generate_direct_reply:
+            handled = await self.feature.handle_direct_mention_reply(
+                message,
+                prompt_text="",
+            )
+
+        self.assertTrue(handled)
+        generate_direct_reply.assert_awaited_once()
+        message.channel.send.assert_awaited_once_with("返信したよ")
+
     async def test_handle_direct_mention_reply_includes_image_read_failure_note(self) -> None:
         channel_id = 456
         message = self._build_message(channel_id=channel_id)
