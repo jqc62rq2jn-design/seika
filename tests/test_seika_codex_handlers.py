@@ -73,6 +73,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
             join_feature=SimpleNamespace(
                 handle_direct_mention_reply=AsyncMock(return_value=True),
                 handle_reference_task_mention=AsyncMock(return_value=True),
+                is_reference_task_target=Mock(return_value=True),
             ),
             codex_exec_config=SimpleNamespace(thread_state_path="data/test.json"),
             codex_exec_locks=SimpleNamespace(try_acquire=AsyncMock(), release=AsyncMock()),
@@ -335,6 +336,36 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
             prompt_text="これどうしたらいい？",
         )
         deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
+
+    async def test_handle_mention_message_reply_to_bot_uses_normal_direct_reply(self) -> None:
+        handler, deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=True,
+                job_id="job793b",
+                status="queued",
+            ),
+            is_operator=lambda _user_id: False,
+            allow_talk_direct_mention=lambda _message: True,
+        )
+        deps.join_feature.is_reference_task_target.return_value = False
+        message = _FakeMessage(author_id=10, channel_id=20, content="<@9999> それってどういう意味？")
+        message.reference = SimpleNamespace(
+            resolved=SimpleNamespace(
+                id=88,
+                author=SimpleNamespace(id=9999),
+                content="聖華の前の発言",
+            ),
+            message_id=88,
+        )
+
+        handled = await handler.handle_mention_message(message)  # type: ignore[arg-type]
+
+        self.assertTrue(handled)
+        deps.join_feature.handle_reference_task_mention.assert_not_awaited()
+        deps.join_feature.handle_direct_mention_reply.assert_awaited_once_with(
+            message,
+            prompt_text="それってどういう意味？",
+        )
 
     async def test_handle_mention_message_routes_image_only_empty_mention_to_natural_reply(self) -> None:
         handler, deps = self._build_handler(
