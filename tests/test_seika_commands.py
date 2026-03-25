@@ -279,6 +279,24 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
         )
         deps.record_audit.assert_not_called()
 
+    async def test_link_is_available_without_operator_permission(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=999, channel_id=10)
+        object.__setattr__(deps, "ensure_operator", AsyncMock(return_value=False))
+
+        with patch(
+            "seika_commands.PixivMonitorConfig.from_env",
+            return_value=SimpleNamespace(target_user_ids=["11"]),
+        ):
+            await handler.link(interaction, feed="pixiv")
+
+        deps.ensure_operator.assert_not_awaited()
+        interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
+        interaction.followup.send.assert_awaited_once_with(
+            "pixiv_feed_urls:\nhttps://www.pixiv.net/users/11/artworks",
+            ephemeral=False,
+        )
+
     async def test_resume_retries_failed_optional_feed_even_when_not_paused(self) -> None:
         handler, deps = self._build_handler()
         interaction = _FakeInteraction(user_id=1, channel_id=10)
