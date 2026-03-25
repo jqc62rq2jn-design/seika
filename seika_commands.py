@@ -815,9 +815,6 @@ class SeikaCommandHandlers:
         )
 
     async def link(self, interaction: discord.Interaction, *, feed: LinkFeedName) -> None:
-        if not await self.deps.ensure_operator(interaction):
-            return
-
         await interaction.response.defer(ephemeral=False, thinking=True)
         try:
             feature_name, urls = self._build_feed_links(feed)
