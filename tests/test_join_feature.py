@@ -1341,6 +1341,8 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         request = self.conversation_agent.requests[-1]
         self.assertIn("相手", request.direct_user_input_text)
         self.assertIn("これ本当？", request.direct_user_input_text)
+        self.assertIn("この依頼は reply_target の本文に対して実行する。", request.direct_user_input_text)
+        self.assertIn("ファクトチェック", request.direct_user_input_text)
         self.assertIn("発言者: bob", request.reply_target_context_text)
         self.assertIn("本文: Appleが価格改定したらしい", request.reply_target_context_text)
 
@@ -1387,8 +1389,31 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(handled)
         request = self.conversation_agent.requests[-1]
         self.assertIn("これ本当？", request.direct_user_input_text)
+        self.assertIn("reply_target の本文を指す", request.direct_user_input_text)
         self.assertIn("発言者: bob", request.reply_target_context_text)
         self.assertIn("本文: Appleが価格改定したらしい", request.reply_target_context_text)
+
+    async def test_build_direct_reply_request_treats_reference_as_execution_target(self) -> None:
+        request = self.feature.build_direct_reply_request(
+            "general",
+            456,
+            deque(),
+            guild_id=123,
+            author_id=123,
+            author_name="alice",
+            prompt_text="これスペイン語にして",
+            intent="tip",
+            response_mode="answer",
+            reply_target_context_text="発言者: bob\n本文: 普通のメンションの挙動が先にトリガーされてるだけか？これ",
+        )
+
+        self.assertIn("これスペイン語にして", request.direct_user_input_text)
+        self.assertIn("この依頼は reply_target の本文に対して実行する。", request.direct_user_input_text)
+        self.assertIn("翻訳・要約・文体変換・ファクトチェック・意見・添削", request.direct_user_input_text)
+        self.assertIn(
+            "本文: 普通のメンションの挙動が先にトリガーされてるだけか？これ",
+            request.reply_target_context_text,
+        )
 
     async def test_handle_direct_mention_reply_empty_prompt_with_reply_target_still_generates(self) -> None:
         channel_id = 456

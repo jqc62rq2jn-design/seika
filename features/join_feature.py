@@ -1239,9 +1239,20 @@ class JoinFeature:
         x_status_context_text: str = "",
         tmdb_availability_context_text: str = "",
     ) -> ConversationAgentRequest:
+        normalized_prompt_text = prompt_text.strip() or "(本文なしの返信 / 呼びかけ)"
+        direct_request_text = f"相手({author_name})からの依頼: {normalized_prompt_text}"
+        if reply_target_context_text.strip():
+            direct_request_text = (
+                f"{direct_request_text}\n"
+                "実行ルール:\n"
+                "- この依頼は reply_target の本文に対して実行する。\n"
+                "- 依頼文の「これ」「これを」「この文」「上の文」「それ」は reply_target の本文を指す。\n"
+                "- 翻訳・要約・文体変換・ファクトチェック・意見・添削などは、reply_target の本文に対して実行する。\n"
+                "- 返答は、reply_target に依頼を適用した結果をそのまま返す。対象の取り違えについてのメタ説明はしない。"
+            )
         direct_user_input_text = self._prompt_safe_model_text(
-            f"相手({author_name})からの依頼: {prompt_text.strip() or '(本文なしの返信 / 呼びかけ)'}",
-            max_chars=self.config.join_max_message_chars + 80,
+            direct_request_text,
+            max_chars=self.config.join_max_message_chars + 360,
             redaction_text="相手(user)からの依頼: [prompt safety redacted]",
         )
         safe_reply_target_context = ""
