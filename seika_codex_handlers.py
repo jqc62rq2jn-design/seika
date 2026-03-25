@@ -118,6 +118,7 @@ class SeikaCodexHandlers:
         if not getattr(self.deps.config, "direct_mention_enabled", False):
             return False
         prompt = await self._extract_mention_prompt(message)
+        referenced_message = await resolve_referenced_message(message)
         is_operator = self.deps.is_operator(message.author.id)
         if prompt is None:
             if not await self._has_image_only_direct_address(message):
@@ -125,6 +126,22 @@ class SeikaCodexHandlers:
             if is_operator:
                 return False
             prompt = ""
+
+        if referenced_message is not None:
+            self.deps.logger.info(
+                "[mention] reply_reference_natural_reply user_id=%s target_id=%s",
+                message.author.id,
+                getattr(referenced_message, "id", None),
+            )
+            handled = await self.deps.join_feature.handle_direct_mention_reply(
+                message,
+                prompt_text=prompt or "",
+            )
+            if not handled:
+                await message.channel.send(
+                    "ごめん、今ちょっと反応できないかも。また少ししてから話しかけて。"
+                )
+            return True
 
         if not is_operator:
             if (

@@ -931,16 +931,6 @@ class JoinFeature:
             return message
         return referenced_message
 
-    def _build_direct_reply_echo_text(
-        self,
-        *,
-        message: discord.Message,
-        referenced_message: discord.Message,
-    ) -> str:
-        source_text = normalize_text(140, message).strip() or "(本文なし)"
-        target_text = normalize_text(140, referenced_message).strip() or "(本文なし)"
-        return f"リプライ元: {source_text}\nリプライ先: {target_text}"
-
     def _should_focus_referenced_message(
         self,
         referenced_message: discord.Message | None,
@@ -1397,6 +1387,9 @@ class JoinFeature:
                 message=message,
                 referenced_message=referenced_message,
             )
+            delivery_reply_probability = (
+                1.0 if referenced_message is not None else _DIRECT_MENTION_REPLY_PROBABILITY
+            )
 
             normalized_prompt = self._record_direct_reply_trigger(
                 message=message,
@@ -1407,44 +1400,6 @@ class JoinFeature:
             )
             author_id = getattr(getattr(message, "author", None), "id", None)
             author_name = getattr(getattr(message, "author", None), "display_name", "user")
-
-            if self._should_focus_referenced_message(referenced_message):
-                echo_text = self._build_direct_reply_echo_text(
-                    message=message,
-                    referenced_message=referenced_message,
-                )
-                delivery = await send_chat_response(
-                    channel,
-                    echo_text,
-                    max_chars=300,
-                    reply_target=delivery_reply_target,
-                    reply_probability=1.0,
-                    random_func=random.random,
-                    max_messages=1,
-                )
-                delivered_text = delivery.combined_text or sanitize_generated_chat_text(
-                    echo_text,
-                    max_chars=300,
-                )
-                self._mark_bot_message_sent(channel_id, feature_name="join")
-                self._remember_bot_reply(
-                    user_id=author_id,
-                    user_name=author_name,
-                    channel_id=channel_id,
-                    guild_id=guild_id,
-                    scope_key=scope_key,
-                    text=delivered_text,
-                    purpose="direct_mention",
-                    response_mode="answer",
-                    reply_to_message_id=getattr(delivery_reply_target, "id", None),
-                )
-                self.logger.info(
-                    "[mention_reply] echoed_reply_context channel=%s user_id=%s target_id=%s",
-                    channel_id,
-                    author_id,
-                    getattr(referenced_message, "id", None),
-                )
-                return True
 
             if await self._maybe_handle_dictionary_registration(
                 message=message,
@@ -1479,7 +1434,7 @@ class JoinFeature:
                     fallback,
                     max_chars=300,
                     reply_target=delivery_reply_target,
-                    reply_probability=_DIRECT_MENTION_REPLY_PROBABILITY,
+                    reply_probability=delivery_reply_probability,
                     random_func=random.random,
                     max_messages=_MAX_RESPONSE_MESSAGES,
                 )
@@ -1520,7 +1475,7 @@ class JoinFeature:
                     fallback,
                     max_chars=300,
                     reply_target=delivery_reply_target,
-                    reply_probability=_DIRECT_MENTION_REPLY_PROBABILITY,
+                    reply_probability=delivery_reply_probability,
                     random_func=random.random,
                     max_messages=_MAX_RESPONSE_MESSAGES,
                 )
@@ -1556,7 +1511,7 @@ class JoinFeature:
                     fallback,
                     max_chars=300,
                     reply_target=delivery_reply_target,
-                    reply_probability=_DIRECT_MENTION_REPLY_PROBABILITY,
+                    reply_probability=delivery_reply_probability,
                     random_func=random.random,
                     max_messages=_MAX_RESPONSE_MESSAGES,
                 )
@@ -1634,7 +1589,7 @@ class JoinFeature:
                         reply_text,
                         max_chars=300,
                         reply_target=delivery_reply_target,
-                        reply_probability=_DIRECT_MENTION_REPLY_PROBABILITY,
+                        reply_probability=delivery_reply_probability,
                         random_func=random.random,
                         max_messages=_MAX_RESPONSE_MESSAGES,
                         inter_message_delay_seconds=_INTER_MESSAGE_TYPING_SECONDS,
@@ -1678,7 +1633,7 @@ class JoinFeature:
                             fallback,
                             max_chars=300,
                             reply_target=delivery_reply_target,
-                            reply_probability=_DIRECT_MENTION_REPLY_PROBABILITY,
+                            reply_probability=delivery_reply_probability,
                             random_func=random.random,
                             max_messages=_MAX_RESPONSE_MESSAGES,
                             inter_message_delay_seconds=_INTER_MESSAGE_TYPING_SECONDS,
