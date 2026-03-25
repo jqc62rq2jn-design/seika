@@ -22,7 +22,6 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `openai_release_feed`: OpenAI release sitemap の最新URL通知（`seika.py` 起動時に同時起動）
 - `zzz_redemption`: X 検索から ZZZ 交換コード候補を拾い、HoYoVerse の交換ページで自動入力して成功時だけ通知（`seika.py` 起動時に同時起動）
 - `slash commands`: `/seika status|doctor|pause|resume|codex|codex_reset|codex_kill|restart`（運用者ID allowlist 制御）
-- `senryu`: ひらがな/カタカナ中心の 5-7-5 を自動検出し、`詠め` / `詠むな` / `/rank|/detect|/mute|/unmute|/delete` を提供
 - `mention codex`: `@seika <prompt>`（`/seika codex` と同等の実行仕様）
 
 ## Architecture
@@ -31,9 +30,8 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 
 1. `x_link_translation`
 2. `link_translation`
-3. `senryu`
-4. low-signal判定
-5. `talk.join`
+3. low-signal判定
+4. `talk.join`
 
 `talk.starter` は定期ループで別途判定されます。  
 `apple_music_presence` / `x_feed` / `pixiv_feed` / `youtube_feed` / `cover_feed` / `coveredge_feed` / `apple_newsroom_feed` / `white_house_feed` / `openai_release_feed` / `zzz_redemption` は `on_ready` で起動されます。
@@ -55,17 +53,6 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 - `PERSONA_*` と `BOT_MAX_*` 系 env で口調一貫性と話しすぎ抑制を調整できます。
 - `/seika status` には bot behavior summary（`recent_bot_ratio` / `natural_reply_rate`）と `talk` backend / usage scope が出ます。
 
-
-## Senryu
-
-- メッセージ本文から 5-7-5 の川柳を検出すると、`川柳を検知。` に続けて `「上句　中句　下句」` 形式で返信し、履歴へ保存します。
-- `詠め`: 保存済みの句の上の句 / 中の句 / 下の句を組み合わせて新しい川柳を返します。
-- `詠むな`: 最後に検出した句と作者名を表示します。
-- `/rank`: サーバー内の検出回数ランキングを表示します。
-- `/detect on|off|status`: 自分に対する川柳検出の opt-in / opt-out を切り替えます。
-- `/mute` / `/unmute`: 現在チャンネルの検出をミュート / 再開します（チャンネル管理権限または運用者）。親チャンネルをミュートした場合、そのスレッドでも検出を止めます。
-- `/delete [user]`: 自分の最新川柳を削除します。サーバー管理権限または運用者は `user` 指定で他人の最新句も削除できます。
-- 現在の検出は辞書なしの軽量実装です。ひらがな / カタカナ主体の句や 3 行入力に強く、漢字を多く含む文は取りこぼす場合があります。
 
 ## Prompt Safety
 
