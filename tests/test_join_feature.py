@@ -1335,12 +1335,14 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(handled)
         self.assertEqual(len(message.channel.send.await_args_list), 1)
         send_call = message.channel.send.await_args_list[0]
-        self.assertIn("リプライ元:", send_call.args[0])
-        self.assertIn("これ本当？", send_call.args[0])
-        self.assertIn("リプライ先: Appleが価格改定したらしい", send_call.args[0])
+        self.assertEqual(send_call.args[0], "ok")
         self.assertIs(send_call.kwargs["reference"], referenced_message)
         self.assertFalse(send_call.kwargs["mention_author"])
-        self.assertEqual(self.conversation_agent.requests, [])
+        request = self.conversation_agent.requests[-1]
+        self.assertIn("相手", request.direct_user_input_text)
+        self.assertIn("これ本当？", request.direct_user_input_text)
+        self.assertIn("発言者: bob", request.reply_target_context_text)
+        self.assertIn("本文: Appleが価格改定したらしい", request.reply_target_context_text)
 
     async def test_handle_direct_mention_reply_includes_reply_target_images(self) -> None:
         channel_id = 456
@@ -1383,12 +1385,10 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertTrue(handled)
-        self.assertEqual(self.conversation_agent.requests, [])
-        message.channel.send.assert_awaited_once()
-        sent_text = message.channel.send.await_args.args[0]
-        self.assertIn("リプライ元:", sent_text)
-        self.assertIn("これ本当？", sent_text)
-        self.assertIn("リプライ先: Appleが価格改定したらしい", sent_text)
+        request = self.conversation_agent.requests[-1]
+        self.assertIn("これ本当？", request.direct_user_input_text)
+        self.assertIn("発言者: bob", request.reply_target_context_text)
+        self.assertIn("本文: Appleが価格改定したらしい", request.reply_target_context_text)
 
     async def test_handle_direct_mention_reply_empty_prompt_with_reply_target_still_generates(self) -> None:
         channel_id = 456
@@ -1414,11 +1414,10 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertTrue(handled)
-        generate_direct_reply.assert_not_awaited()
-        message.channel.send.assert_awaited_once()
-        sent_text = message.channel.send.await_args.args[0]
-        self.assertIn("リプライ元:", sent_text)
-        self.assertIn("リプライ先: この発表どう見る？", sent_text)
+        generate_direct_reply.assert_awaited_once()
+        kwargs = generate_direct_reply.await_args.kwargs
+        self.assertEqual(kwargs["prompt_text"], "")
+        self.assertIn("本文: この発表どう見る？", kwargs["reply_target_context_text"])
 
     async def test_handle_direct_mention_reply_includes_image_read_failure_note(self) -> None:
         channel_id = 456
