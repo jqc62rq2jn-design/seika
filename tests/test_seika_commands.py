@@ -196,7 +196,7 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             detail="delay=3s token=seika-self-restart-abcd1234",
         )
 
-    async def test_pixiv_returns_monitored_urls(self) -> None:
+    async def test_link_returns_pixiv_monitored_urls(self) -> None:
         handler, deps = self._build_handler()
         interaction = _FakeInteraction(user_id=1, channel_id=10)
 
@@ -204,7 +204,7 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             "seika_commands.PixivMonitorConfig.from_env",
             return_value=SimpleNamespace(target_user_ids=["11", "22"]),
         ):
-            await handler.pixiv(interaction)
+            await handler.link(interaction, feed="pixiv")
 
         interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
         interaction.followup.send.assert_awaited_once_with(
@@ -213,12 +213,56 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
         )
         deps.record_audit.assert_called_once_with(
             user_id=1,
-            command="/seika pixiv",
+            command="/seika link",
             result="ok",
-            detail="count=2",
+            detail="feed=pixiv count=2",
         )
 
-    async def test_pixiv_reports_config_error(self) -> None:
+    async def test_link_returns_x_monitored_urls(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+
+        with patch(
+            "seika_commands.XMonitorConfig.from_env",
+            return_value=SimpleNamespace(target_accounts=["OpenAI", "gkmas_official"]),
+        ):
+            await handler.link(interaction, feed="x")
+
+        interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
+        interaction.followup.send.assert_awaited_once_with(
+            "x_feed_urls:\nhttps://x.com/OpenAI\nhttps://x.com/gkmas_official",
+            ephemeral=False,
+        )
+        deps.record_audit.assert_called_once_with(
+            user_id=1,
+            command="/seika link",
+            result="ok",
+            detail="feed=x count=2",
+        )
+
+    async def test_link_returns_zzz_search_urls(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+
+        with patch(
+            "seika_commands.ZZZRedemptionMonitorConfig.from_env",
+            return_value=SimpleNamespace(x_search_queries=["from:ZenlessWorld code", "ZZZ Redemption Code"]),
+        ):
+            await handler.link(interaction, feed="zzz")
+
+        interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
+        interaction.followup.send.assert_awaited_once_with(
+            "zzz_redemption_urls:\nhttps://x.com/search?q=from%3AZenlessWorld%20code&src=typed_query&f=live\nhttps://x.com/search?q=ZZZ%20Redemption%20Code&src=typed_query&f=live",
+            ephemeral=False,
+        )
+        deps.record_audit.assert_called_once_with(
+            user_id=1,
+            command="/seika link",
+            result="ok",
+            detail="feed=zzz count=2",
+        )
+
+    async def test_link_reports_config_error(self) -> None:
         handler, deps = self._build_handler()
         interaction = _FakeInteraction(user_id=1, channel_id=10)
 
@@ -226,11 +270,11 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             "seika_commands.PixivMonitorConfig.from_env",
             side_effect=ValueError("PIXIV_TARGET_USER_IDS が空です。"),
         ):
-            await handler.pixiv(interaction)
+            await handler.link(interaction, feed="pixiv")
 
         interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
         interaction.followup.send.assert_awaited_once_with(
-            "pixiv_feed の監視URLを読み取れませんでした。詳細: PIXIV_TARGET_USER_IDS が空です。",
+            "pixiv_feed の監視リンクを読み取れませんでした。詳細: PIXIV_TARGET_USER_IDS が空です。",
             ephemeral=False,
         )
         deps.record_audit.assert_not_called()
