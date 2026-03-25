@@ -156,6 +156,28 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             created_at=dt.datetime.now(dt.timezone.utc),
         )
 
+    def test_has_explicit_mention_true_only_when_token_is_in_content(self) -> None:
+        message = self._build_message()
+        message.content = "<@999> これスペイン語に訳して"
+        message.mentions = [SimpleNamespace(id=999)]
+
+        self.assertTrue(self.feature.has_explicit_mention(message))  # type: ignore[arg-type]
+
+    def test_has_explicit_mention_false_for_plain_reply_to_bot(self) -> None:
+        message = self._build_message()
+        message.content = "message_referenceじゃなくてmessage.referenceじゃないの？"
+        message.mentions = [SimpleNamespace(id=999)]
+        message.reference = SimpleNamespace(
+            resolved=SimpleNamespace(
+                author=SimpleNamespace(id=999),
+                content="Discordのリプライは message_reference で繋がってるから、権限と実装があれば bot でも読める。",
+            ),
+            message_id=88,
+        )
+
+        self.assertFalse(self.feature.has_explicit_mention(message))  # type: ignore[arg-type]
+        self.assertTrue(self.feature.is_direct_address(message))  # type: ignore[arg-type]
+
     @staticmethod
     def _build_attachment(
         *,
@@ -234,7 +256,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         plain = self._build_message(channel_id=channel_id)
         mentioned = self._build_message(channel_id=channel_id)
         mentioned.mentions = [SimpleNamespace(id=999)]
-        mentioned.content = "seikaどう思う？"
+        mentioned.content = "<@999> どう思う？"
 
         with patch("features.join_feature.random.random", return_value=0.0):
             plain_decision = self.feature.evaluate_join_decision(plain, channel_id)
@@ -255,7 +277,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         )
         mentioned = self._build_message(channel_id=channel_id)
         mentioned.mentions = [SimpleNamespace(id=999)]
-        mentioned.content = "seika これどう思う？"
+        mentioned.content = "<@999> これどう思う？"
 
         with patch("features.join_feature.random.random", return_value=0.0):
             decision = self.feature.evaluate_join_decision(mentioned, channel_id)
@@ -275,7 +297,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         )
         mentioned = self._build_message(channel_id=channel_id)
         mentioned.mentions = [SimpleNamespace(id=999)]
-        mentioned.content = "これ何が原因？"
+        mentioned.content = "<@999> これ何が原因？"
 
         with patch("features.join_feature.random.random", return_value=0.0):
             decision = self.feature.evaluate_join_decision(mentioned, channel_id)
@@ -324,7 +346,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         )
         mentioned = self._build_message(channel_id=channel_id)
         mentioned.mentions = [SimpleNamespace(id=999)]
-        mentioned.content = "seika これ見て"
+        mentioned.content = "<@999> これ見て"
 
         with patch("features.join_feature.random.random", return_value=0.99):
             decision = self.feature.evaluate_join_decision(mentioned, channel_id)
@@ -387,7 +409,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.state.bot_message_timestamps[channel_id].append(now - dt.timedelta(minutes=10))
         mentioned = self._build_message(channel_id=channel_id)
         mentioned.mentions = [SimpleNamespace(id=999)]
-        mentioned.content = "seika これ見て"
+        mentioned.content = "<@999> これ見て"
 
         decision = self.feature.evaluate_join_decision(mentioned, channel_id)
 
@@ -921,6 +943,30 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("返信先のメッセージを取得できなかった", send_call.args[0])
         self.assertIs(send_call.kwargs["reference"], message)
         self.assertFalse(self.conversation_agent.requests)
+
+    async def test_handle_reference_task_mention_returns_false_for_reply_to_bot(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.id = 777
+        message.content = "<@999> これどうして"
+        message.reference = SimpleNamespace(
+            resolved=SimpleNamespace(
+                id=55,
+                content="前の聖華の発言",
+                attachments=[],
+                author=SimpleNamespace(id=999, display_name="seika"),
+            ),
+            message_id=55,
+        )
+
+        handled = await self.feature.handle_reference_task_mention(
+            message,
+            prompt_text="これどうして",
+        )
+
+        self.assertFalse(handled)
+        self.assertFalse(self.conversation_agent.requests)
+        message.channel.send.assert_not_called()
 
     async def test_handle_direct_mention_reply_operator_dictionary_registration_short_circuits_generation(self) -> None:
         channel_id = 456

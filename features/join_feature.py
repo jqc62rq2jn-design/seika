@@ -137,12 +137,10 @@ class JoinFeature:
         if me is None:
             return False
         my_id = getattr(me, "id", None)
-        for mention in getattr(message, "mentions", []) or []:
-            if mention is me:
-                return True
-            if my_id is not None and getattr(mention, "id", None) == my_id:
-                return True
-        return False
+        if my_id is None:
+            return False
+        content = str(getattr(message, "content", "") or "")
+        return f"<@{my_id}>" in content or f"<@!{my_id}>" in content
 
     def is_direct_address(self, message: discord.Message) -> bool:
         return self._is_mentioned(message)
@@ -959,6 +957,9 @@ class JoinFeature:
         bot_user_id = getattr(getattr(self.discord_client, "user", None), "id", None)
         return referenced_author_id is not None and referenced_author_id != bot_user_id
 
+    def is_reference_task_target(self, referenced_message: discord.Message | None) -> bool:
+        return self._should_focus_referenced_message(referenced_message)
+
     def build_prompt(
         self,
         channel_name: str,
@@ -1587,6 +1588,8 @@ class JoinFeature:
                 )
 
             referenced_message = await resolve_referenced_message(message)
+            if referenced_message is not None and not self.is_reference_task_target(referenced_message):
+                return False
             author_id = getattr(getattr(message, "author", None), "id", None)
             author_name = getattr(getattr(message, "author", None), "display_name", "user")
             normalized_prompt = self._record_direct_reply_trigger(
