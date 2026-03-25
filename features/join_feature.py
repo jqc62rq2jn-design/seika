@@ -119,6 +119,20 @@ class JoinFeature:
         )
 
     def _is_mentioned(self, message: discord.Message) -> bool:
+        if self.has_explicit_mention(message):
+            return True
+        me = getattr(self.discord_client, "user", None)
+        if me is None:
+            return False
+        my_id = getattr(me, "id", None)
+        reference = getattr(message, "reference", None)
+        resolved = getattr(reference, "resolved", None)
+        resolved_author = getattr(resolved, "author", None)
+        if my_id is not None and getattr(resolved_author, "id", None) == my_id:
+            return True
+        return False
+
+    def has_explicit_mention(self, message: discord.Message) -> bool:
         me = getattr(self.discord_client, "user", None)
         if me is None:
             return False
@@ -128,15 +142,19 @@ class JoinFeature:
                 return True
             if my_id is not None and getattr(mention, "id", None) == my_id:
                 return True
-        reference = getattr(message, "reference", None)
-        resolved = getattr(reference, "resolved", None)
-        resolved_author = getattr(resolved, "author", None)
-        if my_id is not None and getattr(resolved_author, "id", None) == my_id:
-            return True
         return False
 
     def is_direct_address(self, message: discord.Message) -> bool:
         return self._is_mentioned(message)
+
+    def extract_direct_address_prompt(self, message: discord.Message) -> str:
+        content = str(getattr(message, "content", "") or "")
+        me = getattr(self.discord_client, "user", None)
+        bot_id = getattr(me, "id", None)
+        if bot_id is not None:
+            for token in (f"<@{bot_id}>", f"<@!{bot_id}>"):
+                content = content.replace(token, " ")
+        return " ".join(content.split())
 
     def _last_context_text(self, context: deque[dict]) -> str:
         for item in reversed(context):
