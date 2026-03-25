@@ -1327,23 +1327,20 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             message_id=55,
         )
 
-        with patch("features.join_feature.random.random", return_value=0.0):
-            with patch.object(
-                self.feature,
-                "generate_direct_reply",
-                new=AsyncMock(return_value=("確認したよ。補足するね。", 9)),
-            ):
-                handled = await self.feature.handle_direct_mention_reply(
-                    message,
-                    prompt_text="これ本当？",
-                )
+        handled = await self.feature.handle_direct_mention_reply(
+            message,
+            prompt_text="これ本当？",
+        )
 
         self.assertTrue(handled)
-        self.assertEqual(len(message.channel.send.await_args_list), 2)
+        self.assertEqual(len(message.channel.send.await_args_list), 1)
         send_call = message.channel.send.await_args_list[0]
-        self.assertEqual(send_call.args, ("確認したよ。",))
+        self.assertIn("リプライ元:", send_call.args[0])
+        self.assertIn("これ本当？", send_call.args[0])
+        self.assertIn("リプライ先: Appleが価格改定したらしい", send_call.args[0])
         self.assertIs(send_call.kwargs["reference"], referenced_message)
         self.assertFalse(send_call.kwargs["mention_author"])
+        self.assertEqual(self.conversation_agent.requests, [])
 
     async def test_handle_direct_mention_reply_includes_reply_target_images(self) -> None:
         channel_id = 456
@@ -1386,13 +1383,12 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertTrue(handled)
-        request = self.conversation_agent.requests[-1]
-        self.assertEqual(request.direct_user_input_text, "相手(alice)からの依頼: これ本当？")
-        self.assertIn("発言者: bob", request.reply_target_context_text)
-        self.assertIn("本文: Appleが価格改定したらしい", request.reply_target_context_text)
-        self.assertIn("最近の会話(補助情報):", request.conversation_transcript)
-        self.assertIn("返信先メッセージがある場合は、それを今回の主題として優先する。", request.system_guidance)
-        self.assertEqual(request.response_mode, "answer")
+        self.assertEqual(self.conversation_agent.requests, [])
+        message.channel.send.assert_awaited_once()
+        sent_text = message.channel.send.await_args.args[0]
+        self.assertIn("リプライ元:", sent_text)
+        self.assertIn("これ本当？", sent_text)
+        self.assertIn("リプライ先: Appleが価格改定したらしい", sent_text)
 
     async def test_handle_direct_mention_reply_empty_prompt_with_reply_target_still_generates(self) -> None:
         channel_id = 456
@@ -1418,8 +1414,11 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertTrue(handled)
-        generate_direct_reply.assert_awaited_once()
-        message.channel.send.assert_awaited_once_with("返信したよ")
+        generate_direct_reply.assert_not_awaited()
+        message.channel.send.assert_awaited_once()
+        sent_text = message.channel.send.await_args.args[0]
+        self.assertIn("リプライ元:", sent_text)
+        self.assertIn("リプライ先: この発表どう見る？", sent_text)
 
     async def test_handle_direct_mention_reply_includes_image_read_failure_note(self) -> None:
         channel_id = 456
