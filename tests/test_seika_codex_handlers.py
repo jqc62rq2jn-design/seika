@@ -36,6 +36,7 @@ class _FakeMessage:
         self.reference = None
         self.attachments = []
         self.reference = None
+        self.id = None
 
 
 class _FakeInteractionResponse:
@@ -242,6 +243,64 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(handled)
         deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
         deps.enqueue_codex_job.assert_awaited_once()
+
+    async def test_handle_mention_message_reply_reference_routes_to_talk_before_operator_path(self) -> None:
+        handler, deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=True,
+                job_id="job792a",
+                status="queued",
+            ),
+            is_operator=lambda _user_id: True,
+            allow_talk_direct_mention=lambda _message: False,
+        )
+        message = _FakeMessage(author_id=10, channel_id=20, content="<@9999> これを見て")
+        message.reference = SimpleNamespace(
+            resolved=SimpleNamespace(
+                id=55,
+                author=SimpleNamespace(id=222),
+                content="元メッセージ",
+            ),
+            message_id=55,
+        )
+
+        handled = await handler.handle_mention_message(message)  # type: ignore[arg-type]
+
+        self.assertTrue(handled)
+        deps.join_feature.handle_direct_mention_reply.assert_awaited_once_with(
+            message,
+            prompt_text="これを見て",
+        )
+        deps.enqueue_codex_job.assert_not_awaited()
+
+    async def test_handle_mention_message_reply_reference_routes_to_talk_even_without_guard(self) -> None:
+        handler, deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=True,
+                job_id="job792b",
+                status="queued",
+            ),
+            is_operator=lambda _user_id: False,
+            allow_talk_direct_mention=lambda _message: False,
+        )
+        message = _FakeMessage(author_id=10, channel_id=20, content="<@9999> ファクトチェックして")
+        message.reference = SimpleNamespace(
+            resolved=SimpleNamespace(
+                id=77,
+                author=SimpleNamespace(id=333),
+                content="これは本当らしい",
+            ),
+            message_id=77,
+        )
+
+        handled = await handler.handle_mention_message(message)  # type: ignore[arg-type]
+
+        self.assertTrue(handled)
+        deps.join_feature.handle_direct_mention_reply.assert_awaited_once_with(
+            message,
+            prompt_text="ファクトチェックして",
+        )
+        deps.enqueue_codex_job.assert_not_awaited()
 
     async def test_handle_mention_message_accepts_unresolved_reply_to_bot(self) -> None:
         handler, deps = self._build_handler(
