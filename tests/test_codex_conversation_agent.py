@@ -205,6 +205,8 @@ class CodexConversationAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("相手(alice)からの依頼: これ本当？", prompt)
         self.assertIn("reply_target:", prompt)
         self.assertIn("発言者: bob 本文: Appleが価格改定したらしい", prompt)
+        self.assertIn("direct_request はその reply_target に対して何をしてほしいかを示す依頼", prompt)
+        self.assertIn("「これ」「これを」「この文」「上の文」「それ」は reply_target の本文を指します", prompt)
         self.assertIn("recent_conversation:", prompt)
 
 
