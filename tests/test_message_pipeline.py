@@ -21,7 +21,6 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.starter_feature = SimpleNamespace(maybe_start=AsyncMock())
         self.x_link_feature = SimpleNamespace(handle_message=AsyncMock())
         self.link_feature = SimpleNamespace(handle_message=AsyncMock())
-        self.senryu_feature = SimpleNamespace(handle_message=AsyncMock(return_value=False))
         self.dm_codex_handler = AsyncMock()
         self.mention_codex_handler = AsyncMock(return_value=False)
         self.talk_memory = SimpleNamespace(record_user_message=Mock())
@@ -32,7 +31,6 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
             starter_feature=self.starter_feature,  # type: ignore[arg-type]
             x_link_translation_feature=self.x_link_feature,  # type: ignore[arg-type]
             link_translation_feature=self.link_feature,  # type: ignore[arg-type]
-            senryu_feature=self.senryu_feature,  # type: ignore[arg-type]
             dm_codex_handler=self.dm_codex_handler,
             mention_codex_handler=self.mention_codex_handler,
             talk_memory=self.talk_memory,  # type: ignore[arg-type]
@@ -71,7 +69,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.mention_codex_handler.assert_not_called()
         self.join_feature.handle_message.assert_not_called()
 
-    async def test_pipeline_ignores_bot_message_before_senryu_and_join(self) -> None:
+    async def test_pipeline_ignores_bot_message_before_join(self) -> None:
         message = self._build_message(content="ふるいけやかわずとびこむみずのおと", bot=True)
 
         await self.pipeline.handle_message(message)
@@ -79,7 +77,6 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.mention_codex_handler.assert_not_called()
         self.x_link_feature.handle_message.assert_not_called()
         self.link_feature.handle_message.assert_not_called()
-        self.senryu_feature.handle_message.assert_not_called()
         self.join_feature.handle_message.assert_not_called()
 
     async def test_pipeline_stops_when_mention_codex_handler_handles_message(self) -> None:
@@ -105,7 +102,6 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         await self.pipeline.handle_message(message)
 
         self.mention_codex_handler.assert_awaited_once_with(message)
-        self.senryu_feature.handle_message.assert_awaited_once_with(message, 456)
         self.join_feature.handle_message.assert_awaited_once_with(message, 456)
 
     async def test_pipeline_routes_message_to_join_when_mention_handler_is_disabled(self) -> None:
@@ -270,14 +266,3 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.x_link_feature.handle_message.assert_awaited_once_with(message, 456)
         self.link_feature.handle_message.assert_not_called()
         self.join_feature.handle_message.assert_awaited_once_with(message, 456)
-
-    async def test_pipeline_stops_when_senryu_feature_handles_message(self) -> None:
-        message = self._build_message(content="ふるいけやかわずとびこむみずのおと")
-        self.x_link_feature.handle_message = AsyncMock(return_value=False)
-        self.link_feature.handle_message = AsyncMock(return_value=False)
-        self.senryu_feature.handle_message = AsyncMock(return_value=True)
-
-        await self.pipeline.handle_message(message)
-
-        self.senryu_feature.handle_message.assert_awaited_once_with(message, 456)
-        self.join_feature.handle_message.assert_not_called()
