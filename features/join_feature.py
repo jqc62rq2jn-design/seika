@@ -931,6 +931,26 @@ class JoinFeature:
             return message
         return referenced_message
 
+    def _build_direct_reply_echo_text(
+        self,
+        *,
+        message: discord.Message,
+        referenced_message: discord.Message,
+    ) -> str:
+        source_text = normalize_text(140, message).strip() or "(本文なし)"
+        target_text = normalize_text(140, referenced_message).strip() or "(本文なし)"
+        return f"リプライ元: {source_text}\nリプライ先: {target_text}"
+
+    def _should_focus_referenced_message(
+        self,
+        referenced_message: discord.Message | None,
+    ) -> bool:
+        if referenced_message is None:
+            return False
+        referenced_author_id = getattr(getattr(referenced_message, "author", None), "id", None)
+        bot_user_id = getattr(getattr(self.discord_client, "user", None), "id", None)
+        return referenced_author_id is not None and referenced_author_id != bot_user_id
+
     def build_prompt(
         self,
         channel_name: str,
@@ -1388,6 +1408,44 @@ class JoinFeature:
             author_id = getattr(getattr(message, "author", None), "id", None)
             author_name = getattr(getattr(message, "author", None), "display_name", "user")
 
+            if self._should_focus_referenced_message(referenced_message):
+                echo_text = self._build_direct_reply_echo_text(
+                    message=message,
+                    referenced_message=referenced_message,
+                )
+                delivery = await send_chat_response(
+                    channel,
+                    echo_text,
+                    max_chars=300,
+                    reply_target=delivery_reply_target,
+                    reply_probability=1.0,
+                    random_func=random.random,
+                    max_messages=1,
+                )
+                delivered_text = delivery.combined_text or sanitize_generated_chat_text(
+                    echo_text,
+                    max_chars=300,
+                )
+                self._mark_bot_message_sent(channel_id, feature_name="join")
+                self._remember_bot_reply(
+                    user_id=author_id,
+                    user_name=author_name,
+                    channel_id=channel_id,
+                    guild_id=guild_id,
+                    scope_key=scope_key,
+                    text=delivered_text,
+                    purpose="direct_mention",
+                    response_mode="answer",
+                    reply_to_message_id=getattr(delivery_reply_target, "id", None),
+                )
+                self.logger.info(
+                    "[mention_reply] echoed_reply_context channel=%s user_id=%s target_id=%s",
+                    channel_id,
+                    author_id,
+                    getattr(referenced_message, "id", None),
+                )
+                return True
+
             if await self._maybe_handle_dictionary_registration(
                 message=message,
                 channel=channel,
@@ -1527,15 +1585,24 @@ class JoinFeature:
 
             async with generation_lock:
                 context = self.state.recent_messages[channel_id]
-                response_mode = self.choose_response_mode(
-                    message,
-                    context,
-                    mention=True,
-                    prompt_text=normalized_prompt,
+                focused_on_referenced_message = self._should_focus_referenced_message(
+                    referenced_message
                 )
+                prompt_context: deque[dict]
+                if focused_on_referenced_message:
+                    prompt_context = deque(maxlen=context.maxlen)
+                    response_mode = "answer"
+                else:
+                    prompt_context = context
+                    response_mode = self.choose_response_mode(
+                        message,
+                        context,
+                        mention=True,
+                        prompt_text=normalized_prompt,
+                    )
                 intent = self.choose_join_intent(
                     message,
-                    context,
+                    prompt_context,
                     mention=True,
                     response_mode=response_mode,
                 )
@@ -1544,7 +1611,7 @@ class JoinFeature:
                         reply_text, used_tokens = await self.generate_direct_reply(
                             getattr(channel, "name", "unknown"),
                             channel_id,
-                            context,
+                            prompt_context,
                             guild_id=guild_id,
                             author_id=author_id,
                             author_name=author_name,
