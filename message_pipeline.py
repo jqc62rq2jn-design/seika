@@ -9,6 +9,7 @@ from features.common import (
     is_low_signal,
     normalize_text,
     record_human_message_activity,
+    resolve_referenced_message,
 )
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
@@ -61,12 +62,14 @@ class MessagePipeline:
             and self._feature_allowed(channel_id, "join")
             and not self.state.feature_paused.get("join", False)
         ):
-            handled = await self.join_feature.handle_reference_task_mention(
-                message,
-                prompt_text=self.join_feature.extract_direct_address_prompt(message),
-            )
-            if handled:
-                return
+            referenced_message = await resolve_referenced_message(message)
+            if self.join_feature.is_reference_task_target(referenced_message):
+                handled = await self.join_feature.handle_reference_task_mention(
+                    message,
+                    prompt_text=self.join_feature.extract_direct_address_prompt(message),
+                )
+                if handled:
+                    return
 
         if self.mention_codex_handler is not None:
             handled = await self.mention_codex_handler(message)

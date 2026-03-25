@@ -120,24 +120,25 @@ class SeikaCodexHandlers:
         has_reference = getattr(message, "reference", None) is not None
         prompt = await self._extract_mention_prompt(message)
         is_operator = self.deps.is_operator(message.author.id)
+        referenced_message = await resolve_referenced_message(message) if has_reference else None
         if has_reference:
-            if prompt is None:
-                prompt = ""
-            self.deps.logger.info(
-                "[mention] reply_reference_task user_id=%s",
-                message.author.id,
-            )
-            handled = await self.deps.join_feature.handle_reference_task_mention(
-                message,
-                prompt_text=prompt or "",
-            )
-            if not handled:
-                await message.channel.send(
-                    "ごめん、返信先をうまく拾えなかった。もう一度そのメッセージにリプライして頼んでくれ。"
+            if self.deps.join_feature.is_reference_task_target(referenced_message):
+                if prompt is None:
+                    prompt = ""
+                self.deps.logger.info(
+                    "[mention] reply_reference_task user_id=%s",
+                    message.author.id,
                 )
-            return True
+                handled = await self.deps.join_feature.handle_reference_task_mention(
+                    message,
+                    prompt_text=prompt or "",
+                )
+                if not handled:
+                    await message.channel.send(
+                        "ごめん、返信先をうまく拾えなかった。もう一度そのメッセージにリプライして頼んでくれ。"
+                    )
+                return True
 
-        referenced_message = await resolve_referenced_message(message)
         if prompt is None:
             if not await self._has_image_only_direct_address(message):
                 return False
