@@ -917,6 +917,20 @@ class JoinFeature:
             text = "(本文なし)"
         return f"発言者: {author_name}\n本文: {text}"
 
+    def _resolve_direct_reply_delivery_target(
+        self,
+        *,
+        message: discord.Message,
+        referenced_message: discord.Message | None,
+    ) -> discord.Message:
+        if referenced_message is None:
+            return message
+        referenced_author_id = getattr(getattr(referenced_message, "author", None), "id", None)
+        bot_user_id = getattr(getattr(self.discord_client, "user", None), "id", None)
+        if referenced_author_id is not None and referenced_author_id == bot_user_id:
+            return message
+        return referenced_message
+
     def build_prompt(
         self,
         channel_name: str,
@@ -1357,6 +1371,10 @@ class JoinFeature:
                 )
             referenced_message = await resolve_referenced_message(message)
             reply_target_context_text = self._build_reply_target_context_text(referenced_message)
+            delivery_reply_target = self._resolve_direct_reply_delivery_target(
+                message=message,
+                referenced_message=referenced_message,
+            )
 
             normalized_prompt = self._record_direct_reply_trigger(
                 message=message,
@@ -1400,7 +1418,7 @@ class JoinFeature:
                     channel,
                     fallback,
                     max_chars=300,
-                    reply_target=message,
+                    reply_target=delivery_reply_target,
                     reply_probability=_DIRECT_MENTION_REPLY_PROBABILITY,
                     random_func=random.random,
                     max_messages=_MAX_RESPONSE_MESSAGES,
@@ -1419,7 +1437,7 @@ class JoinFeature:
                     text=delivered_text,
                     purpose="direct_mention",
                     response_mode="social",
-                    reply_to_message_id=getattr(message, "id", None),
+                    reply_to_message_id=getattr(delivery_reply_target, "id", None),
                 )
                 self.logger.info(
                     "[mention_reply] sent_fallback channel=%s user_id=%s reason=empty",
@@ -1441,7 +1459,7 @@ class JoinFeature:
                     channel,
                     fallback,
                     max_chars=300,
-                    reply_target=message,
+                    reply_target=delivery_reply_target,
                     reply_probability=_DIRECT_MENTION_REPLY_PROBABILITY,
                     random_func=random.random,
                     max_messages=_MAX_RESPONSE_MESSAGES,
@@ -1460,7 +1478,7 @@ class JoinFeature:
                     text=delivered_text,
                     purpose="direct_mention",
                     response_mode="social",
-                    reply_to_message_id=getattr(message, "id", None),
+                    reply_to_message_id=getattr(delivery_reply_target, "id", None),
                 )
                 self.logger.info(
                     "[mention_reply] sent_fallback channel=%s user_id=%s reason=unsafe_prompt risk=%s",
@@ -1477,7 +1495,7 @@ class JoinFeature:
                     channel,
                     fallback,
                     max_chars=300,
-                    reply_target=message,
+                    reply_target=delivery_reply_target,
                     reply_probability=_DIRECT_MENTION_REPLY_PROBABILITY,
                     random_func=random.random,
                     max_messages=_MAX_RESPONSE_MESSAGES,
@@ -1496,7 +1514,7 @@ class JoinFeature:
                     text=delivered_text,
                     purpose="direct_mention",
                     response_mode="social",
-                    reply_to_message_id=getattr(message, "id", None),
+                    reply_to_message_id=getattr(delivery_reply_target, "id", None),
                 )
                 self.logger.info(
                     "[mention_reply] sent_fallback channel=%s user_id=%s reason=generation_lock",
@@ -1546,7 +1564,7 @@ class JoinFeature:
                         channel,
                         reply_text,
                         max_chars=300,
-                        reply_target=message,
+                        reply_target=delivery_reply_target,
                         reply_probability=_DIRECT_MENTION_REPLY_PROBABILITY,
                         random_func=random.random,
                         max_messages=_MAX_RESPONSE_MESSAGES,
@@ -1569,7 +1587,7 @@ class JoinFeature:
                         text=delivered_text,
                         purpose="direct_mention",
                         response_mode=response_mode,
-                        reply_to_message_id=getattr(message, "id", None),
+                        reply_to_message_id=getattr(delivery_reply_target, "id", None),
                     )
                     self.logger.info(
                         "[mention_reply] sent channel=%s user_id=%s mode=%s intent=%s generated=%s used_tokens=%s today=%s",
@@ -1590,7 +1608,7 @@ class JoinFeature:
                             channel,
                             fallback,
                             max_chars=300,
-                            reply_target=message,
+                            reply_target=delivery_reply_target,
                             reply_probability=_DIRECT_MENTION_REPLY_PROBABILITY,
                             random_func=random.random,
                             max_messages=_MAX_RESPONSE_MESSAGES,
@@ -1611,7 +1629,7 @@ class JoinFeature:
                             text=delivered_text,
                             purpose="direct_mention",
                             response_mode="social",
-                            reply_to_message_id=getattr(message, "id", None),
+                            reply_to_message_id=getattr(delivery_reply_target, "id", None),
                         )
                         self.logger.info(
                             "[mention_reply] sent_fallback channel=%s user_id=%s reason=error",
