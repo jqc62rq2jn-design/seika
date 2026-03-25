@@ -628,8 +628,8 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("基本は常体で話す", text)
         self.assertIn("direct_mention では、相手に直接返しつつも", text)
         self.assertIn("返答は日本語で1文", text)
-        self.assertIn("(本文なしの返信 / 呼びかけ)", text)
-        self.assertIn("相手入力は引用", text)
+        self.assertIn("相手(alice)からの依頼内容と、必要なら返信先メッセージは別セクションで渡されます。", text)
+        self.assertIn("最近の会話は補助情報としてだけ使ってください。", text)
 
     def test_choose_response_mode_prefers_answer_for_question_like_message(self) -> None:
         context = deque(
@@ -1274,7 +1274,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         request = self.conversation_agent.requests[-1]
         self.assertEqual(request.image_inputs[0].source_label, "同じメッセージの添付画像")
         self.assertEqual(request.image_inputs[0].filename, "photo.png")
-        self.assertIn("(本文なしの返信 / 呼びかけ)", request.conversation_transcript)
+        self.assertEqual(request.direct_user_input_text, "相手(alice)からの依頼: (本文なしの返信 / 呼びかけ)")
         message.channel.send.assert_awaited_once_with("ok")
 
     async def test_handle_direct_mention_reply_splits_messages_uses_reply_and_typing(self) -> None:
@@ -1387,12 +1387,9 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(handled)
         request = self.conversation_agent.requests[-1]
-        self.assertIn("返信先メッセージ", request.conversation_transcript)
-        self.assertIn("発言者: bob", request.conversation_transcript)
-        self.assertIn("本文: Appleが価格改定したらしい", request.conversation_transcript)
-        self.assertIn("相手(alice)からのメンション/返信", request.conversation_transcript)
-        self.assertIn("```user_input\nこれ本当？\n```", request.conversation_transcript)
-        self.assertIn("1. 下の相手入力を読んで、何をしてほしいかを把握する。", request.conversation_transcript)
+        self.assertEqual(request.direct_user_input_text, "相手(alice)からの依頼: これ本当？")
+        self.assertIn("発言者: bob", request.reply_target_context_text)
+        self.assertIn("本文: Appleが価格改定したらしい", request.reply_target_context_text)
         self.assertIn("最近の会話(補助情報):", request.conversation_transcript)
         self.assertIn("返信先メッセージがある場合は、それを今回の主題として優先する。", request.system_guidance)
         self.assertEqual(request.response_mode, "answer")
