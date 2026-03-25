@@ -437,7 +437,7 @@ python3 -m unittest \
 - `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|cover_feed|coveredge_feed|apple_newsroom_feed|white_house_feed|openai_release_feed|zzz_redemption>`: 指定機能を再開
 - `/seika codex_reset`: このチャンネルの Codex thread 文脈を初期化
 - `/seika restart`: 再起動を遅延予約し、再起動後に `[最終報告]` を通知
-- `/seika pixiv`: `pixiv_feed` が監視している Pixiv URL 一覧を表示
+- `/seika link <x|pixiv|youtube|cover|coveredge|apple_newsroom|white_house|openai_release|zzz>`: 指定した feed が監視しているリンク一覧を表示
 - `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（`agent_message` を都度リアルタイム送信、返信内の機密情報は自動マスク）
 - `@seika <prompt>`: 上記 `/seika codex` と同等の実行仕様で起動（後方互換として `@seika codex <prompt>` も可）
 - `/kintai`: 勤怠申請を実行（メール送信まで実施）
