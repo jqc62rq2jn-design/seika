@@ -11,6 +11,7 @@ from discord import app_commands
 
 from feed_health import FEED_FEATURES, coerce_feed_health_snapshot
 from features.common import summarize_bot_behavior_metrics
+from pixiv_feed import MonitorConfig as PixivMonitorConfig, PIXIV_BASE_URL
 from seika_doctor import generate_doctor_checks
 from seika_runtime_policy import describe_quiet_hours
 from seika_status import FeedStatusEntry, build_behavior_metric_lines, build_status_lines
@@ -268,6 +269,10 @@ class SeikaCommandHandlers:
         @seika_group.command(name="restart", description="seikaを安全に再起動")
         async def seika_restart(interaction: discord.Interaction) -> None:
             await self.restart(interaction)
+
+        @seika_group.command(name="pixiv", description="pixiv_feedの監視URLを表示")
+        async def seika_pixiv(interaction: discord.Interaction) -> None:
+            await self.pixiv(interaction)
 
         @self.deps.tree.command(name="kintai", description="勤怠を申請（メール送信まで実行）")
         async def kintai(interaction: discord.Interaction) -> None:
@@ -783,6 +788,35 @@ class SeikaCommandHandlers:
             ),
             ephemeral=False,
         )
+
+    async def pixiv(self, interaction: discord.Interaction) -> None:
+        if not await self.deps.ensure_operator(interaction):
+            return
+
+        await interaction.response.defer(ephemeral=False, thinking=True)
+        try:
+            config = PixivMonitorConfig.from_env()
+        except Exception as exc:
+            self.deps.logger.warning("[command] pixiv config load failed: %s", exc)
+            await interaction.followup.send(
+                f"pixiv_feed の監視URLを読み取れませんでした。詳細: {mask_sensitive_ids(str(exc))}",
+                ephemeral=False,
+            )
+            return
+
+        urls = [
+            f"{PIXIV_BASE_URL}/users/{user_id}/artworks"
+            for user_id in config.target_user_ids
+        ]
+        lines = ["pixiv_feed_urls:"] + urls
+        self.deps.record_audit(
+            user_id=interaction.user.id,
+            command="/seika pixiv",
+            result="ok",
+            detail=f"count={len(urls)}",
+        )
+        for chunk in self.deps.split_discord_message("\n".join(lines), 1800):
+            await interaction.followup.send(chunk, ephemeral=False)
 
     def _resolve_policy_channel_id(
         self,
