@@ -13,7 +13,7 @@ from codex_request import run_codex_request, validate_codex_prompt
 from sensitive_masking import mask_sensitive_ids
 from codex_exec import reset_saved_thread_id
 from conversation_images import prepare_conversation_images
-from features.common import is_reply_to_user_id, resolve_referenced_message
+from features.common import is_reply_to_user_id
 
 
 @dataclass(frozen=True)
@@ -117,31 +117,33 @@ class SeikaCodexHandlers:
     async def handle_mention_message(self, message: discord.Message) -> bool:
         if not getattr(self.deps.config, "direct_mention_enabled", False):
             return False
+        has_reference = getattr(message, "reference", None) is not None
         prompt = await self._extract_mention_prompt(message)
-        referenced_message = await resolve_referenced_message(message)
         is_operator = self.deps.is_operator(message.author.id)
+        if has_reference:
+            if prompt is None:
+                prompt = ""
+            self.deps.logger.info(
+                "[mention] reply_reference_task user_id=%s",
+                message.author.id,
+            )
+            handled = await self.deps.join_feature.handle_reference_task_mention(
+                message,
+                prompt_text=prompt or "",
+            )
+            if not handled:
+                await message.channel.send(
+                    "ごめん、返信先をうまく拾えなかった。もう一度そのメッセージにリプライして頼んでくれ。"
+                )
+            return True
+
+        referenced_message = await resolve_referenced_message(message)
         if prompt is None:
             if not await self._has_image_only_direct_address(message):
                 return False
             if is_operator:
                 return False
             prompt = ""
-
-        if referenced_message is not None:
-            self.deps.logger.info(
-                "[mention] reply_reference_natural_reply user_id=%s target_id=%s",
-                message.author.id,
-                getattr(referenced_message, "id", None),
-            )
-            handled = await self.deps.join_feature.handle_direct_mention_reply(
-                message,
-                prompt_text=prompt or "",
-            )
-            if not handled:
-                await message.channel.send(
-                    "ごめん、今ちょっと反応できないかも。また少ししてから話しかけて。"
-                )
-            return True
 
         if not is_operator:
             if (
