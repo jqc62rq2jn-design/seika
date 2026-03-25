@@ -1390,6 +1390,11 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("返信先メッセージ", request.conversation_transcript)
         self.assertIn("発言者: bob", request.conversation_transcript)
         self.assertIn("本文: Appleが価格改定したらしい", request.conversation_transcript)
+        self.assertIn("相手(alice)からのメンション/返信", request.conversation_transcript)
+        self.assertIn("```user_input\nこれ本当？\n```", request.conversation_transcript)
+        self.assertIn("1. 下の相手入力を読んで、何をしてほしいかを把握する。", request.conversation_transcript)
+        self.assertIn("最近の会話(補助情報):", request.conversation_transcript)
+        self.assertIn("返信先メッセージがある場合は、それを今回の主題として優先する。", request.system_guidance)
         self.assertEqual(request.response_mode, "answer")
 
     async def test_handle_direct_mention_reply_empty_prompt_with_reply_target_still_generates(self) -> None:
