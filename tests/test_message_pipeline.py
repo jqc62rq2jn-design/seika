@@ -19,6 +19,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
             handle_reference_task_mention=AsyncMock(return_value=True),
             extract_direct_address_prompt=Mock(return_value="依頼"),
             has_explicit_mention=Mock(return_value=False),
+            is_reference_task_target=Mock(return_value=False),
             is_direct_address=Mock(return_value=False),
         )
         self.starter_feature = SimpleNamespace(maybe_start=AsyncMock())
@@ -106,6 +107,7 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         )
         message.mentions = [SimpleNamespace(id=999)]
         self.join_feature.has_explicit_mention.return_value = True
+        self.join_feature.is_reference_task_target.return_value = True
         self.join_feature.extract_direct_address_prompt.return_value = "これスペイン語に訳して"
         self.mention_codex_handler = AsyncMock(return_value=True)
         self.pipeline.mention_codex_handler = self.mention_codex_handler
@@ -121,6 +123,29 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.mention_codex_handler.assert_not_called()
         self.join_feature.handle_message.assert_not_called()
         self.link_feature.handle_message.assert_not_called()
+
+    async def test_pipeline_keeps_plain_talk_for_reply_mention_to_bot(self) -> None:
+        message = self._build_message(content="<@999> それってどういう意味？")
+        message.reference = SimpleNamespace(
+            resolved=SimpleNamespace(
+                author=SimpleNamespace(id=999, display_name="seika"),
+                content="前の聖華の発言",
+            ),
+            message_id=777,
+        )
+        message.mentions = [SimpleNamespace(id=999)]
+        self.join_feature.has_explicit_mention.return_value = True
+        self.join_feature.is_reference_task_target.return_value = False
+        self.mention_codex_handler = AsyncMock(return_value=False)
+        self.pipeline.mention_codex_handler = self.mention_codex_handler
+        self.x_link_feature.handle_message = AsyncMock(return_value=False)
+        self.link_feature.handle_message = AsyncMock(return_value=False)
+
+        await self.pipeline.handle_message(message)
+
+        self.join_feature.handle_reference_task_mention.assert_not_called()
+        self.mention_codex_handler.assert_awaited_once_with(message)
+        self.join_feature.handle_message.assert_awaited_once_with(message, 456)
 
     async def test_pipeline_continues_when_mention_codex_handler_does_not_handle(self) -> None:
         message = self._build_message(content="今日はいい天気ですね")
