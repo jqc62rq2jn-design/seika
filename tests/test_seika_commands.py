@@ -196,6 +196,45 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             detail="delay=3s token=seika-self-restart-abcd1234",
         )
 
+    async def test_pixiv_returns_monitored_urls(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+
+        with patch(
+            "seika_commands.PixivMonitorConfig.from_env",
+            return_value=SimpleNamespace(target_user_ids=["11", "22"]),
+        ):
+            await handler.pixiv(interaction)
+
+        interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
+        interaction.followup.send.assert_awaited_once_with(
+            "pixiv_feed_urls:\nhttps://www.pixiv.net/users/11/artworks\nhttps://www.pixiv.net/users/22/artworks",
+            ephemeral=False,
+        )
+        deps.record_audit.assert_called_once_with(
+            user_id=1,
+            command="/seika pixiv",
+            result="ok",
+            detail="count=2",
+        )
+
+    async def test_pixiv_reports_config_error(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+
+        with patch(
+            "seika_commands.PixivMonitorConfig.from_env",
+            side_effect=ValueError("PIXIV_TARGET_USER_IDS が空です。"),
+        ):
+            await handler.pixiv(interaction)
+
+        interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
+        interaction.followup.send.assert_awaited_once_with(
+            "pixiv_feed の監視URLを読み取れませんでした。詳細: PIXIV_TARGET_USER_IDS が空です。",
+            ephemeral=False,
+        )
+        deps.record_audit.assert_not_called()
+
     async def test_resume_retries_failed_optional_feed_even_when_not_paused(self) -> None:
         handler, deps = self._build_handler()
         interaction = _FakeInteraction(user_id=1, channel_id=10)
