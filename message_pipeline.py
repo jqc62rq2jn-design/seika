@@ -12,7 +12,6 @@ from features.common import (
 )
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
-from senryu_feature import SenryuFeature
 from features.starter_feature import StarterFeature
 from features.x_link_translation_feature import XLinkTranslationFeature
 from seika_env import SeikaConfig
@@ -30,7 +29,6 @@ class MessagePipeline:
         starter_feature: StarterFeature,
         x_link_translation_feature: XLinkTranslationFeature,
         link_translation_feature: LinkTranslationFeature,
-        senryu_feature: SenryuFeature | None = None,
         dm_codex_handler: Callable[[discord.Message], Awaitable[None]] | None = None,
         mention_codex_handler: Callable[[discord.Message], Awaitable[bool]] | None = None,
         feature_policy_resolver: Callable[[int, str], bool] | None = None,
@@ -42,7 +40,6 @@ class MessagePipeline:
         self.starter_feature = starter_feature
         self.x_link_translation_feature = x_link_translation_feature
         self.link_translation_feature = link_translation_feature
-        self.senryu_feature = senryu_feature
         self.dm_codex_handler = dm_codex_handler
         self.mention_codex_handler = mention_codex_handler
         self.feature_policy_resolver = feature_policy_resolver
@@ -77,10 +74,6 @@ class MessagePipeline:
         handled = False
         if self._feature_allowed(channel_id, "link_translation"):
             handled = await self.link_translation_feature.handle_message(message, channel_id) or handled
-        if handled:
-            return
-        if self.senryu_feature is not None:
-            handled = await self.senryu_feature.handle_message(message, channel_id) or handled
         if handled:
             return
 
