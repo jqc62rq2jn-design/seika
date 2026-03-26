@@ -38,7 +38,17 @@ def compute_year_progress_snapshot(now: datetime) -> YearProgressSnapshot:
 
 
 def build_year_progress_message(snapshot: YearProgressSnapshot) -> str:
-    return f"{snapshot.year}年はもう{snapshot.milestone_percent}%終わったのだなも。"
+    if snapshot.milestone_percent >= 100:
+        return f"{snapshot.year}年は終わったな。ここまで来ると少し感慨がある。"
+
+    templates = (
+        "{year}年ももう{percent}%だ。思ったより早いな。",
+        "{year}年はもう{percent}%まで来た。油断しているとすぐ次だぞ。",
+        "気づけば{year}年も{percent}%だ。悪くない速さだな。",
+        "{year}年の{percent}%が過ぎた。ぼんやりしていると置いていかれるな。",
+    )
+    template = templates[(snapshot.milestone_percent // 5) % len(templates)]
+    return template.format(year=snapshot.year, percent=snapshot.milestone_percent)
 
 
 def compute_next_aligned_check_time(now: datetime, interval_seconds: int) -> datetime:
