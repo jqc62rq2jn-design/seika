@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from year_progress_service import (
     YearProgressService,
+    YearProgressSnapshot,
     build_year_progress_message,
     compute_next_aligned_check_time,
     compute_year_progress_snapshot,
@@ -59,7 +60,7 @@ class YearProgressServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot.year, 2026)
         self.assertEqual(snapshot.milestone_percent, 10)
 
-    def test_build_year_progress_message_uses_da_namo_style(self) -> None:
+    def test_build_year_progress_message_uses_seika_style(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         snapshot = compute_year_progress_snapshot(
             dt.datetime(2026, 3, 1, 12, 0, tzinfo=tz)
@@ -67,8 +68,18 @@ class YearProgressServiceTests(unittest.IsolatedAsyncioTestCase):
 
         message = build_year_progress_message(snapshot)
 
-        self.assertTrue(message.endswith("だなも。"))
-        self.assertIn("2026年", message)
+        self.assertEqual(message, "2026年の15%が過ぎた。ぼんやりしていると置いていかれるな。")
+
+    def test_build_year_progress_message_handles_year_end(self) -> None:
+        snapshot = YearProgressSnapshot(
+            year=2026,
+            progress_ratio=1.0,
+            milestone_percent=100,
+        )
+
+        message = build_year_progress_message(snapshot)
+
+        self.assertEqual(message, "2026年は終わったな。ここまで来ると少し感慨がある。")
 
     def test_compute_next_aligned_check_time_aligns_to_top_of_hour(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
@@ -120,8 +131,8 @@ class YearProgressServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             channel.messages,
             [
-                "2026年はもう10%終わったのだなも。",
-                "2026年はもう15%終わったのだなも。",
+                "気づけば2026年も10%だ。悪くない速さだな。",
+                "2026年の15%が過ぎた。ぼんやりしていると置いていかれるな。",
             ],
         )
 
@@ -152,8 +163,8 @@ class YearProgressServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(sent_first)
         self.assertTrue(sent_second)
-        self.assertEqual(healthy_channel.messages, ["2026年はもう10%終わったのだなも。"])
-        self.assertEqual(flaky_channel.messages, ["2026年はもう10%終わったのだなも。"])
+        self.assertEqual(healthy_channel.messages, ["気づけば2026年も10%だ。悪くない速さだな。"])
+        self.assertEqual(flaky_channel.messages, ["気づけば2026年も10%だ。悪くない速さだな。"])
         self.assertEqual(saved["sent_channel_ids"], [123, 456])
 
     async def test_check_and_notify_backs_up_corrupt_state_and_suppresses_duplicate_send(self) -> None:
