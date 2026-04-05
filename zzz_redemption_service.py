@@ -43,62 +43,68 @@ class ZZZRedemptionService:
         self.last_error = ""
         self.last_error_at: dt.datetime | None = None
         self._health_targets: tuple[str, ...] = ()
+        self._lifecycle_lock = asyncio.Lock()
 
     async def start(self) -> None:
-        if not self.enabled:
-            self.logger.info("[zzz_redemption] disabled by ZZZ_REDEMPTION_ENABLED=0")
-            return
-        if self.started:
-            return
+        async with self._lifecycle_lock:
+            if not self.enabled:
+                self.logger.info("[zzz_redemption] disabled by ZZZ_REDEMPTION_ENABLED=0")
+                return
+            if self.started:
+                return
 
-        try:
-            config = MonitorConfig.from_env()
-            self._health_targets = tuple(getattr(config, "x_search_queries", ()) or ())
-            self.monitor_lock = ZZZRedemptionMonitorLock(config.lock_path)
-            self.monitor_lock.acquire()
-            self.state_store = JsonStateStore(config.state_path)
-            self.playwright_manager = async_playwright()
-            playwright = await self.playwright_manager.__aenter__()
-            self.browser_context = await create_browser_context(playwright, config)
-            x_scraper = XScraper(
-                self.browser_context,
-                config.navigation_timeout_ms,
-                login_username=config.x_login_username,
-                login_password=config.x_login_password,
-                login_email=config.x_login_email,
-            )
-            source = XSearchCodeSource(x_scraper, config)
-            redeemer = HoyoverseRedeemer(
-                self.browser_context,
-                config.navigation_timeout_ms,
-                login_email=config.login_email,
-                login_password=config.login_password,
-            )
-            self.monitor = ZZZRedemptionMonitor(
-                self.discord_client,
-                config,
-                source,
-                redeemer,
-                self.state_store,
-                notify_allowed_resolver=self.notify_allowed_resolver,
-            )
-            await self.monitor.start_once()
-            self.started = True
-            self.last_error = ""
-            self.last_error_at = None
-            self.logger.info(
-                "[zzz_redemption] monitor started queries=%s interval=%ss",
-                ",".join(getattr(config, "x_search_queries", ()) or ()),
-                config.interval_seconds,
-            )
-        except (Exception, SystemExit) as exc:
-            self.last_error = f"{type(exc).__name__}: {exc}"
-            self.last_error_at = dt.datetime.now(dt.timezone.utc)
-            self.logger.exception("[zzz_redemption] failed to start")
-            await self.stop()
-            raise
+            try:
+                config = MonitorConfig.from_env()
+                self._health_targets = tuple(getattr(config, "x_search_queries", ()) or ())
+                self.monitor_lock = ZZZRedemptionMonitorLock(config.lock_path)
+                self.monitor_lock.acquire()
+                self.state_store = JsonStateStore(config.state_path)
+                self.playwright_manager = async_playwright()
+                playwright = await self.playwright_manager.__aenter__()
+                self.browser_context = await create_browser_context(playwright, config)
+                x_scraper = XScraper(
+                    self.browser_context,
+                    config.navigation_timeout_ms,
+                    login_username=config.x_login_username,
+                    login_password=config.x_login_password,
+                    login_email=config.x_login_email,
+                )
+                source = XSearchCodeSource(x_scraper, config)
+                redeemer = HoyoverseRedeemer(
+                    self.browser_context,
+                    config.navigation_timeout_ms,
+                    login_email=config.login_email,
+                    login_password=config.login_password,
+                )
+                self.monitor = ZZZRedemptionMonitor(
+                    self.discord_client,
+                    config,
+                    source,
+                    redeemer,
+                    self.state_store,
+                    notify_allowed_resolver=self.notify_allowed_resolver,
+                )
+                await self.monitor.start_once()
+                self.started = True
+                self.last_error = ""
+                self.last_error_at = None
+                self.logger.info(
+                    "[zzz_redemption] monitor started queries=%s interval=%ss",
+                    ",".join(getattr(config, "x_search_queries", ()) or ()),
+                    config.interval_seconds,
+                )
+            except (Exception, SystemExit) as exc:
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                self.last_error_at = dt.datetime.now(dt.timezone.utc)
+                self.logger.exception("[zzz_redemption] failed to start")
+                await self._stop_locked()
+                raise
 
     async def stop(self) -> None:
+        async with self._lifecycle_lock:
+            await self._stop_locked()
+
+    async def _stop_locked(self) -> None:
         monitor = self.monitor
         self.monitor = None
         if monitor is not None:
