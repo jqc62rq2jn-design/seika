@@ -119,6 +119,37 @@ python3 scripts/smoke_public_feeds.py
 
 対象は `cover_feed` / `coveredge_feed` / `apple_newsroom_feed` / `white_house_feed` / `openai_release_feed` / `youtube_feed` です。失敗時は upstream の markup / XML / challenge 応答 drift を疑ってください。
 
+## Standalone Tools
+
+### Steam フレンドのプレイ時間記録
+
+`seika` 本体とは別に、Steam Web API の `GetOwnedGames` を定期取得して
+友人の所持ゲームプレイ時間を保存する単体 CLI を用意しています。
+
+- 実行スクリプト: [record_steam_friend_playtime.py](/Users/tamakuwa/seika/scripts/record_steam_friend_playtime.py)
+- 本体モジュール: [steam_playtime_tracker.py](/Users/tamakuwa/seika/steam_playtime_tracker.py)
+- API キー: `STEAM_WEB_API_KEY` または `--api-key`
+- 前提: 対象アカウントの `game details` が自分から見えること
+
+```bash
+python3 scripts/record_steam_friend_playtime.py 76561198000000000
+```
+
+無料ゲームも含める場合:
+
+```bash
+python3 scripts/record_steam_friend_playtime.py \
+  --include-played-free-games \
+  76561198000000000
+```
+
+保存先は既定で `data/steam_friend_playtime/<steam_id>/` です。
+
+- `snapshots/<timestamp>.json`: 取得時点の完全スナップショット
+- `latest.json`: 最新スナップショット
+- `latest.csv`: 最新一覧
+- `history.csv`: 取得時点ごとの累積プレイ時間履歴
+
 ## Required Env Vars
 
 - `JOIN_TOKEN` または `TOKEN`
