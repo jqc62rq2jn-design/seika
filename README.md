@@ -149,6 +149,39 @@ python3 scripts/record_steam_friend_playtime.py \
 - `latest.json`: 最新スナップショット
 - `latest.csv`: 最新一覧
 - `history.csv`: 取得時点ごとの累積プレイ時間履歴
+- `latest_delta.csv`: 前回取得との差分
+- `daily_totals.csv`: 日ごとのプレイ時間差分合計
+- `summary.json`: 記録開始以降の累計、1日平均、月平均
+
+#### 毎日自動記録（macOS launchd / 常駐 daemon）
+
+次の installer で、**Mac 起動時に常駐 daemon を立ち上げ、毎日定時にだけ記録する**
+launch agent を入れられます。  
+起動した瞬間に毎回記録するわけではありません。
+
+- installer: [install_steam_friend_playtime_launch_agent.py](/Users/tamakuwa/seika/scripts/install_steam_friend_playtime_launch_agent.py)
+- daemon: [run_steam_playtime_tracker_daemon.py](/Users/tamakuwa/seika/scripts/run_steam_playtime_tracker_daemon.py)
+- one-shot runner: [run_steam_friend_playtime_daily.py](/Users/tamakuwa/seika/scripts/run_steam_friend_playtime_daily.py)
+
+必要な設定:
+
+- `STEAM_PLAYTIME_TRACKER_STEAM_IDS` または installer の `--steam-ids`
+- `STEAM_PLAYTIME_TRACKER_TIMEZONE` (default: `Asia/Tokyo`)
+- `STEAM_PLAYTIME_TRACKER_DAILY_HOUR` (default: `3`)
+- `STEAM_PLAYTIME_TRACKER_DAILY_MINUTE` (default: `0`)
+- `STEAM_WEB_API_KEY` は daemon 実行時に `.env` または環境変数から読みます
+
+例:
+
+```bash
+python3 scripts/install_steam_friend_playtime_launch_agent.py \
+  --steam-ids 76561198000000000 \
+  --daily-hour 3 \
+  --daily-minute 0
+```
+
+installer 実行後は、設定が `data/steam_friend_playtime/daemon_config.json` に保存され、
+daemon はその設定を読みながらバックグラウンドで待機します。
 
 ## Required Env Vars
 

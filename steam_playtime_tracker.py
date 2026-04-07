@@ -5,6 +5,7 @@ import csv
 import datetime as dt
 import json
 import os
+from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -12,10 +13,18 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # pragma: no cover
+    ZoneInfo = None  # type: ignore[assignment]
+
 
 STEAM_WEB_API_BASE_URL = "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/"
 DEFAULT_OUTPUT_DIR = Path("data/steam_friend_playtime")
 DEFAULT_TIMEOUT_SECONDS = 30.0
+DEFAULT_TIMEZONE = "Asia/Tokyo"
+DEFAULT_DAEMON_CONFIG_PATH = DEFAULT_OUTPUT_DIR / "daemon_config.json"
+MONTH_LENGTH_DAYS = 30.4375
 
 
 class SteamPlaytimeTrackerError(RuntimeError):
@@ -64,6 +73,112 @@ class PlaytimeSnapshot:
             "games": [asdict(game) for game in self.games],
         }
 
+    @classmethod
+    def from_json_dict(cls, payload: dict[str, Any]) -> "PlaytimeSnapshot":
+        games_payload = payload.get("games")
+        if not isinstance(games_payload, list):
+            raise SteamPlaytimeTrackerError("snapshot の games が不正です。")
+        games = [
+            OwnedGamePlaytime(
+                appid=int(game["appid"]),
+                name=str(game.get("name", "")),
+                playtime_forever=int(game.get("playtime_forever", 0)),
+                playtime_windows_forever=int(game.get("playtime_windows_forever", 0)),
+                playtime_mac_forever=int(game.get("playtime_mac_forever", 0)),
+                playtime_linux_forever=int(game.get("playtime_linux_forever", 0)),
+                img_icon_url=str(game.get("img_icon_url", "")),
+                has_community_visible_stats=_coerce_optional_bool(game.get("has_community_visible_stats")),
+            )
+            for game in games_payload
+        ]
+        return cls(
+            steam_id=str(payload["steam_id"]),
+            captured_at=str(payload["captured_at"]),
+            game_count=int(payload.get("game_count", len(games))),
+            include_played_free_games=bool(payload.get("include_played_free_games", False)),
+            games=games,
+        )
+
+
+@dataclass(frozen=True)
+class GamePlaytimeDelta:
+    appid: int
+    name: str
+    previous_minutes: int
+    current_minutes: int
+    delta_minutes: int
+
+
+@dataclass(frozen=True)
+class DailyPlaytimeTotal:
+    date: str
+    delta_minutes: int
+    delta_hours: float
+
+
+@dataclass(frozen=True)
+class TrackingSummary:
+    steam_id: str
+    timezone: str
+    first_captured_at: str
+    latest_captured_at: str
+    elapsed_days: int
+    elapsed_months: float
+    cumulative_minutes: int
+    cumulative_hours: float
+    average_daily_minutes: float
+    average_daily_hours: float
+    average_monthly_minutes: float
+    average_monthly_hours: float
+    latest_total_minutes: int
+    latest_total_hours: float
+
+    def to_json_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class DerivedReports:
+    latest_delta: list[GamePlaytimeDelta]
+    daily_totals: list[DailyPlaytimeTotal]
+    summary: TrackingSummary | None
+
+
+@dataclass(frozen=True)
+class SteamPlaytimeDaemonConfig:
+    steam_ids: list[str]
+    output_dir: str
+    timezone: str
+    daily_hour: int
+    daily_minute: int
+    include_played_free_games: bool = False
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
+
+    def to_json_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_json_dict(cls, payload: dict[str, Any]) -> "SteamPlaytimeDaemonConfig":
+        steam_ids_payload = payload.get("steam_ids")
+        if not isinstance(steam_ids_payload, list):
+            raise SteamPlaytimeTrackerError("daemon_config の steam_ids が不正です。")
+        steam_ids = [normalize_steam_id(str(item)) for item in steam_ids_payload]
+        daily_hour = int(payload.get("daily_hour", 3))
+        daily_minute = int(payload.get("daily_minute", 0))
+        if not (0 <= daily_hour <= 23):
+            raise SteamPlaytimeTrackerError("daemon_config の daily_hour は 0-23 の範囲で指定してください。")
+        if not (0 <= daily_minute <= 59):
+            raise SteamPlaytimeTrackerError("daemon_config の daily_minute は 0-59 の範囲で指定してください。")
+        return cls(
+            steam_ids=steam_ids,
+            output_dir=str(payload.get("output_dir", DEFAULT_OUTPUT_DIR)),
+            timezone=str(payload.get("timezone", DEFAULT_TIMEZONE)),
+            daily_hour=daily_hour,
+            daily_minute=daily_minute,
+            include_played_free_games=bool(payload.get("include_played_free_games", False)),
+            timeout_seconds=float(payload.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)),
+        )
+
 
 def _coerce_optional_bool(value: Any) -> bool | None:
     if value is None:
@@ -76,6 +191,24 @@ def normalize_steam_id(steam_id: str) -> str:
     if not normalized or not normalized.isdigit():
         raise SteamPlaytimeTrackerError("steam_id は 64bit の数値文字列で指定してください。")
     return normalized
+
+
+def resolve_repo_root() -> Path:
+    return Path(__file__).resolve().parent
+
+
+def default_daemon_config_path(repo_root: Path | None = None) -> Path:
+    base = repo_root if repo_root is not None else resolve_repo_root()
+    return base / DEFAULT_DAEMON_CONFIG_PATH
+
+
+def get_timezone(timezone_name: str) -> dt.tzinfo:
+    if ZoneInfo is None:
+        raise SteamPlaytimeTrackerError("zoneinfo が利用できません。")
+    try:
+        return ZoneInfo(timezone_name)
+    except Exception as exc:  # pragma: no cover - zoneinfo backend detail
+        raise SteamPlaytimeTrackerError(f"不正な timezone です: {timezone_name}") from exc
 
 
 def build_get_owned_games_url(
@@ -92,6 +225,35 @@ def build_get_owned_games_url(
         "format": "json",
     }
     return f"{STEAM_WEB_API_BASE_URL}?{urlencode(params)}"
+
+
+def load_dotenv_value(dotenv_path: Path, key: str) -> str:
+    if not dotenv_path.exists():
+        return ""
+    for raw_line in dotenv_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        current_key, value = line.split("=", 1)
+        if current_key.strip() != key:
+            continue
+        return value.strip().strip("'").strip('"')
+    return ""
+
+
+def next_scheduled_run_after(
+    *,
+    now: dt.datetime,
+    timezone_name: str,
+    hour: int,
+    minute: int,
+) -> dt.datetime:
+    tz = get_timezone(timezone_name)
+    localized_now = now.astimezone(tz)
+    candidate = localized_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if candidate <= localized_now:
+        candidate += dt.timedelta(days=1)
+    return candidate
 
 
 class SteamOwnedGamesClient:
@@ -186,6 +348,164 @@ def record_snapshot(
     }
 
 
+def build_derived_reports(
+    *,
+    snapshots: list[PlaytimeSnapshot],
+    timezone_name: str = DEFAULT_TIMEZONE,
+) -> DerivedReports:
+    if not snapshots:
+        return DerivedReports(latest_delta=[], daily_totals=[], summary=None)
+
+    snapshots = sorted(snapshots, key=lambda item: item.captured_at)
+    tz = get_timezone(timezone_name)
+    latest_delta: list[GamePlaytimeDelta] = []
+    daily_minutes: dict[str, int] = defaultdict(int)
+
+    previous_snapshot: PlaytimeSnapshot | None = None
+    for current_snapshot in snapshots:
+        if previous_snapshot is None:
+            previous_snapshot = current_snapshot
+            continue
+        deltas = compute_game_deltas(previous_snapshot, current_snapshot)
+        current_local_date = parse_snapshot_timestamp(current_snapshot.captured_at).astimezone(tz).date().isoformat()
+        positive_delta_minutes = 0
+        for delta in deltas:
+            if delta.delta_minutes > 0:
+                positive_delta_minutes += delta.delta_minutes
+        daily_minutes[current_local_date] += positive_delta_minutes
+        latest_delta = deltas
+        previous_snapshot = current_snapshot
+
+    daily_totals = [
+        DailyPlaytimeTotal(
+            date=date,
+            delta_minutes=minutes,
+            delta_hours=round(minutes / 60.0, 2),
+        )
+        for date, minutes in sorted(daily_minutes.items())
+    ]
+    summary = build_tracking_summary(
+        snapshots=snapshots,
+        daily_totals=daily_totals,
+        timezone_name=timezone_name,
+    )
+    return DerivedReports(latest_delta=latest_delta, daily_totals=daily_totals, summary=summary)
+
+
+def compute_game_deltas(previous: PlaytimeSnapshot, current: PlaytimeSnapshot) -> list[GamePlaytimeDelta]:
+    previous_by_appid = {game.appid: game for game in previous.games}
+    deltas: list[GamePlaytimeDelta] = []
+    for game in current.games:
+        previous_game = previous_by_appid.get(game.appid)
+        previous_minutes = previous_game.playtime_forever if previous_game is not None else 0
+        delta_minutes = game.playtime_forever - previous_minutes
+        deltas.append(
+            GamePlaytimeDelta(
+                appid=game.appid,
+                name=game.name,
+                previous_minutes=previous_minutes,
+                current_minutes=game.playtime_forever,
+                delta_minutes=delta_minutes,
+            )
+        )
+    deltas.sort(key=lambda item: (-item.delta_minutes, item.name.casefold(), item.appid))
+    return deltas
+
+
+def build_tracking_summary(
+    *,
+    snapshots: list[PlaytimeSnapshot],
+    daily_totals: list[DailyPlaytimeTotal],
+    timezone_name: str,
+) -> TrackingSummary:
+    first_snapshot = snapshots[0]
+    latest_snapshot = snapshots[-1]
+    first_at = parse_snapshot_timestamp(first_snapshot.captured_at)
+    latest_at = parse_snapshot_timestamp(latest_snapshot.captured_at)
+    elapsed_days = max(1, (latest_at.date() - first_at.date()).days + 1)
+    elapsed_months = max(elapsed_days / MONTH_LENGTH_DAYS, 1.0 / MONTH_LENGTH_DAYS)
+    cumulative_minutes = sum(max(item.delta_minutes, 0) for item in daily_totals)
+    latest_total_minutes = sum(game.playtime_forever for game in latest_snapshot.games)
+    average_daily_minutes = cumulative_minutes / elapsed_days
+    average_monthly_minutes = cumulative_minutes / elapsed_months
+    return TrackingSummary(
+        steam_id=latest_snapshot.steam_id,
+        timezone=timezone_name,
+        first_captured_at=first_snapshot.captured_at,
+        latest_captured_at=latest_snapshot.captured_at,
+        elapsed_days=elapsed_days,
+        elapsed_months=round(elapsed_months, 2),
+        cumulative_minutes=cumulative_minutes,
+        cumulative_hours=round(cumulative_minutes / 60.0, 2),
+        average_daily_minutes=round(average_daily_minutes, 2),
+        average_daily_hours=round(average_daily_minutes / 60.0, 2),
+        average_monthly_minutes=round(average_monthly_minutes, 2),
+        average_monthly_hours=round(average_monthly_minutes / 60.0, 2),
+        latest_total_minutes=latest_total_minutes,
+        latest_total_hours=round(latest_total_minutes / 60.0, 2),
+    )
+
+
+def parse_snapshot_timestamp(value: str) -> dt.datetime:
+    normalized = value.replace("Z", "+00:00")
+    return dt.datetime.fromisoformat(normalized)
+
+
+def update_reports_for_steam_id(
+    *,
+    steam_id: str,
+    output_dir: Path,
+    timezone_name: str = DEFAULT_TIMEZONE,
+) -> dict[str, Path]:
+    profile_dir = output_dir / normalize_steam_id(steam_id)
+    snapshots = load_snapshots(profile_dir / "snapshots")
+    reports = build_derived_reports(snapshots=snapshots, timezone_name=timezone_name)
+
+    latest_delta_path = profile_dir / "latest_delta.csv"
+    daily_totals_path = profile_dir / "daily_totals.csv"
+    summary_path = profile_dir / "summary.json"
+
+    _write_latest_delta_csv(latest_delta_path, reports.latest_delta)
+    _write_daily_totals_csv(daily_totals_path, reports.daily_totals)
+    if reports.summary is not None:
+        _write_json(summary_path, reports.summary.to_json_dict())
+
+    return {
+        "latest_delta_csv": latest_delta_path,
+        "daily_totals_csv": daily_totals_path,
+        "summary_json": summary_path,
+    }
+
+
+def write_daemon_config(
+    *,
+    path: Path,
+    config: SteamPlaytimeDaemonConfig,
+) -> None:
+    _write_json(path, config.to_json_dict())
+
+
+def load_daemon_config(path: Path) -> SteamPlaytimeDaemonConfig:
+    if not path.exists():
+        raise SteamPlaytimeTrackerError(f"daemon_config が見つかりません: {path}")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise SteamPlaytimeTrackerError("daemon_config が辞書ではありません。")
+    return SteamPlaytimeDaemonConfig.from_json_dict(payload)
+
+
+def load_snapshots(snapshots_dir: Path) -> list[PlaytimeSnapshot]:
+    if not snapshots_dir.exists():
+        return []
+    snapshots: list[PlaytimeSnapshot] = []
+    for path in sorted(snapshots_dir.glob("*.json")):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise SteamPlaytimeTrackerError(f"snapshot が辞書ではありません: {path}")
+        snapshots.append(PlaytimeSnapshot.from_json_dict(payload))
+    return snapshots
+
+
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -207,6 +527,40 @@ def _append_history_csv(path: Path, snapshot: PlaytimeSnapshot) -> None:
             writer.writeheader()
         for game in snapshot.games:
             writer.writerow(_game_row(snapshot, game))
+
+
+def _write_latest_delta_csv(path: Path, deltas: list[GamePlaytimeDelta]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=["appid", "name", "previous_minutes", "current_minutes", "delta_minutes", "delta_hours"],
+        )
+        writer.writeheader()
+        for delta in deltas:
+            writer.writerow(
+                {
+                    "appid": delta.appid,
+                    "name": delta.name,
+                    "previous_minutes": delta.previous_minutes,
+                    "current_minutes": delta.current_minutes,
+                    "delta_minutes": delta.delta_minutes,
+                    "delta_hours": round(delta.delta_minutes / 60.0, 2),
+                }
+            )
+
+
+def _write_daily_totals_csv(path: Path, daily_totals: list[DailyPlaytimeTotal]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["date", "delta_minutes", "delta_hours"])
+        writer.writeheader()
+        for item in daily_totals:
+            writer.writerow(
+                {
+                    "date": item.date,
+                    "delta_minutes": item.delta_minutes,
+                    "delta_hours": item.delta_hours,
+                }
+            )
 
 
 def _csv_fieldnames() -> list[str]:
@@ -239,6 +593,52 @@ def _game_row(snapshot: PlaytimeSnapshot, game: OwnedGamePlaytime) -> dict[str, 
     }
 
 
+def parse_steam_ids(raw: str) -> list[str]:
+    values = [normalize_steam_id(part) for part in raw.replace("\n", ",").split(",") if part.strip()]
+    if not values:
+        raise SteamPlaytimeTrackerError("steam_id が 1 件も指定されていません。")
+    return list(dict.fromkeys(values))
+
+
+def run_collection(
+    *,
+    api_key: str,
+    steam_ids: list[str],
+    output_dir: Path,
+    include_played_free_games: bool = False,
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    timezone_name: str = DEFAULT_TIMEZONE,
+) -> list[dict[str, Any]]:
+    client = SteamOwnedGamesClient(timeout_seconds=timeout_seconds)
+    results: list[dict[str, Any]] = []
+    for steam_id in steam_ids:
+        snapshot = client.fetch_snapshot(
+            api_key=api_key,
+            steam_id=steam_id,
+            include_played_free_games=include_played_free_games,
+        )
+        written = record_snapshot(snapshot=snapshot, output_dir=output_dir)
+        reports = update_reports_for_steam_id(
+            steam_id=snapshot.steam_id,
+            output_dir=output_dir,
+            timezone_name=timezone_name,
+        )
+        summary_payload: dict[str, Any] | None = None
+        summary_path = reports["summary_json"]
+        if summary_path.exists():
+            summary_payload = json.loads(summary_path.read_text(encoding="utf-8"))
+        results.append(
+            {
+                "steam_id": snapshot.steam_id,
+                "snapshot": snapshot,
+                "written": written,
+                "reports": reports,
+                "summary": summary_payload,
+            }
+        )
+    return results
+
+
 def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Steam フレンドの所持ゲームプレイ時間をスナップショット保存します。",
@@ -252,19 +652,25 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=DEFAULT_OUTPUT_DIR,
+        default=Path(os.getenv("STEAM_PLAYTIME_TRACKER_OUTPUT_DIR", DEFAULT_OUTPUT_DIR)),
         help=f"保存先ディレクトリ（default: {DEFAULT_OUTPUT_DIR}）",
     )
     parser.add_argument(
         "--include-played-free-games",
         action="store_true",
+        default=os.getenv("STEAM_PLAYTIME_TRACKER_INCLUDE_PLAYED_FREE_GAMES", "").lower() == "true",
         help="プレイした無料ゲームも含めて記録します。",
     )
     parser.add_argument(
         "--timeout-seconds",
         type=float,
-        default=DEFAULT_TIMEOUT_SECONDS,
+        default=float(os.getenv("STEAM_PLAYTIME_TRACKER_TIMEOUT_SECONDS", str(DEFAULT_TIMEOUT_SECONDS))),
         help=f"HTTP timeout 秒数（default: {DEFAULT_TIMEOUT_SECONDS}）",
+    )
+    parser.add_argument(
+        "--timezone",
+        default=os.getenv("STEAM_PLAYTIME_TRACKER_TIMEZONE", DEFAULT_TIMEZONE),
+        help=f"日次集計に使う timezone（default: {DEFAULT_TIMEZONE}）",
     )
     return parser
 
@@ -277,17 +683,21 @@ def main(argv: list[str] | None = None) -> int:
     if not api_key:
         parser.error("--api-key または STEAM_WEB_API_KEY が必要です。")
 
-    client = SteamOwnedGamesClient(timeout_seconds=args.timeout_seconds)
-    for steam_id in args.steam_ids:
-        snapshot = client.fetch_snapshot(
-            api_key=api_key,
-            steam_id=steam_id,
-            include_played_free_games=args.include_played_free_games,
-        )
-        written = record_snapshot(snapshot=snapshot, output_dir=args.output_dir)
+    results = run_collection(
+        api_key=api_key,
+        steam_ids=[normalize_steam_id(steam_id) for steam_id in args.steam_ids],
+        output_dir=args.output_dir,
+        include_played_free_games=args.include_played_free_games,
+        timeout_seconds=args.timeout_seconds,
+        timezone_name=args.timezone,
+    )
+    for result in results:
+        summary = result["summary"] or {}
         print(
-            f"{snapshot.steam_id}: {snapshot.game_count} games -> "
-            f"{written['snapshot']}"
+            f"{result['steam_id']}: {result['snapshot'].game_count} games -> "
+            f"{result['written']['snapshot']} "
+            f"(tracked_total_hours={summary.get('cumulative_hours', 0)} "
+            f"avg_daily_hours={summary.get('average_daily_hours', 0)})"
         )
     return 0
 
