@@ -130,6 +130,7 @@ class TrackingSummary:
     average_daily_hours: float
     average_monthly_minutes: float
     average_monthly_hours: float
+    baseline_total_hours: float
     latest_total_minutes: int
     latest_total_hours: float
 
@@ -425,6 +426,7 @@ def build_tracking_summary(
     elapsed_days = max(1, (latest_at.date() - first_at.date()).days + 1)
     elapsed_months = max(elapsed_days / MONTH_LENGTH_DAYS, 1.0 / MONTH_LENGTH_DAYS)
     cumulative_minutes = sum(max(item.delta_minutes, 0) for item in daily_totals)
+    baseline_total_minutes = sum(game.playtime_forever for game in first_snapshot.games)
     latest_total_minutes = sum(game.playtime_forever for game in latest_snapshot.games)
     average_daily_minutes = cumulative_minutes / elapsed_days
     average_monthly_minutes = cumulative_minutes / elapsed_months
@@ -441,6 +443,7 @@ def build_tracking_summary(
         average_daily_hours=round(average_daily_minutes / 60.0, 2),
         average_monthly_minutes=round(average_monthly_minutes, 2),
         average_monthly_hours=round(average_monthly_minutes / 60.0, 2),
+        baseline_total_hours=round(baseline_total_minutes / 60.0, 2),
         latest_total_minutes=latest_total_minutes,
         latest_total_hours=round(latest_total_minutes / 60.0, 2),
     )
