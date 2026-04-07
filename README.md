@@ -151,7 +151,7 @@ python3 scripts/record_steam_friend_playtime.py \
 - `history.csv`: 取得時点ごとの累積プレイ時間履歴
 - `latest_delta.csv`: 前回取得との差分
 - `daily_totals.csv`: 日ごとのプレイ時間差分合計
-- `summary.json`: 記録開始以降の累計、1日平均、月平均
+- `summary.json`: 記録開始時点の総プレイ時間、記録開始以降の累計、1日平均、月平均
 
 #### 毎日自動記録（macOS launchd / 常駐 daemon）
 
