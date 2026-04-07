@@ -183,6 +183,7 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
         self.assertEqual(reports.summary.cumulative_minutes, 135)
         self.assertEqual(reports.summary.elapsed_days, 3)
         self.assertAlmostEqual(reports.summary.average_daily_minutes, 45.0)
+        self.assertEqual(reports.summary.baseline_total_hours, 2.0)
         self.assertEqual(reports.latest_delta[0].appid, 20)
         self.assertEqual(reports.latest_delta[0].delta_minutes, 45)
 
@@ -236,6 +237,7 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
             summary = json.loads(paths["summary_json"].read_text(encoding="utf-8"))
             self.assertEqual(summary["cumulative_minutes"], 60)
             self.assertEqual(summary["average_daily_minutes"], 30.0)
+            self.assertEqual(summary["baseline_total_hours"], 2.0)
 
             with paths["daily_totals_csv"].open(encoding="utf-8", newline="") as handle:
                 rows = list(csv.DictReader(handle))
