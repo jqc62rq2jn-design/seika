@@ -112,12 +112,14 @@ class XScraper:
             best_text = ""
             for _ in range(max_attempts):
                 text = await self._get_body_inner_text(page)
+                if self._looks_like_unusable_x_page_text(text):
+                    raise RuntimeError("X 検索ページがエラー画面または未ログイン画面を返しました。")
                 if len(text) >= 1000:
                     return text
                 if len(text) > len(best_text):
                     best_text = text
                 await page.wait_for_timeout(500)
-            if best_text:
+            if best_text and not self._looks_like_unusable_x_page_text(best_text):
                 return best_text
             raise RuntimeError("X 検索ページ本文を取得できませんでした。")
         finally:
@@ -146,6 +148,29 @@ class XScraper:
             }
         )
         return f"https://x.com/search?{params}"
+
+    @staticmethod
+    def _looks_like_unusable_x_page_text(text: str) -> bool:
+        normalized = " ".join((text or "").split()).lower()
+        if not normalized:
+            return False
+        markers = (
+            "something went wrong. try reloading.",
+            "join today.",
+            "create account",
+            "already have an account? sign in",
+            "sign up with apple",
+            "google で登録",
+            "sign up",
+        )
+        required_context = (
+            "terms of service",
+            "privacy policy",
+            "x corp.",
+        )
+        return any(marker in normalized for marker in markers) and any(
+            context in normalized for context in required_context
+        )
 
     def _login_required_error(self) -> RuntimeError:
         return RuntimeError(
