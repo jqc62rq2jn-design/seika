@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from x_feed import PLAYWRIGHT_AVAILABLE, XScraper
+from x_feed import PlaywrightTimeoutError
 
 
 class _FakePage:
@@ -71,6 +72,18 @@ class _FakeArticle:
 
     async def query_selector(self, selector: str):
         return self._selector_hits.get(selector)
+
+
+class _TimeoutOncePage(_FakePage):
+    def __init__(self, urls: list[str]) -> None:
+        super().__init__(urls)
+        self._should_timeout = True
+
+    async def goto(self, url: str, **_: object) -> None:
+        await super().goto(url, **_)
+        if self._should_timeout:
+            self._should_timeout = False
+            raise PlaywrightTimeoutError("Page.goto: Timeout 30000ms exceeded.")
 
 
 @unittest.skipUnless(PLAYWRIGHT_AVAILABLE, "playwright is not installed")
@@ -184,6 +197,33 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
             page.goto_calls,
             [
                 "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+            ],
+        )
+        page.close.assert_awaited_once()
+
+    async def test_fetch_search_page_text_continues_when_domcontentloaded_times_out_but_target_loaded(self) -> None:
+        page = _TimeoutOncePage(
+            [
+                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+            ]
+        )
+        async def _evaluate(script: str):
+            if "document.readyState" in script:
+                return "interactive"
+            return "ZZZ Redemption Code: ZZZFREE100"
+
+        page.evaluate.side_effect = _evaluate
+        page.query_selector.return_value = object()
+        context = SimpleNamespace(new_page=AsyncMock(return_value=page))
+        scraper = XScraper(context, 1000)
+
+        result = await scraper.fetch_search_page_text("ZZZ Redemption Code")
+
+        self.assertEqual(result, "ZZZ Redemption Code: ZZZFREE100")
+        self.assertEqual(
+            page.goto_calls,
+            [
                 "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
             ],
         )
