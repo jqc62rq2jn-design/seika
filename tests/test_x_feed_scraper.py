@@ -229,6 +229,24 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
         )
         page.close.assert_awaited_once()
 
+    async def test_fetch_search_page_text_raises_for_generic_error_page(self) -> None:
+        page = _FakePage(
+            [
+                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+            ]
+        )
+        page.evaluate.return_value = (
+            "Something went wrong. Try reloading. Join today. Create account. "
+            "Already have an account? Sign in. Terms of Service Privacy Policy © 2026 X Corp."
+        )
+        context = SimpleNamespace(new_page=AsyncMock(return_value=page))
+        scraper = XScraper(context, 1000)
+
+        with self.assertRaisesRegex(RuntimeError, "エラー画面または未ログイン画面"):
+            await scraper.fetch_search_page_text("ZZZ Redemption Code")
+
+        page.close.assert_awaited_once()
+
     async def test_fill_first_visible_uses_second_candidate_when_first_hidden(self) -> None:
         selector = "input[name='text']"
         first = _FakeTarget(visible=False)
