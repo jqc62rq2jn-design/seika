@@ -5,6 +5,7 @@ import time
 from contextlib import suppress
 from typing import Any
 from urllib.parse import urlencode
+from urllib.parse import urlparse
 
 _PLAYWRIGHT_INSTALL_MESSAGE = (
     "playwright が見つかりません。"
@@ -155,17 +156,72 @@ class XScraper:
     async def _open_ready_page(self, url: str):
         page = await self.context.new_page()
         try:
-            await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+            await self._goto_with_fallback(page, url)
             if self._is_login_flow_url(page.url):
                 logged_in = await self._try_auto_login(page)
                 if logged_in:
-                    await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+                    await self._goto_with_fallback(page, url)
             if self._is_login_flow_url(page.url):
                 raise self._login_required_error()
             return page
         except Exception:
             await page.close()
             raise
+
+    async def _goto_with_fallback(self, page, url: str) -> None:
+        try:
+            await page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+            return
+        except PlaywrightTimeoutError as exc:
+            if await self._navigation_reached_target(page, url):
+                logging.warning(
+                    "X navigation timed out waiting for domcontentloaded, but target page is already reachable; continuing. url=%s current=%s",
+                    url,
+                    page.url,
+                )
+                return
+            logging.warning(
+                "X navigation timed out waiting for domcontentloaded; retrying with commit fallback. url=%s current=%s",
+                url,
+                page.url,
+            )
+            await page.goto(url, wait_until="commit", timeout=min(self.timeout_ms, 10000))
+            await page.wait_for_timeout(1000)
+            if await self._navigation_reached_target(page, url):
+                return
+            raise exc
+
+    async def _navigation_reached_target(self, page, target_url: str) -> bool:
+        current_url = page.url or ""
+        if self._is_login_flow_url(current_url):
+            return True
+        if not self._url_matches_target(current_url, target_url):
+            return False
+        ready_state = ""
+        with suppress(PlaywrightTimeoutError, PlaywrightError):
+            evaluated = await page.evaluate("() => document.readyState || ''")
+            if isinstance(evaluated, str):
+                ready_state = evaluated.strip().lower()
+        if ready_state and ready_state != "loading":
+            return True
+        body = await page.query_selector("body")
+        return body is not None
+
+    @staticmethod
+    def _url_matches_target(current_url: str, target_url: str) -> bool:
+        current = urlparse(current_url)
+        target = urlparse(target_url)
+        if not current.scheme or not current.netloc:
+            return False
+        if current.netloc != target.netloc:
+            return False
+        current_path = current.path.rstrip("/") or "/"
+        target_path = target.path.rstrip("/") or "/"
+        if current_path != target_path:
+            return False
+        if target_path == "/search":
+            return True
+        return True
 
     @staticmethod
     def _is_login_flow_url(url: str) -> bool:
