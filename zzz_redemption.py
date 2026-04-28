@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import unicodedata
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -78,6 +79,62 @@ HOYOVERSE_KEYCHAIN_SERVICE = "seika-hoyoverse"
 HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT = "login_email"
 HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT = "login_password"
 CODE_TOKEN_RE = re.compile(r"(?<![A-Z0-9])[A-Z0-9]{7,16}(?![A-Z0-9])")
+CODE_CONFUSABLE_TRANSLATION = str.maketrans(
+    {
+        "Α": "A",
+        "Β": "B",
+        "Ε": "E",
+        "Ζ": "Z",
+        "Η": "H",
+        "Ι": "I",
+        "Κ": "K",
+        "Μ": "M",
+        "Ν": "N",
+        "Ο": "O",
+        "Ρ": "P",
+        "Τ": "T",
+        "Υ": "Y",
+        "Χ": "X",
+        "α": "a",
+        "β": "b",
+        "ε": "e",
+        "ζ": "z",
+        "η": "h",
+        "ι": "i",
+        "κ": "k",
+        "μ": "m",
+        "ν": "n",
+        "ο": "o",
+        "ρ": "p",
+        "τ": "t",
+        "υ": "y",
+        "χ": "x",
+        "А": "A",
+        "В": "B",
+        "Е": "E",
+        "К": "K",
+        "М": "M",
+        "Н": "H",
+        "О": "O",
+        "Р": "P",
+        "С": "C",
+        "Т": "T",
+        "У": "Y",
+        "Х": "X",
+        "а": "a",
+        "в": "b",
+        "е": "e",
+        "к": "k",
+        "м": "m",
+        "н": "h",
+        "о": "o",
+        "р": "p",
+        "с": "c",
+        "т": "t",
+        "у": "y",
+        "х": "x",
+    }
+)
 TRIGGER_KEYWORDS = (
     "code",
     "redeem",
@@ -120,6 +177,16 @@ INVALID_CODE_KEYWORDS = (
     "交換コードエラー",
     "使用期限",
 )
+DISALLOWED_CODE_TOKENS = {
+    "ACCOUNT",
+    "ANDROID",
+    "COMMENT",
+    "FIREFOX",
+    "HOYOVERSE",
+    "INVALID",
+    "MATERIALS",
+    "REDEEM",
+}
 UNKNOWN_RETRY_DELAYS_SECONDS = (10 * 60, 60 * 60, 6 * 60 * 60)
 
 
@@ -226,6 +293,14 @@ def load_hoyoverse_keychain_credentials() -> tuple[str, str]:
             account=HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT,
         ),
     )
+
+
+def normalize_code_text(text: str) -> str:
+    return unicodedata.normalize("NFKC", text or "").translate(CODE_CONFUSABLE_TRANSLATION)
+
+
+def normalize_code_token(code: str) -> str:
+    return normalize_code_text(code).upper().strip()
 
 
 @dataclass
@@ -383,9 +458,11 @@ class JsonStateStore:
         self.dirty = True
 
     def is_known(self, code: str) -> bool:
+        code = normalize_code_token(code)
         return code in self.state.get("known_codes", [])
 
     def mark_known(self, code: str) -> None:
+        code = normalize_code_token(code)
         known_codes = list(self.state.setdefault("known_codes", []))
         if code in known_codes:
             removed = self.state.setdefault("retry_codes", {}).pop(code, None)
@@ -404,6 +481,7 @@ class JsonStateStore:
             self.mark_known(code)
 
     def can_attempt(self, code: str, *, now: datetime | None = None) -> bool:
+        code = normalize_code_token(code)
         if self.is_known(code):
             return False
         retry_codes = self.state.setdefault("retry_codes", {})
@@ -425,6 +503,7 @@ class JsonStateStore:
         retry_limit: int = 3,
         reason: str = "",
     ) -> str:
+        code = normalize_code_token(code)
         current = now or utc_now()
         retry_codes = dict(self.state.setdefault("retry_codes", {}))
         raw_entry = retry_codes.get(code)
@@ -474,7 +553,6 @@ def _line_focuses_code(line_upper: str, code: str) -> bool:
         f"CODE={code}",
         f"CODE: {code}",
         f"CODE {code}",
-        f"CODE IS {code}",
         f"REDEEM CODE {code}",
     )
     return any(wrapper in normalized for wrapper in wrappers)
@@ -488,8 +566,9 @@ def extract_candidate_codes(text: str) -> list[str]:
         line = raw_line.strip()
         if not line:
             continue
-        line_upper = line.upper()
-        line_lower = line.lower()
+        normalized_line = normalize_code_text(line)
+        line_upper = normalized_line.upper()
+        line_lower = normalized_line.lower()
         line_has_trigger = any(keyword in line_lower for keyword in TRIGGER_KEYWORDS)
         contextual_trigger = line_has_trigger or trigger_window > 0
         for match in CODE_TOKEN_RE.finditer(line_upper):
@@ -498,12 +577,14 @@ def extract_candidate_codes(text: str) -> list[str]:
             alpha_count = sum(char.isalpha() for char in code)
             if alpha_count < 4:
                 continue
+            if code in DISALLOWED_CODE_TOKENS:
+                continue
             line_focuses_code = _line_focuses_code(line_upper, code)
             if digit_count >= 2:
                 if not contextual_trigger and not code.startswith("ZZZ"):
                     continue
             else:
-                if len(code) < 8 and not line_has_trigger and not code.startswith("ZZZ"):
+                if len(code) < 8 and not contextual_trigger and not code.startswith("ZZZ"):
                     continue
                 if not line_focuses_code:
                     continue
