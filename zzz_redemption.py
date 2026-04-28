@@ -77,7 +77,7 @@ HOYOVERSE_REDEMPTION_SERVER = "Asia"
 HOYOVERSE_KEYCHAIN_SERVICE = "seika-hoyoverse"
 HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT = "login_email"
 HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT = "login_password"
-CODE_TOKEN_RE = re.compile(r"(?<![A-Z0-9])[A-Z0-9]{8,16}(?![A-Z0-9])")
+CODE_TOKEN_RE = re.compile(r"(?<![A-Z0-9])[A-Z0-9]{7,16}(?![A-Z0-9])")
 TRIGGER_KEYWORDS = (
     "code",
     "redeem",
@@ -474,6 +474,7 @@ def _line_focuses_code(line_upper: str, code: str) -> bool:
         f"CODE={code}",
         f"CODE: {code}",
         f"CODE {code}",
+        f"CODE IS {code}",
         f"REDEEM CODE {code}",
     )
     return any(wrapper in normalized for wrapper in wrappers)
@@ -502,6 +503,8 @@ def extract_candidate_codes(text: str) -> list[str]:
                 if not contextual_trigger and not code.startswith("ZZZ"):
                     continue
             else:
+                if len(code) < 8 and not line_has_trigger and not code.startswith("ZZZ"):
+                    continue
                 if not line_focuses_code:
                     continue
                 if not contextual_trigger and not code.startswith("ZZZ"):
