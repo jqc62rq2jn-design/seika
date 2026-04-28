@@ -56,6 +56,16 @@ class ZZZRedemptionParsingTests(unittest.TestCase):
             ["ZZZFREE100", "AB12CD34", "MISSHISS", "ZZZANIMATE"],
         )
 
+    def test_extract_candidate_codes_accepts_seven_char_code_with_context(self) -> None:
+        text = "\n".join(
+            [
+                "Special code is PROMEIA in case people just want to copy and paste.",
+                "ACCOUNT",
+            ]
+        )
+
+        self.assertEqual(extract_candidate_codes(text), ["PROMEIA"])
+
 
 class ZZZKeychainTests(unittest.TestCase):
     def test_read_keychain_generic_password_returns_empty_when_security_missing(self) -> None:
