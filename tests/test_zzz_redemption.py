@@ -20,6 +20,7 @@ from zzz_redemption import (
     ZZZ_X_SEARCH_QUERY_DEFAULT,
     extract_candidate_codes,
     load_hoyoverse_keychain_credentials,
+    normalize_code_text,
     read_keychain_generic_password,
 )
 
@@ -59,12 +60,23 @@ class ZZZRedemptionParsingTests(unittest.TestCase):
     def test_extract_candidate_codes_accepts_seven_char_code_with_context(self) -> None:
         text = "\n".join(
             [
-                "Special code is PROMEIA in case people just want to copy and paste.",
-                "ACCOUNT",
+                "NEW CODE OF 300 POLYCHROMES",
+                "PROMEIA",
             ]
         )
 
         self.assertEqual(extract_candidate_codes(text), ["PROMEIA"])
+
+    def test_extract_candidate_codes_ignores_short_common_word_even_with_context(self) -> None:
+        text = "Special code is available below.\nACCOUNT"
+        self.assertEqual(extract_candidate_codes(text), [])
+
+    def test_extract_candidate_codes_normalizes_homoglyph_letters(self) -> None:
+        text = "NEW CODE OF 300 POLYCHROMES\nPROMEIΑ\n#ZenlessZoneZero"
+        self.assertEqual(extract_candidate_codes(text), ["PROMEIA"])
+
+    def test_normalize_code_text_maps_homoglyphs_to_ascii(self) -> None:
+        self.assertEqual(normalize_code_text("PROMEIΑ"), "PROMEIA")
 
 
 class ZZZKeychainTests(unittest.TestCase):
@@ -211,6 +223,13 @@ class ZZZRedemptionStateTests(unittest.TestCase):
                 store.state["known_codes"],
                 ["CODE0002", "CODE0003", "CODE0004"],
             )
+
+    def test_mark_known_normalizes_homoglyph_code(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = JsonStateStore(Path(tmp_dir) / "zzz_redemption_state.json")
+            store.mark_known("PROMEIΑ")
+            self.assertTrue(store.is_known("PROMEIA"))
+            self.assertEqual(store.state["known_codes"], ["PROMEIA"])
 
     def test_schedule_retry_respects_due_time(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
