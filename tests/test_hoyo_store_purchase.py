@@ -7,6 +7,7 @@ from hoyo_store_purchase import (
     ERIDU_FUND_PREMIUM_NAME,
     MONTHLY_PASS_NAME,
     HoyoStorePurchaseError,
+    build_argument_parser,
     enforce_price_cap,
     extract_account_summary,
     extract_card_display_name,
@@ -71,6 +72,18 @@ class HoyoStorePurchaseTests(unittest.TestCase):
         self.assertEqual(account.uid, "1300542742")
         self.assertEqual(account.nickname, "メス堕ち王子様")
         self.assertEqual(account.email_masked, "ba****com")
+
+    def test_cli_defaults_to_headless_dry_run(self) -> None:
+        parser = build_argument_parser()
+        args = parser.parse_args(["マンスリーパス"])
+        self.assertTrue(args.headless)
+        self.assertFalse(args.execute)
+
+    def test_cli_allows_headed_execute(self) -> None:
+        parser = build_argument_parser()
+        args = parser.parse_args(["マンスリーパス", "--headed", "--execute"])
+        self.assertFalse(args.headless)
+        self.assertTrue(args.execute)
 
 
 if __name__ == "__main__":
