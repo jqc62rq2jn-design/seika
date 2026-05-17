@@ -88,6 +88,15 @@
 - ログイン iframe の `lang` も日本語側（`ja-jp`）になることを確認する。
 - 画面が日本語になっていない場合は購入処理に進まない。
 
+## 実行コマンド
+- 実行は原則 [`scripts/hoyo_store_purchase.py`](/Users/tamakuwa/seika/scripts/hoyo_store_purchase.py) を使う。
+- 例:
+  - `python3 scripts/hoyo_store_purchase.py "マンスリーパス"`
+  - `python3 scripts/hoyo_store_purchase.py "エリーファンド"`
+  - `python3 scripts/hoyo_store_purchase.py "モノクローム ×300"`
+- 画面確認だけしたい時は `--dry-run` を付ける。
+  - `python3 scripts/hoyo_store_purchase.py "マンスリーパス" --dry-run`
+
 ## 認証
 - HoYoVerse 認証情報は `zzz_redemption` と同じ取得方法を使う。
 - macOS Keychain の service `seika-hoyoverse` から、account `login_email` と `login_password` を読む。
@@ -118,8 +127,9 @@
 
 ## 支払い方法ルール
 - 自動で支払い方法を推測しない。
-- `preferred_payment_method` が事前に決まっている場合だけ、その支払い方法を選ぶ。
-- `preferred_payment_method` が未設定なら、その時点で停止する。
+- 既定の固定支払い方法は `クレジットカード/デビットカード` とする。
+- 実装上も `クレジットカード/デビットカード` を明示的に確認し、別の方法が選ばれている場合は切り替える。
+- 保存済みカードが見つからない場合は、その時点で停止する。
 
 ## 許可商品ルール
 - 許可商品は次だけに限定する。
