@@ -94,8 +94,10 @@
   - `python3 scripts/hoyo_store_purchase.py "マンスリーパス"`
   - `python3 scripts/hoyo_store_purchase.py "エリーファンド"`
   - `python3 scripts/hoyo_store_purchase.py "モノクローム ×300"`
-- 画面確認だけしたい時は `--dry-run` を付ける。
-  - `python3 scripts/hoyo_store_purchase.py "マンスリーパス" --dry-run`
+- 既定では **headless + dry-run** とする。明示的に `--execute` が付いた時だけ購入を実行する。
+- 前面表示が必要な時だけ `--headed` を付ける。
+  - `python3 scripts/hoyo_store_purchase.py "マンスリーパス" --headed`
+  - `python3 scripts/hoyo_store_purchase.py "マンスリーパス" --execute --headed`
 
 ## 認証
 - HoYoVerse 認証情報は `zzz_redemption` と同じ取得方法を使う。
@@ -167,7 +169,7 @@
 5. 商品一覧から許可商品ルールと別名マップに従って 1 件に特定する。
 6. 支払い方法を固定設定どおりに選ぶ。
 7. 数量 `1`、商品名、価格、支払い方法、UID/ニックネームの証跡を保存する。
-8. 価格上限や禁止ルールに違反していないことを確認したら購入を実行する。
+8. 価格上限や禁止ルールに違反していないことを確認し、**明示的に `--execute` が指定された時だけ** 購入を実行する。
 
 ## 確認観点
 - 画面が日本語で表示されているか。
