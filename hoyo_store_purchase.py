@@ -304,10 +304,15 @@ async def _click_first_visible(locator) -> None:
 
 
 async def login_if_needed(page: Page, *, timeout_ms: int) -> None:
-    for _ in range(6):
-        if await _has_logged_in_markers(page):
-            return
-        await asyncio.sleep(0.5)
+    try:
+        await _wait_until(
+            lambda: _has_logged_in_markers(page),
+            timeout_ms=min(timeout_ms, 6_000),
+            error_message="pre-login wait timeout",
+        )
+        return
+    except HoyoStorePurchaseError:
+        pass
 
     login_locator = page.locator("button", has_text="ログイン")
     if await login_locator.count() == 0:
@@ -608,13 +613,21 @@ def build_argument_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--headless",
+        dest="headless",
         action="store_true",
-        help="headless で実行する",
+        default=True,
+        help="headless で実行する（既定値）",
     )
     parser.add_argument(
-        "--dry-run",
+        "--headed",
+        dest="headless",
+        action="store_false",
+        help="ブラウザを前面表示して実行する",
+    )
+    parser.add_argument(
+        "--execute",
         action="store_true",
-        help="`支払いに進む` は押さず、支払い情報確認までで停止する",
+        help="実際に `支払いに進む` を押して購入を実行する",
     )
     return parser
 
@@ -631,7 +644,7 @@ def main(argv: list[str] | None = None) -> int:
             timeout_ms=args.timeout_ms,
             price_cap_yen=args.price_cap_yen,
             payment_method=args.payment_method,
-            dry_run=args.dry_run,
+            dry_run=not args.execute,
         )
     )
     print(
