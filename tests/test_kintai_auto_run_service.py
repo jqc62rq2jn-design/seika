@@ -395,6 +395,63 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(plan["days"]["2026-03-16"]["target_date"], "2026-03-15")
             self.assertEqual(plan["days"]["2026-03-16"]["target_work_dates"], ["2026-03-02", "2026-03-10"])
 
+    def test_refresh_plan_keeps_first_half_close_ready_after_16th(self) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            schedule_path = Path(tmp_dir) / "shift_schedule.json"
+            schedule = {
+                "months": [
+                    {
+                        "version": 1,
+                        "updated_at": "2026-03-01T00:00:00+09:00",
+                        "target_month": "2026-03",
+                        "shift_templates": {
+                            "D": {"start_time": "0900", "end_time": "1800"},
+                        },
+                        "entries": [
+                            {"work_date": "2026-03-02", "shift": "D"},
+                            {"work_date": "2026-03-10", "shift": "D"},
+                        ],
+                    }
+                ]
+            }
+            schedule_path.write_text(json.dumps(schedule, ensure_ascii=False, indent=2), encoding="utf-8")
+            channel = _FakeChannel()
+            service = KintaiAutoRunService(
+                discord_client=_FakeDiscordClient({456: channel}),
+                config=KintaiAutoRunConfig(
+                    enabled=True,
+                    window_start="08:30",
+                    window_end="09:00",
+                    timezone="Asia/Tokyo",
+                    weekdays=(0, 1, 2, 3, 4),
+                    send_mail=True,
+                    channel_id=456,
+                    state_path=str(Path(tmp_dir) / "kintai_auto_run_state.json"),
+                    plan_path=str(Path(tmp_dir) / "kintai_auto_run_plan.json"),
+                    history_retention_days=90,
+                    poll_seconds=15,
+                ),
+                build_kintai_config=lambda: KintaiAutomationConfig(
+                    login_url="https://e-timecard.ne.jp/s/EPPLGN01/staff/",
+                    corp_id="corp",
+                    user_id="user",
+                    password="pw",
+                    shift_schedule_path=str(schedule_path),
+                    final_mail_send_enabled=True,
+                ),
+                execute_run=AsyncMock(),
+                execution_lock=asyncio.Lock(),
+                audit_recorder=lambda **_kwargs: None,
+            )
+
+            service._refresh_plan_if_needed(dt.datetime(2026, 3, 18, 8, 0, tzinfo=tz))
+
+            plan = service._load_plan_payload()
+            self.assertEqual(plan["days"]["2026-03-18"]["decision"], "ready")
+            self.assertEqual(plan["days"]["2026-03-18"]["target_date"], "2026-03-15")
+            self.assertEqual(plan["days"]["2026-03-18"]["target_work_dates"], ["2026-03-02", "2026-03-10"])
+
     def test_refresh_plan_marks_second_half_close_day_ready_without_daily_target(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -451,6 +508,63 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(plan["days"]["2026-04-01"]["decision"], "ready")
             self.assertEqual(plan["days"]["2026-04-01"]["target_date"], "2026-03-31")
             self.assertEqual(plan["days"]["2026-04-01"]["target_work_dates"], ["2026-03-20", "2026-03-30"])
+
+    def test_refresh_plan_keeps_second_half_close_ready_after_month_start(self) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            schedule_path = Path(tmp_dir) / "shift_schedule.json"
+            schedule = {
+                "months": [
+                    {
+                        "version": 1,
+                        "updated_at": "2026-03-01T00:00:00+09:00",
+                        "target_month": "2026-03",
+                        "shift_templates": {
+                            "D": {"start_time": "0900", "end_time": "1800"},
+                        },
+                        "entries": [
+                            {"work_date": "2026-03-20", "shift": "D"},
+                            {"work_date": "2026-03-30", "shift": "D"},
+                        ],
+                    }
+                ]
+            }
+            schedule_path.write_text(json.dumps(schedule, ensure_ascii=False, indent=2), encoding="utf-8")
+            channel = _FakeChannel()
+            service = KintaiAutoRunService(
+                discord_client=_FakeDiscordClient({456: channel}),
+                config=KintaiAutoRunConfig(
+                    enabled=True,
+                    window_start="08:30",
+                    window_end="09:00",
+                    timezone="Asia/Tokyo",
+                    weekdays=(0, 1, 2, 3, 4),
+                    send_mail=True,
+                    channel_id=456,
+                    state_path=str(Path(tmp_dir) / "kintai_auto_run_state.json"),
+                    plan_path=str(Path(tmp_dir) / "kintai_auto_run_plan.json"),
+                    history_retention_days=90,
+                    poll_seconds=15,
+                ),
+                build_kintai_config=lambda: KintaiAutomationConfig(
+                    login_url="https://e-timecard.ne.jp/s/EPPLGN01/staff/",
+                    corp_id="corp",
+                    user_id="user",
+                    password="pw",
+                    shift_schedule_path=str(schedule_path),
+                    final_mail_send_enabled=True,
+                ),
+                execute_run=AsyncMock(),
+                execution_lock=asyncio.Lock(),
+                audit_recorder=lambda **_kwargs: None,
+            )
+
+            service._refresh_plan_if_needed(dt.datetime(2026, 4, 5, 8, 0, tzinfo=tz))
+
+            plan = service._load_plan_payload()
+            self.assertEqual(plan["days"]["2026-04-05"]["decision"], "ready")
+            self.assertEqual(plan["days"]["2026-04-05"]["target_date"], "2026-03-31")
+            self.assertEqual(plan["days"]["2026-04-05"]["target_work_dates"], ["2026-03-20", "2026-03-30"])
 
 
 if __name__ == "__main__":
