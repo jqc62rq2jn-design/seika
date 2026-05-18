@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from kintai_automation import (
     add_minutes_to_hhmm,
@@ -15,10 +17,15 @@ from kintai_automation import (
     is_allowed_kintai_url,
     is_execution_context_destroyed_error,
     is_shift_schedule_current_for_run_date,
+    KintaiPreflightDecision,
+    KintaiClosingDecision,
     normalize_shift_schedule,
     KintaiAutomationConfig,
     resolve_kintai_preflight,
+    run_kintai_automation,
     select_shift_schedule_for_run_date,
+    should_consider_closing_for_source,
+    should_skip_daily_assignment_for_catchup_closing,
     upsert_shift_schedule_month,
 )
 
@@ -78,6 +85,63 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
         self.assertEqual(derive_effective_apply_offset_days(by_hhmm_24plus), 1)
         daytime = {"start_time": "0900", "end_time": "1800"}
         self.assertEqual(derive_effective_apply_offset_days(daytime), 0)
+
+    def test_should_consider_closing_for_source(self) -> None:
+        self.assertTrue(should_consider_closing_for_source("auto_run"))
+        self.assertTrue(should_consider_closing_for_source("slash"))
+        self.assertTrue(should_consider_closing_for_source("slash_test"))
+        self.assertFalse(should_consider_closing_for_source("manual"))
+
+    def test_should_skip_daily_assignment_for_catchup_closing(self) -> None:
+        first_half = KintaiClosingDecision(
+            phase="first_half",
+            period_start=dt.date(2026, 5, 1),
+            period_end=dt.date(2026, 5, 15),
+            work_assignments=(),
+            target_work_dates=(),
+        )
+        second_half = KintaiClosingDecision(
+            phase="second_half",
+            period_start=dt.date(2026, 4, 16),
+            period_end=dt.date(2026, 4, 30),
+            work_assignments=(),
+            target_work_dates=(),
+        )
+        self.assertFalse(
+            should_skip_daily_assignment_for_catchup_closing(
+                source="auto_run",
+                run_date=dt.date(2026, 5, 18),
+                closing_decision=first_half,
+            )
+        )
+        self.assertFalse(
+            should_skip_daily_assignment_for_catchup_closing(
+                source="slash",
+                run_date=dt.date(2026, 5, 16),
+                closing_decision=first_half,
+            )
+        )
+        self.assertTrue(
+            should_skip_daily_assignment_for_catchup_closing(
+                source="slash",
+                run_date=dt.date(2026, 5, 18),
+                closing_decision=first_half,
+            )
+        )
+        self.assertFalse(
+            should_skip_daily_assignment_for_catchup_closing(
+                source="slash_test",
+                run_date=dt.date(2026, 5, 1),
+                closing_decision=second_half,
+            )
+        )
+        self.assertTrue(
+            should_skip_daily_assignment_for_catchup_closing(
+                source="slash_test",
+                run_date=dt.date(2026, 5, 2),
+                closing_decision=second_half,
+            )
+        )
 
     def test_is_shift_schedule_current_for_run_date(self) -> None:
         schedule = {
@@ -488,3 +552,154 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
         self.assertEqual(decision.closing_decision.phase, "second_half")
         self.assertEqual(decision.closing_decision.period_start, dt.date(2026, 3, 16))
         self.assertEqual(decision.target_work_dates, ("2026-03-20", "2026-03-30"))
+
+    def test_resolve_kintai_preflight_auto_run_triggers_first_half_closing_after_16th(self) -> None:
+        schedule = {
+            "months": [
+                {
+                    "version": 1,
+                    "updated_at": "2026-03-01T00:00:00+09:00",
+                    "target_month": "2026-03",
+                    "shift_templates": {
+                        "D": {"label": "09:00-18:00", "start_time": "0900", "end_time": "1800"},
+                    },
+                    "entries": [
+                        {"work_date": "2026-03-02", "shift": "D"},
+                        {"work_date": "2026-03-10", "shift": "D"},
+                    ],
+                }
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            schedule_path = Path(tmp_dir) / "shift_schedule.json"
+            schedule_path.write_text(json.dumps(schedule), encoding="utf-8")
+            decision = resolve_kintai_preflight(
+                KintaiAutomationConfig(
+                    login_url="https://example.com",
+                    corp_id="corp",
+                    user_id="user",
+                    password="pw",
+                    shift_schedule_path=str(schedule_path),
+                ),
+                run_date=dt.date(2026, 3, 18),
+                require_schedule=True,
+                auto_run=True,
+            )
+
+        self.assertFalse(decision.skipped, decision.reason)
+        self.assertIsNone(decision.daily_target_date)
+        self.assertIsNotNone(decision.closing_decision)
+        assert decision.closing_decision is not None
+        self.assertEqual(decision.closing_decision.phase, "first_half")
+        self.assertEqual(decision.closing_decision.period_end, dt.date(2026, 3, 15))
+        self.assertEqual(decision.target_work_dates, ("2026-03-02", "2026-03-10"))
+
+    def test_resolve_kintai_preflight_auto_run_triggers_second_half_closing_after_month_start(self) -> None:
+        schedule = {
+            "months": [
+                {
+                    "version": 1,
+                    "updated_at": "2026-03-01T00:00:00+09:00",
+                    "target_month": "2026-03",
+                    "shift_templates": {
+                        "D": {"label": "09:00-18:00", "start_time": "0900", "end_time": "1800"},
+                    },
+                    "entries": [
+                        {"work_date": "2026-03-20", "shift": "D"},
+                        {"work_date": "2026-03-30", "shift": "D"},
+                    ],
+                }
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            schedule_path = Path(tmp_dir) / "shift_schedule.json"
+            schedule_path.write_text(json.dumps(schedule), encoding="utf-8")
+            decision = resolve_kintai_preflight(
+                KintaiAutomationConfig(
+                    login_url="https://example.com",
+                    corp_id="corp",
+                    user_id="user",
+                    password="pw",
+                    shift_schedule_path=str(schedule_path),
+                ),
+                run_date=dt.date(2026, 4, 5),
+                require_schedule=True,
+                auto_run=True,
+            )
+
+        self.assertFalse(decision.skipped, decision.reason)
+        self.assertIsNotNone(decision.closing_decision)
+        assert decision.closing_decision is not None
+        self.assertEqual(decision.closing_decision.phase, "second_half")
+        self.assertEqual(decision.closing_decision.period_start, dt.date(2026, 3, 16))
+        self.assertEqual(decision.target_work_dates, ("2026-03-20", "2026-03-30"))
+
+    def test_run_kintai_automation_enables_closing_for_slash_source(self) -> None:
+        preflight = KintaiPreflightDecision(
+            skipped=True,
+            reason="skip",
+            run_date=dt.date(2026, 3, 18),
+            target_date=None,
+            start_time="2000",
+            end_time="3210",
+            break_minutes="0",
+            night_break_minutes="120",
+            target_work_dates=(),
+        )
+        captured: list[bool] = []
+
+        def fake_resolve(config, *, run_date, require_schedule, auto_run=False):
+            captured.append(bool(auto_run))
+            return preflight
+
+        with patch("kintai_automation.resolve_kintai_preflight", side_effect=fake_resolve):
+            result = asyncio.run(
+                run_kintai_automation(
+                    KintaiAutomationConfig(
+                        login_url="https://example.com",
+                        corp_id="corp",
+                        user_id="user",
+                        password="pw",
+                    ),
+                    source="slash",
+                    request_send_mail=True,
+                )
+            )
+
+        self.assertTrue(result.skipped)
+        self.assertEqual(captured, [True])
+
+    def test_run_kintai_automation_enables_closing_for_slash_test_source(self) -> None:
+        preflight = KintaiPreflightDecision(
+            skipped=True,
+            reason="skip",
+            run_date=dt.date(2026, 3, 18),
+            target_date=None,
+            start_time="2000",
+            end_time="3210",
+            break_minutes="0",
+            night_break_minutes="120",
+            target_work_dates=(),
+        )
+        captured: list[bool] = []
+
+        def fake_resolve(config, *, run_date, require_schedule, auto_run=False):
+            captured.append(bool(auto_run))
+            return preflight
+
+        with patch("kintai_automation.resolve_kintai_preflight", side_effect=fake_resolve):
+            result = asyncio.run(
+                run_kintai_automation(
+                    KintaiAutomationConfig(
+                        login_url="https://example.com",
+                        corp_id="corp",
+                        user_id="user",
+                        password="pw",
+                    ),
+                    source="slash_test",
+                    request_send_mail=False,
+                )
+            )
+
+        self.assertTrue(result.skipped)
+        self.assertEqual(captured, [True])
