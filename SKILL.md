@@ -68,6 +68,7 @@
 5. 勤務日のみを月単位の `.json` データに整形し、原則として [`ops/kintai/shift_schedule.json`](/Users/tamakuwa/seika/ops/kintai/shift_schedule.json) へ反映する。
 6. 既存の `months` 配列がある場合は、同月置換または最古月削除ルールを適用して更新する。
 7. 更新後の [`ops/kintai/shift_schedule.json`](/Users/tamakuwa/seika/ops/kintai/shift_schedule.json) をユーザーに確認してもらう。
+8. 明示的に止められていない限り、更新した `target_month` を [`scripts/sync_shift_calendar.py`](/Users/tamakuwa/seika/scripts/sync_shift_calendar.py) で macOS Calendar に同期する。
 
 ## 確認観点
 - アルファベット1文字以外を誤って勤務扱いしていないか。
@@ -76,6 +77,23 @@
 - PDF入力時に、日付ヘッダ件数と `Shoto` セル件数が一致しているか。
 - `months` 配列が最大3か月に保たれているか。
 - 同月更新時に重複追加ではなく置換になっているか。
+- Calendar 同期後、対象月の予定が `シフト<SHIFT_CODE>` のタイトルで反映されているか。
+- Calendar 同期はバックグラウンドで行い、前面アプリを奪っていないか。
+
+## Calendar 同期ルール
+- 実行は原則 [`scripts/sync_shift_calendar.py`](/Users/tamakuwa/seika/scripts/sync_shift_calendar.py) を使う。
+- 例:
+  - `python3 scripts/sync_shift_calendar.py --month 2026-05`
+  - `python3 scripts/sync_shift_calendar.py --month 2026-05 --dry-run`
+- 予定タイトルは必ず `シフト<SHIFT_CODE>` とする。
+  - 例: `H` なら `シフトH`
+  - `A` なら `シフトA`
+- シフトコードが増えても、タイトルは固定で `シフトH` にせず、その日の `shift` 値を使う。
+- 予定時刻は `shift_templates` または entry override の `start_time` / `end_time` から組み立てる。
+- `end_time` が `2400` を超える夜勤は翌日へ跨る予定として登録する。
+- 同月再同期時は、同月の `seika-shift-sync` マーカー付き予定を一度消してから再作成し、重複を残さない。
+- 同期先カレンダーは、明示指定がなければ最初の書き込み可能カレンダーを使う。
+- Calendar アプリを前面に出さず、バックグラウンドで同期する。
 
 # hoyoverse-topup-purchase
 
