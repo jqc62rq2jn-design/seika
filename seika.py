@@ -18,6 +18,7 @@ from codex_job_queue import CodexJob, CodexJobEnqueueResult, CodexJobQueue
 from codex_restart_notifier import CodexRestartNotifier
 from seika_restart_notifier import SeikaRestartNotifier
 from codex_typing import maybe_typing
+from email_notifier import FailureEmailNotifier
 from kintai_automation import (
     KintaiAutomationConfig,
     KintaiRunResult,
@@ -207,6 +208,10 @@ year_progress_service = YearProgressService(
     timezone_name=config.year_progress_timezone,
     interval_seconds=config.year_progress_check_interval_seconds,
     state_path=config.year_progress_state_path,
+)
+failure_email_notifier = FailureEmailNotifier(
+    config=config.failure_email_config,
+    logger=logger,
 )
 kintai_execution_lock = asyncio.Lock()
 codex_exec_locks = ThreadScopedLockManager()
@@ -646,6 +651,7 @@ kintai_auto_run_service = KintaiAutoRunService(
     execute_run=_execute_kintai_run,
     execution_lock=kintai_execution_lock,
     audit_recorder=_record_audit,
+    failure_email_sender=failure_email_notifier.send_kintai_failure,
     logger=logger,
 )
 

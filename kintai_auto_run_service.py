@@ -119,6 +119,7 @@ class KintaiAutoRunService:
         execute_run: Callable[[KintaiAutomationConfig, bool, str], Awaitable[KintaiRunResult]],
         execution_lock: asyncio.Lock,
         audit_recorder: Callable[..., None] | None = None,
+        failure_email_sender: Callable[..., Awaitable[bool]] | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
         self.logger = logger or logging.getLogger(__name__)
@@ -128,6 +129,7 @@ class KintaiAutoRunService:
         self.execute_run = execute_run
         self.execution_lock = execution_lock
         self.audit_recorder = audit_recorder
+        self.failure_email_sender = failure_email_sender
         self.state_path = Path(config.state_path).expanduser()
         self.plan_path = Path(config.plan_path).expanduser()
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -822,31 +824,57 @@ class KintaiAutoRunService:
         target_work_dates: tuple[str, ...],
         screenshot_path: str,
     ) -> None:
-        if self.config.channel_id <= 0:
-            self.logger.warning("[kintai_auto_run] failure notification skipped because channel is not configured")
-            return
-        try:
-            channel = self.discord_client.get_channel(self.config.channel_id)
-            if channel is None:
-                channel = await self.discord_client.fetch_channel(self.config.channel_id)
-            await channel.send(
-                "\n".join(
-                    [
-                        "[kintai_auto_run failure]",
-                        f"status={status}",
-                        f"run_date={run_date}",
-                        f"target_date={target_date or '-'}",
-                        f"target_work_dates={','.join(target_work_dates) if target_work_dates else '-'}",
-                        f"scheduled_for={scheduled_for or '-'}",
-                        f"send_mail={self.config.send_mail}",
-                        f"reason={_compact_reason(reason, max_chars=400)}",
-                        f"screenshot={describe_kintai_screenshot(screenshot_path)}",
-                    ]
+        body_lines = [
+            "[kintai_auto_run failure]",
+            f"status={status}",
+            f"run_date={run_date}",
+            f"target_date={target_date or '-'}",
+            f"target_work_dates={','.join(target_work_dates) if target_work_dates else '-'}",
+            f"scheduled_for={scheduled_for or '-'}",
+            f"send_mail={self.config.send_mail}",
+            f"reason={_compact_reason(reason, max_chars=400)}",
+            f"screenshot={describe_kintai_screenshot(screenshot_path)}",
+        ]
+        channel_notified = False
+        email_notified = False
+
+        if self.config.channel_id > 0:
+            try:
+                channel = self.discord_client.get_channel(self.config.channel_id)
+                if channel is None:
+                    channel = await self.discord_client.fetch_channel(self.config.channel_id)
+                await channel.send("\n".join(body_lines))
+                channel_notified = True
+            except Exception:
+                self.logger.exception(
+                    "[kintai_auto_run] failure notification failed channel_id=%s run_date=%s",
+                    self.config.channel_id,
+                    run_date,
                 )
+        else:
+            self.logger.warning(
+                "[kintai_auto_run] discord failure notification skipped because channel is not configured"
             )
-        except Exception:
-            self.logger.exception(
-                "[kintai_auto_run] failure notification failed channel_id=%s run_date=%s",
-                self.config.channel_id,
+
+        if self.failure_email_sender is not None:
+            try:
+                email_notified = await self.failure_email_sender(
+                    run_date=run_date,
+                    status=status,
+                    reason=reason,
+                    scheduled_for=scheduled_for,
+                    target_date=target_date,
+                    target_work_dates=target_work_dates,
+                    screenshot_path=screenshot_path,
+                )
+            except Exception:
+                self.logger.exception(
+                    "[kintai_auto_run] failure email notification failed run_date=%s",
+                    run_date,
+                )
+
+        if not channel_notified and not email_notified:
+            self.logger.warning(
+                "[kintai_auto_run] no failure notification channel succeeded run_date=%s",
                 run_date,
             )
