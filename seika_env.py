@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from dotenv import load_dotenv
+from email_notifier import FailureEmailConfig
 from seika_runtime_policy import parse_quiet_hours_spec
 
 DEFAULT_SEIKA_CODEX_EXEC_MODEL = "gpt-5.4"
@@ -348,6 +349,47 @@ def _load_kintai_auto_run_config(target_channel_ids: set[int]) -> dict[str, obje
     }
 
 
+def _load_failure_email_config() -> dict[str, object]:
+    return {
+        "failure_email_config": FailureEmailConfig(
+            enabled=_parse_multi_env_bool(
+                "SEIKA_FAILURE_EMAIL_ENABLED",
+                default=False,
+            ),
+            smtp_host=first_env("SEIKA_FAILURE_EMAIL_SMTP_HOST"),
+            smtp_port=_parse_multi_env_int(
+                "SEIKA_FAILURE_EMAIL_SMTP_PORT",
+                default=587,
+                minimum=1,
+            ),
+            smtp_username=first_env("SEIKA_FAILURE_EMAIL_SMTP_USERNAME"),
+            from_address=first_env("SEIKA_FAILURE_EMAIL_FROM"),
+            to_address=first_env("SEIKA_FAILURE_EMAIL_TO"),
+            use_starttls=_parse_multi_env_bool(
+                "SEIKA_FAILURE_EMAIL_USE_STARTTLS",
+                default=True,
+            ),
+            timeout_seconds=_parse_multi_env_int(
+                "SEIKA_FAILURE_EMAIL_TIMEOUT_SECONDS",
+                default=20,
+                minimum=1,
+            ),
+            keychain_service=first_env(
+                "SEIKA_FAILURE_EMAIL_KEYCHAIN_SERVICE",
+                default="seika-icloud-smtp",
+            ),
+            keychain_account=first_env(
+                "SEIKA_FAILURE_EMAIL_KEYCHAIN_ACCOUNT",
+                default="smtp_password",
+            ),
+            subject_prefix=first_env(
+                "SEIKA_FAILURE_EMAIL_SUBJECT_PREFIX",
+                default="[seika]",
+            ),
+        )
+    }
+
+
 def _load_join_config() -> dict[str, object]:
     join_delay_min_seconds = max(0.0, env_float("JOIN_DELAY_MIN_SECONDS", 8.0))
     join_delay_max_seconds = max(join_delay_min_seconds, env_float("JOIN_DELAY_MAX_SECONDS", 45.0))
@@ -586,6 +628,7 @@ class SeikaConfig:
     kintai_auto_run_plan_path: str
     kintai_auto_run_history_retention_days: int
     kintai_auto_run_poll_seconds: int
+    failure_email_config: FailureEmailConfig
     apple_music_presence_enabled: bool
     x_feed_enabled: bool
     pixiv_feed_enabled: bool
@@ -615,6 +658,7 @@ def load_config() -> SeikaConfig:
     runtime_control_config = _load_runtime_control_config()
     year_progress_config = _load_year_progress_config(targeting_config["target_channel_ids"])  # type: ignore[arg-type]
     kintai_auto_run_config = _load_kintai_auto_run_config(targeting_config["target_channel_ids"])  # type: ignore[arg-type]
+    failure_email_config = _load_failure_email_config()
     join_config = _load_join_config()
     persona_config = _load_persona_config()
     usage_config = _load_usage_config()
@@ -703,6 +747,7 @@ def load_config() -> SeikaConfig:
         kintai_auto_run_plan_path=kintai_auto_run_config["kintai_auto_run_plan_path"],  # type: ignore[arg-type]
         kintai_auto_run_history_retention_days=kintai_auto_run_config["kintai_auto_run_history_retention_days"],  # type: ignore[arg-type]
         kintai_auto_run_poll_seconds=kintai_auto_run_config["kintai_auto_run_poll_seconds"],  # type: ignore[arg-type]
+        failure_email_config=failure_email_config["failure_email_config"],  # type: ignore[arg-type]
         apple_music_presence_enabled=feature_flags["apple_music_presence_enabled"],  # type: ignore[arg-type]
         x_feed_enabled=feature_flags["x_feed_enabled"],  # type: ignore[arg-type]
         pixiv_feed_enabled=feature_flags["pixiv_feed_enabled"],  # type: ignore[arg-type]

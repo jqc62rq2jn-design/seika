@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from email_notifier import FailureEmailConfig
 from seika_env import SeikaConfig
 
 
@@ -86,6 +87,7 @@ def make_config(**overrides) -> SeikaConfig:
         "kintai_auto_run_plan_path": "data/kintai_auto_run_plan.json",
         "kintai_auto_run_history_retention_days": 90,
         "kintai_auto_run_poll_seconds": 15,
+        "failure_email_config": FailureEmailConfig(),
         "apple_music_presence_enabled": False,
         "x_feed_enabled": False,
         "pixiv_feed_enabled": False,
