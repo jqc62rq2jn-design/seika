@@ -492,6 +492,33 @@ python3 -m unittest \
 - 既定で headful/slow-mo/画面保持が有効です。不要なら `--headless` / `--slow-mo-ms 0` / `--hold-seconds 0` を指定します。
 - `--send-mail` は実送信を行います（さらに環境側で `KINTAI_FINAL_MAIL_SEND_ENABLED=true` が必要です）。
 
+## Kintai Failure Email Notification
+
+`kintai_auto_run` の失敗時に Discord 通知に加えて SMTP メール通知を送れます。現在の実装は iCloud Mail を想定しています。
+
+```env
+SEIKA_FAILURE_EMAIL_ENABLED=true
+SEIKA_FAILURE_EMAIL_SMTP_HOST=smtp.mail.me.com
+SEIKA_FAILURE_EMAIL_SMTP_PORT=587
+SEIKA_FAILURE_EMAIL_SMTP_USERNAME=seika_higuchi@icloud.com
+SEIKA_FAILURE_EMAIL_FROM=seika_higuchi@icloud.com
+SEIKA_FAILURE_EMAIL_TO=your-address@example.com
+SEIKA_FAILURE_EMAIL_USE_STARTTLS=true
+SEIKA_FAILURE_EMAIL_TIMEOUT_SECONDS=20
+SEIKA_FAILURE_EMAIL_KEYCHAIN_SERVICE=seika-icloud-smtp
+SEIKA_FAILURE_EMAIL_KEYCHAIN_ACCOUNT=smtp_password
+```
+
+SMTP パスワードは `.env` ではなく Keychain に保存します。
+
+```bash
+security add-generic-password -a smtp_password -s seika-icloud-smtp -w
+```
+
+`SEIKA_FAILURE_EMAIL_FROM` に iCloud alias を使う場合でも、`SEIKA_FAILURE_EMAIL_SMTP_USERNAME` は元の iCloud Mail アカウントを使う必要があることがあります。
+
+通知メールの件名は既定で `[seika][kintai_auto_run] failure <run_date>` です。
+
 ## Operational Commands
 
 - `/seika status`: 既定は `ephemeral`。`public=true` を付けた時だけチャンネル公開で表示し、その場合は ID / path / sandbox 詳細を要約します。
