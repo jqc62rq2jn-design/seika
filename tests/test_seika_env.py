@@ -55,6 +55,11 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.kintai_auto_run_plan_path, "data/kintai_auto_run_plan.json")
         self.assertEqual(config.kintai_auto_run_history_retention_days, 90)
         self.assertEqual(config.kintai_auto_run_poll_seconds, 15)
+        self.assertFalse(config.failure_email_config.enabled)
+        self.assertEqual(config.failure_email_config.smtp_host, "")
+        self.assertEqual(config.failure_email_config.smtp_port, 587)
+        self.assertEqual(config.failure_email_config.keychain_service, "seika-icloud-smtp")
+        self.assertEqual(config.failure_email_config.keychain_account, "smtp_password")
         self.assertFalse(config.apple_music_presence_enabled)
         self.assertTrue(config.pixiv_feed_enabled)
         self.assertTrue(config.youtube_feed_enabled)
@@ -132,6 +137,17 @@ class SeikaEnvTests(unittest.TestCase):
             "KINTAI_AUTO_RUN_PLAN_PATH": "/tmp/kintai_auto_run_plan.json",
             "KINTAI_AUTO_RUN_HISTORY_RETENTION_DAYS": "45",
             "KINTAI_AUTO_RUN_POLL_SECONDS": "25",
+            "SEIKA_FAILURE_EMAIL_ENABLED": "true",
+            "SEIKA_FAILURE_EMAIL_SMTP_HOST": "smtp.mail.me.com",
+            "SEIKA_FAILURE_EMAIL_SMTP_PORT": "2525",
+            "SEIKA_FAILURE_EMAIL_SMTP_USERNAME": "notify@icloud.com",
+            "SEIKA_FAILURE_EMAIL_FROM": "notify@icloud.com",
+            "SEIKA_FAILURE_EMAIL_TO": "owner@example.com",
+            "SEIKA_FAILURE_EMAIL_USE_STARTTLS": "false",
+            "SEIKA_FAILURE_EMAIL_TIMEOUT_SECONDS": "12",
+            "SEIKA_FAILURE_EMAIL_KEYCHAIN_SERVICE": "custom-service",
+            "SEIKA_FAILURE_EMAIL_KEYCHAIN_ACCOUNT": "custom-account",
+            "SEIKA_FAILURE_EMAIL_SUBJECT_PREFIX": "[notify]",
             "APPLE_MUSIC_PRESENCE_ENABLED": "true",
             "TMDB_API_KEY": "tmdb-key",
             "TMDB_REGION": "jp",
@@ -199,6 +215,17 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.kintai_auto_run_plan_path, "/tmp/kintai_auto_run_plan.json")
         self.assertEqual(config.kintai_auto_run_history_retention_days, 45)
         self.assertEqual(config.kintai_auto_run_poll_seconds, 25)
+        self.assertTrue(config.failure_email_config.enabled)
+        self.assertEqual(config.failure_email_config.smtp_host, "smtp.mail.me.com")
+        self.assertEqual(config.failure_email_config.smtp_port, 2525)
+        self.assertEqual(config.failure_email_config.smtp_username, "notify@icloud.com")
+        self.assertEqual(config.failure_email_config.from_address, "notify@icloud.com")
+        self.assertEqual(config.failure_email_config.to_address, "owner@example.com")
+        self.assertFalse(config.failure_email_config.use_starttls)
+        self.assertEqual(config.failure_email_config.timeout_seconds, 12)
+        self.assertEqual(config.failure_email_config.keychain_service, "custom-service")
+        self.assertEqual(config.failure_email_config.keychain_account, "custom-account")
+        self.assertEqual(config.failure_email_config.subject_prefix, "[notify]")
         self.assertTrue(config.apple_music_presence_enabled)
         self.assertTrue(config.youtube_feed_enabled)
         self.assertTrue(config.cover_feed_enabled)

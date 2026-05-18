@@ -75,7 +75,8 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
         target_work_date: str | None = None,
         send_mail: bool = True,
         execute_result: KintaiRunResult | None = None,
-    ) -> tuple[KintaiAutoRunService, AsyncMock, _FakeChannel]:
+        failure_email_sender: AsyncMock | None = None,
+    ) -> tuple[KintaiAutoRunService, AsyncMock, _FakeChannel, AsyncMock]:
         schedule_path = Path(tmp_dir) / "shift_schedule.json"
         _write_schedule(
             schedule_path,
@@ -96,6 +97,7 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
                 source="auto_run",
             )
         )
+        email_sender = failure_email_sender or AsyncMock(return_value=True)
         service = KintaiAutoRunService(
             discord_client=_FakeDiscordClient({456: channel}),
             config=KintaiAutoRunConfig(
@@ -122,8 +124,9 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
             execute_run=execute_run,
             execution_lock=asyncio.Lock(),
             audit_recorder=lambda **_kwargs: None,
+            failure_email_sender=email_sender,
         )
-        return service, execute_run, channel
+        return service, execute_run, channel, email_sender
 
     def _pin_today_schedule(self, service: KintaiAutoRunService, *, now: dt.datetime) -> None:
         refresh_at = now.replace(hour=8, minute=0, second=0, microsecond=0)
@@ -153,7 +156,7 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_maybe_tick_executes_on_weekend_when_shift_exists(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         with tempfile.TemporaryDirectory() as tmp_dir:
-            service, execute_run, _channel = self._build_service(
+            service, execute_run, _channel, _email_sender = self._build_service(
                 tmp_dir=tmp_dir,
                 target_work_date="2026-03-13",
             )
@@ -169,7 +172,7 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_maybe_tick_records_skip_without_running_when_plan_is_skip(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         with tempfile.TemporaryDirectory() as tmp_dir:
-            service, execute_run, _channel = self._build_service(
+            service, execute_run, _channel, _email_sender = self._build_service(
                 tmp_dir=tmp_dir,
                 include_target=False,
             )
@@ -183,7 +186,7 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_dry_run_manual_claim_does_not_prevent_auto_run(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         with tempfile.TemporaryDirectory() as tmp_dir:
-            service, execute_run, _channel = self._build_service(tmp_dir=tmp_dir)
+            service, execute_run, _channel, _email_sender = self._build_service(tmp_dir=tmp_dir)
             now = dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz)
             self._pin_today_schedule(service, now=now)
             service.record_manual_claim(
@@ -204,7 +207,7 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_successful_manual_claim_prevents_auto_run(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         with tempfile.TemporaryDirectory() as tmp_dir:
-            service, execute_run, _channel = self._build_service(tmp_dir=tmp_dir)
+            service, execute_run, _channel, _email_sender = self._build_service(tmp_dir=tmp_dir)
             now = dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz)
             self._pin_today_schedule(service, now=now)
             service.record_manual_claim(
@@ -225,7 +228,7 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_manual_claim_does_not_prevent_auto_run(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         with tempfile.TemporaryDirectory() as tmp_dir:
-            service, execute_run, _channel = self._build_service(tmp_dir=tmp_dir)
+            service, execute_run, _channel, _email_sender = self._build_service(tmp_dir=tmp_dir)
             now = dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz)
             self._pin_today_schedule(service, now=now)
             service.record_manual_claim(
@@ -246,7 +249,7 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_maybe_tick_does_not_catch_up_after_window(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         with tempfile.TemporaryDirectory() as tmp_dir:
-            service, execute_run, _channel = self._build_service(tmp_dir=tmp_dir)
+            service, execute_run, _channel, _email_sender = self._build_service(tmp_dir=tmp_dir)
 
             await service.maybe_tick(now=dt.datetime(2026, 3, 3, 9, 5, tzinfo=tz))
 
@@ -260,7 +263,7 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
             screenshot_path = Path(tmp_dir) / "private" / "failure.png"
             screenshot_path.parent.mkdir(parents=True, exist_ok=True)
             screenshot_path.write_text("png", encoding="utf-8")
-            service, execute_run, channel = self._build_service(
+            service, execute_run, channel, email_sender = self._build_service(
                 tmp_dir=tmp_dir,
                 execute_result=KintaiRunResult(
                     ok=False,
@@ -292,13 +295,47 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("[kintai_auto_run failure]", channel.messages[0])
             self.assertIn("screenshot=取得済み", channel.messages[0])
             self.assertNotIn(str(screenshot_path), channel.messages[0])
+            email_sender.assert_awaited_once()
             snapshot = service.status_snapshot(now=dt.datetime(2026, 3, 3, 8, 46, tzinfo=tz))
             self.assertEqual(snapshot.today_status, "failure")
+
+    async def test_failure_email_is_sent_even_when_discord_channel_is_not_configured(self) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            service, execute_run, channel, email_sender = self._build_service(
+                tmp_dir=tmp_dir,
+                execute_result=KintaiRunResult(
+                    ok=False,
+                    skipped=False,
+                    sent_mail=False,
+                    reason="login failed",
+                    final_url="",
+                    screenshot_path="",
+                    dialogs=(),
+                    source="auto_run",
+                ),
+            )
+            service.config = KintaiAutoRunConfig(
+                **{
+                    **service.config.__dict__,
+                    "channel_id": 0,
+                }
+            )
+            self._pin_today_schedule(
+                service,
+                now=dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz),
+            )
+
+            await service.maybe_tick(now=dt.datetime(2026, 3, 3, 8, 45, tzinfo=tz))
+
+            execute_run.assert_awaited_once()
+            self.assertEqual(channel.messages, [])
+            email_sender.assert_awaited_once()
 
     async def test_maybe_tick_builds_today_plan_after_window_start_when_plan_is_missing(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         with tempfile.TemporaryDirectory() as tmp_dir:
-            service, execute_run, _channel = self._build_service(tmp_dir=tmp_dir, send_mail=True)
+            service, execute_run, _channel, _email_sender = self._build_service(tmp_dir=tmp_dir, send_mail=True)
             scheduled = dt.datetime(2026, 3, 3, 8, 30, tzinfo=tz)
 
             with patch(
@@ -316,7 +353,7 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_refresh_preserves_today_when_fingerprint_changes_after_window_start(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         with tempfile.TemporaryDirectory() as tmp_dir:
-            service1, _execute_run1, _channel1 = self._build_service(tmp_dir=tmp_dir, send_mail=True)
+            service1, _execute_run1, _channel1, _email_sender1 = self._build_service(tmp_dir=tmp_dir, send_mail=True)
             scheduled = dt.datetime(2026, 3, 3, 8, 30, tzinfo=tz)
             with patch(
                 "kintai_auto_run_service.choose_random_run_datetime",
@@ -324,7 +361,7 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
             ):
                 service1._refresh_plan_if_needed(dt.datetime(2026, 3, 3, 8, 0, tzinfo=tz))
 
-            service2, execute_run2, _channel2 = self._build_service(tmp_dir=tmp_dir, send_mail=False)
+            service2, execute_run2, _channel2, _email_sender2 = self._build_service(tmp_dir=tmp_dir, send_mail=False)
             with patch(
                 "kintai_auto_run_service.choose_random_run_datetime",
                 return_value=scheduled,
