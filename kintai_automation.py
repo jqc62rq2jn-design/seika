@@ -833,6 +833,29 @@ def collect_shift_schedule_period_assignments(
     )
 
 
+def should_consider_closing_for_source(source: str) -> bool:
+    normalized = (source or "").strip()
+    return normalized in {"auto_run", "slash", "slash_test"}
+
+
+def should_skip_daily_assignment_for_catchup_closing(
+    *,
+    source: str,
+    run_date: dt.date,
+    closing_decision: KintaiClosingDecision | None,
+) -> bool:
+    normalized = (source or "").strip()
+    if normalized not in {"slash", "slash_test"}:
+        return False
+    if closing_decision is None:
+        return False
+    if closing_decision.phase == "first_half":
+        return run_date.day > 16
+    if closing_decision.phase == "second_half":
+        return run_date.day > 1
+    return False
+
+
 def resolve_auto_run_closing_decision(
     schedule: Mapping[str, object],
     *,
@@ -851,13 +874,13 @@ def resolve_auto_run_closing_decision(
             "second_half",
             previous_month_start.replace(day=16),
             previous_month_end,
-            run_date.day == 1,
+            1 <= run_date.day <= 15,
         ),
         (
             "first_half",
             current_month_start,
             current_month_start.replace(day=15),
-            run_date.day == 16,
+            run_date.day >= 16,
         ),
     ]
 
@@ -912,7 +935,7 @@ async def run_kintai_automation(
         config,
         run_date=run_date,
         require_schedule=False,
-        auto_run=(source == "auto_run"),
+        auto_run=should_consider_closing_for_source(source),
     )
     if preflight.warning:
         active_logger.warning(
@@ -1760,6 +1783,12 @@ async def run_kintai_automation(
                         return False
                     return task.exception() is None
 
+                closing_decision = preflight.closing_decision
+                skip_daily_assignment = should_skip_daily_assignment_for_catchup_closing(
+                    source=source,
+                    run_date=run_date,
+                    closing_decision=closing_decision,
+                )
                 daily_assignment = (
                     KintaiWorkAssignment(
                         work_date=preflight.daily_target_date,
@@ -1769,10 +1798,9 @@ async def run_kintai_automation(
                         break_minutes=input_break_minutes,
                         night_break_minutes=input_night_break_minutes,
                     )
-                    if preflight.daily_target_date is not None
+                    if preflight.daily_target_date is not None and not skip_daily_assignment
                     else None
                 )
-                closing_decision = preflight.closing_decision
                 did_closing_approval = False
                 closing_skipped_reason = ""
                 applied_work_dates: list[str] = []
