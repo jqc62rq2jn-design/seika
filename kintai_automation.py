@@ -664,6 +664,25 @@ def resolve_kintai_preflight(
     target_work_dates = (
         closing_decision.target_work_dates if closing_decision is not None else selection.target_work_dates
     )
+    if closing_decision is not None and should_skip_daily_assignment_for_catchup_closing(
+        source="auto_run" if auto_run else "manual",
+        run_date=run_date,
+        daily_target_date=selection.target_date,
+        closing_decision=closing_decision,
+    ):
+        return KintaiPreflightDecision(
+            skipped=False,
+            reason="",
+            run_date=run_date,
+            target_date=closing_decision.period_end,
+            start_time=config.start_time,
+            end_time=config.end_time,
+            break_minutes=config.break_minutes,
+            night_break_minutes=config.night_break_minutes,
+            target_work_dates=target_work_dates,
+            daily_target_date=None,
+            closing_decision=closing_decision,
+        )
     if selection.skipped or selection.target_date is None:
         if closing_decision is not None:
             return KintaiPreflightDecision(
@@ -842,18 +861,28 @@ def should_skip_daily_assignment_for_catchup_closing(
     *,
     source: str,
     run_date: dt.date,
+    daily_target_date: dt.date | None,
     closing_decision: KintaiClosingDecision | None,
 ) -> bool:
-    normalized = (source or "").strip()
-    if normalized not in {"slash", "slash_test"}:
-        return False
+    _ = (source or "").strip()
+    _ = run_date
     if closing_decision is None:
         return False
-    if closing_decision.phase == "first_half":
-        return run_date.day > 16
-    if closing_decision.phase == "second_half":
-        return run_date.day > 1
-    return False
+    if daily_target_date is None:
+        return False
+    if daily_target_date.isoformat() in closing_decision.target_work_dates:
+        return False
+    return daily_target_date > closing_decision.period_end
+
+
+def should_trigger_first_half_closing_early(
+    assignments: tuple[KintaiWorkAssignment, ...],
+    *,
+    run_date: dt.date,
+) -> bool:
+    if not assignments:
+        return False
+    return max(assignment.work_date for assignment in assignments) <= run_date
 
 
 def resolve_auto_run_closing_decision(
@@ -869,24 +898,12 @@ def resolve_auto_run_closing_decision(
     previous_month_end = current_month_start - dt.timedelta(days=1)
     previous_month_start = previous_month_end.replace(day=1)
 
-    candidates: list[tuple[str, dt.date, dt.date, bool]] = [
-        (
-            "second_half",
-            previous_month_start.replace(day=16),
-            previous_month_end,
-            1 <= run_date.day <= 15,
-        ),
-        (
-            "first_half",
-            current_month_start,
-            current_month_start.replace(day=15),
-            run_date.day >= 16,
-        ),
+    candidates: list[tuple[str, dt.date, dt.date]] = [
+        ("second_half", previous_month_start.replace(day=16), previous_month_end),
+        ("first_half", current_month_start, current_month_start.replace(day=15)),
     ]
 
-    for phase, period_start, period_end, should_check in candidates:
-        if not should_check:
-            continue
+    for phase, period_start, period_end in candidates:
         assignments, assignment_error = collect_shift_schedule_period_assignments(
             schedule,
             period_start=period_start,
@@ -899,7 +916,16 @@ def resolve_auto_run_closing_decision(
         if assignment_error:
             return None, assignment_error
         if not assignments:
-            return None, ""
+            continue
+        if phase == "second_half":
+            should_check = 1 <= run_date.day <= 15
+        else:
+            should_check = run_date.day >= 16 or should_trigger_first_half_closing_early(
+                assignments,
+                run_date=run_date,
+            )
+        if not should_check:
+            continue
         return (
             KintaiClosingDecision(
                 phase=phase,
@@ -1787,6 +1813,7 @@ async def run_kintai_automation(
                 skip_daily_assignment = should_skip_daily_assignment_for_catchup_closing(
                     source=source,
                     run_date=run_date,
+                    daily_target_date=preflight.daily_target_date,
                     closing_decision=closing_decision,
                 )
                 daily_assignment = (
