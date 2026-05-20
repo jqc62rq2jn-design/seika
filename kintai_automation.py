@@ -42,6 +42,8 @@ _ALLOWED_URL_PREFIXES = (
 
 _DATE_LABEL_PATTERN = re.compile(r"(\d{1,2})月\s*(\d{1,2})日")
 _CLOSETERM_MONTH_LABEL_PATTERN = re.compile(r"(\d{4})年\s*(\d{1,2})月")
+_FULL_DATE_TOKEN_PATTERN = re.compile(r"(\d{4})\s*[/-年]\s*(\d{1,2})\s*[/-月]\s*(\d{1,2})\s*日?")
+_MONTH_DAY_TOKEN_PATTERN = re.compile(r"(\d{1,2})\s*[/-月]\s*(\d{1,2})\s*日?")
 
 
 class KintaiAutomationError(RuntimeError):
@@ -215,6 +217,74 @@ def parse_schedule_date(raw: object) -> dt.date | None:
         return dt.date.fromisoformat(text)
     except ValueError:
         return None
+
+
+def infer_basic_info_period_year(*, run_date: dt.date, month: int) -> int:
+    candidates = (run_date.year - 1, run_date.year, run_date.year + 1)
+    best_year = run_date.year
+    best_distance = None
+    for year in candidates:
+        distance = abs((year - run_date.year) * 12 + (month - run_date.month))
+        if best_distance is None or distance < best_distance:
+            best_year = year
+            best_distance = distance
+    return best_year
+
+
+def parse_basic_info_period_end_date(period_text: object, *, run_date: dt.date) -> dt.date | None:
+    text = str(period_text or "").strip()
+    if not text:
+        return None
+
+    parsed_dates: list[dt.date] = []
+    for match in _FULL_DATE_TOKEN_PATTERN.finditer(text):
+        year, month, day = map(int, match.groups())
+        try:
+            parsed_dates.append(dt.date(year, month, day))
+        except ValueError:
+            continue
+    if parsed_dates:
+        return max(parsed_dates)
+
+    for match in _MONTH_DAY_TOKEN_PATTERN.finditer(text):
+        month, day = map(int, match.groups())
+        year = infer_basic_info_period_year(run_date=run_date, month=month)
+        try:
+            parsed_dates.append(dt.date(year, month, day))
+        except ValueError:
+            continue
+    if not parsed_dates:
+        return None
+    return max(parsed_dates)
+
+
+def detect_stale_basic_info_period(
+    rows: Iterable[Mapping[str, object]],
+    *,
+    run_date: dt.date,
+) -> str:
+    top_row: Mapping[str, object] | None = None
+    for row in rows:
+        period_text = str(row.get("period", "") or "").strip()
+        if not period_text:
+            continue
+        if not (bool(row.get("hasDaily")) or bool(row.get("hasClose"))):
+            continue
+        top_row = row
+        break
+    if top_row is None:
+        return ""
+
+    top_period = str(top_row.get("period", "") or "").strip()
+    period_end = parse_basic_info_period_end_date(top_period, run_date=run_date)
+    if period_end is None:
+        return ""
+    if period_end >= run_date:
+        return ""
+    return (
+        "基本情報選択画面の先頭期間が古いままです。勤怠表の更新が必要です。 "
+        f"top_period={top_period} top_period_end={period_end.isoformat()} run_date={run_date.isoformat()}"
+    )
 
 
 def parse_optional_int(raw: object) -> int | None:
@@ -1076,16 +1146,15 @@ async def run_kintai_automation(
             )
         )
 
-    async def _select_basic_info_daily_apply() -> None:
+    async def _extract_basic_info_selection_rows() -> list[dict[str, object]]:
         if page is None:
             raise KintaiAutomationError("ページが初期化されていません。")
-
-        # 未申請=あり の行を特定し、その行の「日々勤怠」ボタンをクリックする。
-        matches = await page.evaluate(
+        rows = await page.evaluate(
             """
             () => {
               const tables = Array.from(document.querySelectorAll("table"));
               const results = [];
+              let rowOrder = 0;
 
               for (const table of tables) {
                 const headerRow = table.querySelector("tr");
@@ -1100,21 +1169,37 @@ async def run_kintai_automation(
                 const rows = Array.from(table.querySelectorAll("tr")).slice(1);
                 for (const row of rows) {
                   const cells = Array.from(row.querySelectorAll("th,td"));
-                  if (cells.length <= unsubmittedIdx) continue;
-                  const unsubmittedText = (cells[unsubmittedIdx].innerText || "").trim();
-                  if (!unsubmittedText.includes("あり")) continue;
+                  if (cells.length === 0) continue;
 
-                  // 日々勤怠ボタンを探す（締め勤怠と誤クリックしないため「日々」を条件にする）
-                  const daily =
-                    row.querySelector('input[value*="日々"]') ||
-                    Array.from(row.querySelectorAll("button,a")).find((el) =>
-                      ((el.innerText || el.textContent || \"\").trim().includes(\"日々\"))
-                    );
-                  if (!daily) continue;
+                  const controls = Array.from(row.querySelectorAll("input,button,a"));
+                  const hasDaily = controls.some((el) => {
+                    const value = (el.value || "").trim();
+                    const label = ((el.innerText || el.textContent || "") + "").trim();
+                    const combined = `${value} ${label}`;
+                    return combined.includes("日々") && combined.includes("勤怠");
+                  });
+                  const hasClose = controls.some((el) => {
+                    const value = (el.value || "").trim();
+                    const label = ((el.innerText || el.textContent || "") + "").trim();
+                    const combined = `${value} ${label}`;
+                    return combined.includes("締め") && combined.includes("勤怠");
+                  });
+                  if (!hasDaily && !hasClose) continue;
 
-                  const jobCode = (cells[0]?.innerText || \"\").trim();
-                  const period = (cells[1]?.innerText || \"\").trim();
-                  results.push({ jobCode, period });
+                  const unsubmittedText =
+                    unsubmittedIdx >= 0 && cells.length > unsubmittedIdx
+                      ? (cells[unsubmittedIdx].innerText || "").trim()
+                      : "";
+
+                  results.push({
+                    jobCode: (cells[0]?.innerText || "").trim(),
+                    period: (cells[1]?.innerText || "").trim(),
+                    unsubmittedText,
+                    rowOrder,
+                    hasDaily,
+                    hasClose,
+                  });
+                  rowOrder += 1;
                 }
               }
 
@@ -1122,6 +1207,29 @@ async def run_kintai_automation(
             }
             """
         )
+        if not isinstance(rows, list):
+            return []
+        return [row for row in rows if isinstance(row, dict)]
+
+    async def _raise_if_basic_info_period_stale() -> None:
+        rows = await _extract_basic_info_selection_rows()
+        stale_reason = detect_stale_basic_info_period(rows, run_date=run_date)
+        if stale_reason:
+            raise KintaiAutomationError(stale_reason)
+
+    async def _select_basic_info_daily_apply() -> None:
+        if page is None:
+            raise KintaiAutomationError("ページが初期化されていません。")
+        await _raise_if_basic_info_period_stale()
+        rows = await _extract_basic_info_selection_rows()
+
+        # 未申請=あり の行を特定し、その行の「日々勤怠」ボタンをクリックする。
+        matches = [
+            row
+            for row in rows
+            if bool(row.get("hasDaily"))
+            and "あり" in str(row.get("unsubmittedText", "") or "")
+        ]
         if not matches:
             raise KintaiAutomationError(
                 "基本情報選択画面が表示されましたが、未申請=あり の行が見つかりませんでした。"
@@ -1187,49 +1295,16 @@ async def run_kintai_automation(
     async def _select_basic_info_close_apply() -> None:
         if page is None:
             raise KintaiAutomationError("ページが初期化されていません。")
+        await _raise_if_basic_info_period_stale()
+        rows = await _extract_basic_info_selection_rows()
 
         # 未申請=あり の行を特定し、その行の「締め勤怠」ボタンをクリックする。
-        matches = await page.evaluate(
-            """
-            () => {
-              const tables = Array.from(document.querySelectorAll("table"));
-              const results = [];
-
-              for (const table of tables) {
-                const headerRow = table.querySelector("tr");
-                if (!headerRow) continue;
-
-                const headers = Array.from(headerRow.querySelectorAll("th,td")).map((c) =>
-                  (c.innerText || "").trim()
-                );
-                const unsubmittedIdx = headers.findIndex((h) => h.includes("未申請"));
-                if (unsubmittedIdx < 0) continue;
-
-                const rows = Array.from(table.querySelectorAll("tr")).slice(1);
-                for (const row of rows) {
-                  const cells = Array.from(row.querySelectorAll("th,td"));
-                  if (cells.length <= unsubmittedIdx) continue;
-                  const unsubmittedText = (cells[unsubmittedIdx].innerText || "").trim();
-                  if (!unsubmittedText.includes("あり")) continue;
-
-                  // 締め勤怠ボタンを探す（日々勤怠と誤クリックしないため「締め」を条件にする）
-                  const close =
-                    row.querySelector('input[value*="締め"]') ||
-                    Array.from(row.querySelectorAll("button,a")).find((el) =>
-                      ((el.innerText || el.textContent || \"\").trim().includes(\"締め\"))
-                    );
-                  if (!close) continue;
-
-                  const jobCode = (cells[0]?.innerText || \"\").trim();
-                  const period = (cells[1]?.innerText || \"\").trim();
-                  results.push({ jobCode, period });
-                }
-              }
-
-              return results;
-            }
-            """
-        )
+        matches = [
+            row
+            for row in rows
+            if bool(row.get("hasClose"))
+            and "あり" in str(row.get("unsubmittedText", "") or "")
+        ]
         if not matches:
             raise KintaiAutomationError(
                 "基本情報選択画面が表示されましたが、未申請=あり の行が見つかりませんでした。"
