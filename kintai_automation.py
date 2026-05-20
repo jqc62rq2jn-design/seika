@@ -263,27 +263,28 @@ def detect_stale_basic_info_period(
     *,
     run_date: dt.date,
 ) -> str:
-    top_row: Mapping[str, object] | None = None
+    actionable_rows: list[Mapping[str, object]] = []
     for row in rows:
         period_text = str(row.get("period", "") or "").strip()
         if not period_text:
             continue
         if not (bool(row.get("hasDaily")) or bool(row.get("hasClose"))):
             continue
-        top_row = row
-        break
-    if top_row is None:
+        actionable_rows.append(row)
+
+    if len(actionable_rows) != 1:
         return ""
 
-    top_period = str(top_row.get("period", "") or "").strip()
-    period_end = parse_basic_info_period_end_date(top_period, run_date=run_date)
+    only_row = actionable_rows[0]
+    only_period = str(only_row.get("period", "") or "").strip()
+    period_end = parse_basic_info_period_end_date(only_period, run_date=run_date)
     if period_end is None:
         return ""
     if period_end >= run_date:
         return ""
     return (
-        "基本情報選択画面の先頭期間が古いままです。勤怠表の更新が必要です。 "
-        f"top_period={top_period} top_period_end={period_end.isoformat()} run_date={run_date.isoformat()}"
+        "基本情報選択画面の表示期間が古いままです。勤怠表の更新が必要です。 "
+        f"only_period={only_period} only_period_end={period_end.isoformat()} run_date={run_date.isoformat()}"
     )
 
 
