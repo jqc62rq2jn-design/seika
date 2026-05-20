@@ -3,7 +3,12 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from x_feed_config import MonitorConfig, build_browser_args
+from x_feed_config import (
+    MonitorConfig,
+    X_LOGIN_KEYCHAIN_SERVICE,
+    build_browser_args,
+    load_x_keychain_credentials,
+)
 
 
 class XFeedConfigTests(unittest.TestCase):
@@ -30,6 +35,41 @@ class XFeedConfigTests(unittest.TestCase):
                 config = MonitorConfig.from_env()
 
         self.assertTrue(config.disable_browser_sandbox)
+
+    def test_load_x_keychain_credentials_reads_username_password_and_email(self) -> None:
+        def fake_run(args, capture_output, text, check):
+            account = args[args.index("-a") + 1]
+            value = {
+                "login_username": "x-user\n",
+                "login_password": "x-pass\n",
+                "login_email": "x@example.com\n",
+            }[account]
+            return type("Completed", (), {"stdout": value})()
+
+        with patch("x_feed_config.shutil.which", return_value="/usr/bin/security"):
+            with patch("x_feed_config.subprocess.run", side_effect=fake_run):
+                self.assertEqual(
+                    load_x_keychain_credentials(X_LOGIN_KEYCHAIN_SERVICE),
+                    ("x-user", "x-pass", "x@example.com"),
+                )
+
+    def test_monitor_config_falls_back_to_x_keychain_credentials(self) -> None:
+        env = {
+            "TOKEN": "token",
+            "JOIN_TARGET_CHANNEL_ID": "123",
+            "X_TARGET_USERS": "openai",
+        }
+        with patch.dict("os.environ", env, clear=True):
+            with patch("x_feed_config.load_dotenv", return_value=True):
+                with patch(
+                    "x_feed_config.load_x_keychain_credentials",
+                    return_value=("x-user", "x-pass", "x@example.com"),
+                ):
+                    config = MonitorConfig.from_env()
+
+        self.assertEqual(config.login_username, "x-user")
+        self.assertEqual(config.login_password, "x-pass")
+        self.assertEqual(config.login_email, "x@example.com")
 
 
 if __name__ == "__main__":

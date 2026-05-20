@@ -18,6 +18,8 @@ from urllib.parse import quote
 
 from json_state_backup import load_json_dict_with_backup
 from x_feed_config import build_browser_args
+from x_feed_config import load_x_keychain_credentials
+from x_feed_config import X_LOGIN_KEYCHAIN_SERVICE
 from x_feed_scraper import XScraper
 
 try:
@@ -327,6 +329,13 @@ class MonitorConfig:
     def from_env(cls) -> "MonitorConfig":
         load_dotenv()
         login_email, login_password = load_hoyoverse_keychain_credentials()
+        x_login_username, x_login_password, x_login_email = load_x_keychain_credentials(
+            first_env(
+                "ZZZ_REDEMPTION_X_LOGIN_KEYCHAIN_SERVICE",
+                "X_LOGIN_KEYCHAIN_SERVICE",
+                default=X_LOGIN_KEYCHAIN_SERVICE,
+            )
+        )
 
         notify_channel_raw = first_env(
             "ZZZ_REDEMPTION_NOTIFY_CHANNEL_ID",
@@ -397,15 +406,18 @@ class MonitorConfig:
                 "ZZZ_REDEMPTION_X_LOGIN_USERNAME",
                 "X_LOGIN_USERNAME",
                 "X_LOGIN_USER",
+                default=x_login_username,
             ),
             x_login_password=first_env(
                 "ZZZ_REDEMPTION_X_LOGIN_PASSWORD",
                 "X_LOGIN_PASSWORD",
                 "X_PASSWORD",
+                default=x_login_password,
             ),
             x_login_email=first_env(
                 "ZZZ_REDEMPTION_X_LOGIN_EMAIL",
                 "X_LOGIN_EMAIL",
+                default=x_login_email,
             ),
         )
 
