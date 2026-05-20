@@ -223,7 +223,7 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
         )
         self.assertEqual(end_date, dt.date(2026, 5, 31))
 
-    def test_detect_stale_basic_info_period_flags_old_top_row(self) -> None:
+    def test_detect_stale_basic_info_period_flags_single_old_row(self) -> None:
         reason = detect_stale_basic_info_period(
             (
                 {
@@ -232,30 +232,38 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
                     "hasDaily": True,
                     "hasClose": True,
                 },
+            ),
+            run_date=dt.date(2026, 5, 20),
+        )
+        self.assertIn("勤怠表の更新が必要です", reason)
+        self.assertIn("only_period_end=2026-05-15", reason)
+
+    def test_detect_stale_basic_info_period_ignores_multiple_rows_even_if_old_exists(self) -> None:
+        reason = detect_stale_basic_info_period(
+            (
+                {
+                    "jobCode": "001",
+                    "period": "2026/02/01 ～ 2026/04/30",
+                    "hasDaily": True,
+                    "hasClose": True,
+                },
                 {
                     "jobCode": "002",
-                    "period": "2026/05/16 ～ 2026/05/31",
+                    "period": "2026/05/01 ～ 2026/07/31",
                     "hasDaily": True,
                     "hasClose": True,
                 },
             ),
             run_date=dt.date(2026, 5, 20),
         )
-        self.assertIn("勤怠表の更新が必要です", reason)
-        self.assertIn("top_period_end=2026-05-15", reason)
+        self.assertEqual(reason, "")
 
-    def test_detect_stale_basic_info_period_ignores_current_top_row(self) -> None:
+    def test_detect_stale_basic_info_period_ignores_single_current_row(self) -> None:
         reason = detect_stale_basic_info_period(
             (
                 {
                     "jobCode": "001",
-                    "period": "2026/05/16 ～ 2026/05/31",
-                    "hasDaily": True,
-                    "hasClose": True,
-                },
-                {
-                    "jobCode": "002",
-                    "period": "2026/06/01 ～ 2026/06/15",
+                    "period": "2026/05/01 ～ 2026/07/31",
                     "hasDaily": True,
                     "hasClose": True,
                 },
