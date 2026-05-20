@@ -11,6 +11,7 @@ from unittest.mock import patch
 from kintai_automation import (
     add_minutes_to_hhmm,
     contains_kintai_trigger,
+    detect_stale_basic_info_period,
     describe_kintai_screenshot,
     derive_effective_apply_offset_days,
     format_unexpected_kintai_error,
@@ -21,6 +22,7 @@ from kintai_automation import (
     KintaiClosingDecision,
     normalize_shift_schedule,
     KintaiAutomationConfig,
+    parse_basic_info_period_end_date,
     resolve_kintai_preflight,
     run_kintai_automation,
     select_shift_schedule_for_run_date,
@@ -206,6 +208,61 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
         }
         ok, reason = is_shift_schedule_current_for_run_date(schedule, run_date=dt.date(2026, 3, 1))
         self.assertTrue(ok, reason)
+
+    def test_parse_basic_info_period_end_date_accepts_full_year_range(self) -> None:
+        end_date = parse_basic_info_period_end_date(
+            "2026/05/16 ～ 2026/05/31",
+            run_date=dt.date(2026, 5, 20),
+        )
+        self.assertEqual(end_date, dt.date(2026, 5, 31))
+
+    def test_parse_basic_info_period_end_date_accepts_month_day_range(self) -> None:
+        end_date = parse_basic_info_period_end_date(
+            "5月16日 ～ 5月31日",
+            run_date=dt.date(2026, 5, 20),
+        )
+        self.assertEqual(end_date, dt.date(2026, 5, 31))
+
+    def test_detect_stale_basic_info_period_flags_old_top_row(self) -> None:
+        reason = detect_stale_basic_info_period(
+            (
+                {
+                    "jobCode": "001",
+                    "period": "2026/05/01 ～ 2026/05/15",
+                    "hasDaily": True,
+                    "hasClose": True,
+                },
+                {
+                    "jobCode": "002",
+                    "period": "2026/05/16 ～ 2026/05/31",
+                    "hasDaily": True,
+                    "hasClose": True,
+                },
+            ),
+            run_date=dt.date(2026, 5, 20),
+        )
+        self.assertIn("勤怠表の更新が必要です", reason)
+        self.assertIn("top_period_end=2026-05-15", reason)
+
+    def test_detect_stale_basic_info_period_ignores_current_top_row(self) -> None:
+        reason = detect_stale_basic_info_period(
+            (
+                {
+                    "jobCode": "001",
+                    "period": "2026/05/16 ～ 2026/05/31",
+                    "hasDaily": True,
+                    "hasClose": True,
+                },
+                {
+                    "jobCode": "002",
+                    "period": "2026/06/01 ～ 2026/06/15",
+                    "hasDaily": True,
+                    "hasClose": True,
+                },
+            ),
+            run_date=dt.date(2026, 5, 20),
+        )
+        self.assertEqual(reason, "")
 
     def test_is_shift_schedule_current_for_run_date_does_not_require_next_month(self) -> None:
         schedule = {
