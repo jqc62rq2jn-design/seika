@@ -151,6 +151,25 @@ class ZZZKeychainTests(unittest.TestCase):
                     config = MonitorConfig.from_env()
         self.assertEqual(config.x_search_queries, [ZZZ_X_SEARCH_QUERY_DEFAULT])
 
+    def test_monitor_config_falls_back_to_x_keychain_credentials(self) -> None:
+        env = {
+            "ZZZ_REDEMPTION_NOTIFY_CHANNEL_ID": "123456789",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            with patch("zzz_redemption.load_dotenv"):
+                with patch(
+                    "zzz_redemption.load_hoyoverse_keychain_credentials",
+                    return_value=("keychain-mail@example.com", "keychain-secret"),
+                ):
+                    with patch(
+                        "zzz_redemption.load_x_keychain_credentials",
+                        return_value=("x-user", "x-pass", "x@example.com"),
+                    ):
+                        config = MonitorConfig.from_env()
+        self.assertEqual(config.x_login_username, "x-user")
+        self.assertEqual(config.x_login_password, "x-pass")
+        self.assertEqual(config.x_login_email, "x@example.com")
+
 
 class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
     async def test_fetch_source_text_combines_unique_page_texts_from_queries(self) -> None:
