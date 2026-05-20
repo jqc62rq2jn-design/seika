@@ -82,6 +82,7 @@ class XScraper:
     async def _fetch_tweets_from_url(self, url: str, limit: int) -> list[Tweet]:
         page = await self._open_ready_page(url)
         try:
+            await self._ensure_authenticated_x_page(page, url)
             try:
                 await page.wait_for_selector(
                     "article[data-testid='tweet']",
@@ -106,20 +107,28 @@ class XScraper:
     async def _fetch_page_text_from_url(self, url: str) -> str:
         page = await self._open_ready_page(url)
         try:
+            await self._ensure_authenticated_x_page(page, url)
             with suppress(PlaywrightTimeoutError, PlaywrightError):
                 await page.wait_for_selector("main", timeout=min(self.timeout_ms, 8000), state="attached")
             max_attempts = max(6, min(self.timeout_ms, 12000) // 500)
             best_text = ""
             for _ in range(max_attempts):
                 text = await self._get_body_inner_text(page)
-                if self._looks_like_unusable_x_page_text(text):
+                page_state = self._classify_x_page_text(text)
+                if page_state == "logged_out":
+                    recovered = await self._recover_logged_out_page(page, url)
+                    if recovered:
+                        best_text = ""
+                        continue
+                    raise self._login_required_error()
+                if page_state == "error":
                     raise RuntimeError("X 検索ページがエラー画面または未ログイン画面を返しました。")
                 if len(text) >= 1000:
                     return text
                 if len(text) > len(best_text):
                     best_text = text
                 await page.wait_for_timeout(500)
-            if best_text and not self._looks_like_unusable_x_page_text(best_text):
+            if best_text and self._classify_x_page_text(best_text) == "usable":
                 return best_text
             raise RuntimeError("X 検索ページ本文を取得できませんでした。")
         finally:
@@ -150,12 +159,11 @@ class XScraper:
         return f"https://x.com/search?{params}"
 
     @staticmethod
-    def _looks_like_unusable_x_page_text(text: str) -> bool:
+    def _classify_x_page_text(text: str) -> str:
         normalized = " ".join((text or "").split()).lower()
         if not normalized:
-            return False
-        markers = (
-            "something went wrong. try reloading.",
+            return "usable"
+        logged_out_markers = (
             "join today.",
             "create account",
             "already have an account? sign in",
@@ -163,19 +171,27 @@ class XScraper:
             "google で登録",
             "sign up",
         )
+        generic_error_markers = (
+            "something went wrong. try reloading.",
+        )
         required_context = (
             "terms of service",
             "privacy policy",
             "x corp.",
         )
-        return any(marker in normalized for marker in markers) and any(
-            context in normalized for context in required_context
-        )
+        has_required_context = any(context in normalized for context in required_context)
+        if has_required_context and any(marker in normalized for marker in logged_out_markers):
+            return "logged_out"
+        if has_required_context and any(marker in normalized for marker in generic_error_markers):
+            return "error"
+        return "usable"
 
     def _login_required_error(self) -> RuntimeError:
         return RuntimeError(
             "X のログインセッションがありません。"
-            "X_LOGIN_USERNAME / X_LOGIN_PASSWORD を設定するか、`python3 x_feed.py --prepare-login` を実行してください。"
+            "X_LOGIN_USERNAME / X_LOGIN_PASSWORD を設定するか、"
+            "macOS Keychain `seika-x-login` に `login_username` / `login_password` を保存するか、"
+            "`python3 x_feed.py --prepare-login` を実行してください。"
         )
 
     async def _open_ready_page(self, url: str):
@@ -192,6 +208,27 @@ class XScraper:
         except Exception:
             await page.close()
             raise
+
+    async def _ensure_authenticated_x_page(self, page, url: str) -> None:
+        text = await self._get_body_inner_text(page)
+        page_state = self._classify_x_page_text(text)
+        if page_state != "logged_out":
+            return
+        recovered = await self._recover_logged_out_page(page, url)
+        if recovered:
+            return
+        raise self._login_required_error()
+
+    async def _recover_logged_out_page(self, page, url: str) -> bool:
+        logging.warning("X 未ログイン画面を検知したため、再ログインを試行します。")
+        logged_in = await self._try_auto_login(page)
+        if not logged_in:
+            return False
+        await self._goto_with_fallback(page, url)
+        if self._is_login_flow_url(page.url):
+            return False
+        text = await self._get_body_inner_text(page)
+        return self._classify_x_page_text(text) == "usable"
 
     async def _goto_with_fallback(self, page, url: str) -> None:
         try:
