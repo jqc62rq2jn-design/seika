@@ -297,12 +297,21 @@ daemon はその設定を読みながらバックグラウンドで待機しま�
 - `X_LOGIN_USERNAME`（任意）
 - `X_LOGIN_PASSWORD`（任意）
 - `X_LOGIN_EMAIL`（任意: 追加確認画面が出るアカウント向け）
+- `X_LOGIN_KEYCHAIN_SERVICE`（default: `seika-x-login`）
 - `X_USE_FXTWITTER` (`true`/`false`, default: `true`)
   - `true` の場合、画像/動画付きポストに限って通知メッセージ本文へ `g.fxtwitter.com` を添え、カード表示を使います。
 
 `x_feed.py` 単体起動と `seika.py` 統合起動の二重監視を防ぐため、`X_FEED_LOCK_PATH` のロックファイルで単一起動を強制します。既に他プロセスが保持中なら起動は失敗します。
 
-`/i/flow/login` へ遷移した場合、`X_LOGIN_USERNAME` と `X_LOGIN_PASSWORD` が設定済みなら自動ログインを試行します。未設定または失敗時は従来どおりログインセッション不足としてエラーになります。
+X のログイン情報は、環境変数が未設定なら macOS Keychain `seika-x-login` の `login_username` / `login_password` / `login_email` からも読めます。
+
+```bash
+security add-generic-password -a login_username -s seika-x-login -w 'your-x-username-or-email' -U
+security add-generic-password -a login_password -s seika-x-login -w 'your-x-password' -U
+security add-generic-password -a login_email -s seika-x-login -w 'your-x-email' -U
+```
+
+`/i/flow/login` へ遷移した場合、利用可能な X 認証情報があれば自動ログインを試行します。また、検索結果ページが未ログイン状態の公開 view を返した場合も、同じ認証情報で再ログインを試行します。未設定または失敗時は従来どおりログインセッション不足としてエラーになります。
 
 ログインセッション事前準備が必要な場合:
 
@@ -443,6 +452,8 @@ python3 x_feed.py --prepare-login
 - `ZZZ_REDEMPTION_X_SEARCH_LIMIT` (default: `20`)
 - `ZZZ_REDEMPTION_X_LOGIN_USERNAME` / `ZZZ_REDEMPTION_X_LOGIN_PASSWORD` / `ZZZ_REDEMPTION_X_LOGIN_EMAIL`
   - 未指定時は `X_LOGIN_USERNAME` / `X_LOGIN_PASSWORD` / `X_LOGIN_EMAIL` を流用
+- `ZZZ_REDEMPTION_X_LOGIN_KEYCHAIN_SERVICE`
+  - 未指定時は `X_LOGIN_KEYCHAIN_SERVICE`（default: `seika-x-login`）を使用
 - `ZZZ_REDEMPTION_DISABLE_BROWSER_SANDBOX` (`true`/`false`, default: `false`)
 - `ZZZ_REDEMPTION_MAX_UNKNOWN_RETRIES` (default: `3`)
 - `known_codes` は state に保持され、重複入力防止に使われます。保存件数は最新 `500` 件までです。

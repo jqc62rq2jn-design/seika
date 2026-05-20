@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +12,10 @@ from dotenv import load_dotenv
 from x_feed_parsing import parse_accounts
 
 DISCORD_MESSAGE_MAX_LENGTH = 2000
+X_LOGIN_KEYCHAIN_SERVICE = "seika-x-login"
+X_LOGIN_KEYCHAIN_USERNAME_ACCOUNT = "login_username"
+X_LOGIN_KEYCHAIN_PASSWORD_ACCOUNT = "login_password"
+X_LOGIN_KEYCHAIN_EMAIL_ACCOUNT = "login_email"
 
 
 def clean_env(raw: str | None) -> str:
@@ -48,6 +54,46 @@ def env_bool(name: str, default: bool) -> bool:
     return raw.lower() in {"1", "true", "yes", "on"}
 
 
+def read_keychain_generic_password(*, service: str, account: str) -> str:
+    if not shutil.which("security"):
+        return ""
+    try:
+        completed = subprocess.run(
+            [
+                "security",
+                "find-generic-password",
+                "-s",
+                service,
+                "-a",
+                account,
+                "-w",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (subprocess.CalledProcessError, OSError):
+        return ""
+    return clean_env(completed.stdout)
+
+
+def load_x_keychain_credentials(service: str = X_LOGIN_KEYCHAIN_SERVICE) -> tuple[str, str, str]:
+    return (
+        read_keychain_generic_password(
+            service=service,
+            account=X_LOGIN_KEYCHAIN_USERNAME_ACCOUNT,
+        ),
+        read_keychain_generic_password(
+            service=service,
+            account=X_LOGIN_KEYCHAIN_PASSWORD_ACCOUNT,
+        ),
+        read_keychain_generic_password(
+            service=service,
+            account=X_LOGIN_KEYCHAIN_EMAIL_ACCOUNT,
+        ),
+    )
+
+
 @dataclass
 class MonitorConfig:
     discord_token: str
@@ -76,6 +122,9 @@ class MonitorConfig:
     @classmethod
     def from_env(cls) -> "MonitorConfig":
         load_dotenv()
+        x_login_username, x_login_password, x_login_email = load_x_keychain_credentials(
+            first_env("X_LOGIN_KEYCHAIN_SERVICE", default=X_LOGIN_KEYCHAIN_SERVICE)
+        )
 
         discord_token = first_env("JOIN_TOKEN", "TOKEN")
         if not discord_token:
@@ -128,9 +177,9 @@ class MonitorConfig:
             include_replies=env_bool("X_INCLUDE_REPLIES", False),
             include_pinned=env_bool("X_INCLUDE_PINNED", False),
             use_fxtwitter=env_bool("X_USE_FXTWITTER", True),
-            login_username=first_env("X_LOGIN_USERNAME", "X_LOGIN_USER"),
-            login_password=first_env("X_LOGIN_PASSWORD", "X_PASSWORD"),
-            login_email=first_env("X_LOGIN_EMAIL"),
+            login_username=first_env("X_LOGIN_USERNAME", "X_LOGIN_USER", default=x_login_username),
+            login_password=first_env("X_LOGIN_PASSWORD", "X_PASSWORD", default=x_login_password),
+            login_email=first_env("X_LOGIN_EMAIL", default=x_login_email),
             lock_path=Path(first_env("X_FEED_LOCK_PATH", default=".x_feed.lock")),
             disable_browser_sandbox=env_bool("X_DISABLE_BROWSER_SANDBOX", False),
         )
