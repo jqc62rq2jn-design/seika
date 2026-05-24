@@ -788,6 +788,52 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
         self.assertIsNone(decision.daily_target_date)
         self.assertEqual(decision.target_date, dt.date(2026, 3, 15))
         self.assertEqual(decision.target_work_dates, ("2026-03-02", "2026-03-10"))
+        self.assertEqual(
+            tuple(assignment.work_date.isoformat() for assignment in decision.daily_work_assignments),
+            ("2026-03-02", "2026-03-10", "2026-03-17"),
+        )
+
+    def test_resolve_kintai_preflight_collects_due_backlog_without_exact_run_date_match(self) -> None:
+        schedule = {
+            "months": [
+                {
+                    "version": 1,
+                    "updated_at": "2026-03-01T00:00:00+09:00",
+                    "target_month": "2026-03",
+                    "shift_templates": {
+                        "D": {"label": "09:00-18:00", "start_time": "0900", "end_time": "1800"},
+                    },
+                    "entries": [
+                        {"work_date": "2026-03-02", "shift": "D"},
+                        {"work_date": "2026-03-10", "shift": "D"},
+                    ],
+                }
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            schedule_path = Path(tmp_dir) / "shift_schedule.json"
+            schedule_path.write_text(json.dumps(schedule), encoding="utf-8")
+            decision = resolve_kintai_preflight(
+                KintaiAutomationConfig(
+                    login_url="https://example.com",
+                    corp_id="corp",
+                    user_id="user",
+                    password="pw",
+                    shift_schedule_path=str(schedule_path),
+                ),
+                run_date=dt.date(2026, 3, 14),
+                require_schedule=True,
+                auto_run=True,
+            )
+
+        self.assertFalse(decision.skipped, decision.reason)
+        self.assertEqual(decision.target_date, dt.date(2026, 3, 10))
+        self.assertEqual(decision.daily_target_date, dt.date(2026, 3, 10))
+        self.assertEqual(decision.target_work_dates, ("2026-03-02", "2026-03-10"))
+        self.assertEqual(
+            tuple(assignment.work_date.isoformat() for assignment in decision.daily_work_assignments),
+            ("2026-03-02", "2026-03-10"),
+        )
 
     def test_run_kintai_automation_enables_closing_for_slash_source(self) -> None:
         preflight = KintaiPreflightDecision(
