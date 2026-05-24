@@ -129,6 +129,7 @@ class KintaiPreflightDecision:
     warning: str = ""
     daily_target_date: dt.date | None = None
     closing_decision: KintaiClosingDecision | None = None
+    daily_work_assignments: tuple[KintaiWorkAssignment, ...] = ()
 
 
 _TARGET_MONTH_PATTERN = re.compile(r"^\d{4}-\d{2}$")
@@ -709,6 +710,29 @@ def resolve_kintai_preflight(
         default_break_minutes=config.break_minutes,
         default_night_break_minutes=config.night_break_minutes,
     )
+    due_assignments, due_assignment_error = collect_shift_schedule_due_assignments(
+        schedule,
+        run_date=run_date,
+        default_start_time=config.start_time,
+        default_end_time=config.end_time,
+        default_break_minutes=config.break_minutes,
+        default_night_break_minutes=config.night_break_minutes,
+    )
+    if due_assignment_error:
+        return KintaiPreflightDecision(
+            skipped=True,
+            reason=due_assignment_error,
+            run_date=run_date,
+            target_date=None,
+            start_time=config.start_time,
+            end_time=config.end_time,
+            break_minutes=config.break_minutes,
+            night_break_minutes=config.night_break_minutes,
+            target_work_dates=(),
+        )
+
+    latest_due_assignment = due_assignments[-1] if due_assignments else None
+    due_target_work_dates = tuple(assignment.work_date.isoformat() for assignment in due_assignments)
     closing_decision: KintaiClosingDecision | None = None
     if auto_run:
         closing_decision, closing_error = resolve_auto_run_closing_decision(
@@ -732,13 +756,11 @@ def resolve_kintai_preflight(
                 target_work_dates=(),
             )
 
-    target_work_dates = (
-        closing_decision.target_work_dates if closing_decision is not None else selection.target_work_dates
-    )
+    target_work_dates = due_target_work_dates or selection.target_work_dates
     if closing_decision is not None and should_skip_daily_assignment_for_catchup_closing(
         source="auto_run" if auto_run else "manual",
         run_date=run_date,
-        daily_target_date=selection.target_date,
+        daily_target_date=latest_due_assignment.work_date if latest_due_assignment is not None else selection.target_date,
         closing_decision=closing_decision,
     ):
         return KintaiPreflightDecision(
@@ -750,9 +772,46 @@ def resolve_kintai_preflight(
             end_time=config.end_time,
             break_minutes=config.break_minutes,
             night_break_minutes=config.night_break_minutes,
-            target_work_dates=target_work_dates,
+            target_work_dates=closing_decision.target_work_dates,
             daily_target_date=None,
             closing_decision=closing_decision,
+            daily_work_assignments=due_assignments,
+        )
+    if (
+        closing_decision is not None
+        and run_date > closing_decision.period_end
+        and latest_due_assignment is not None
+        and latest_due_assignment.apply_run_date < run_date
+        and all(assignment.work_date.isoformat() in closing_decision.target_work_dates for assignment in due_assignments)
+    ):
+        return KintaiPreflightDecision(
+            skipped=False,
+            reason="",
+            run_date=run_date,
+            target_date=closing_decision.period_end,
+            start_time=config.start_time,
+            end_time=config.end_time,
+            break_minutes=config.break_minutes,
+            night_break_minutes=config.night_break_minutes,
+            target_work_dates=closing_decision.target_work_dates,
+            daily_target_date=None,
+            closing_decision=closing_decision,
+            daily_work_assignments=due_assignments,
+        )
+    if latest_due_assignment is not None:
+        return KintaiPreflightDecision(
+            skipped=False,
+            reason="",
+            run_date=run_date,
+            target_date=latest_due_assignment.work_date,
+            start_time=latest_due_assignment.start_time,
+            end_time=latest_due_assignment.end_time,
+            break_minutes=latest_due_assignment.break_minutes,
+            night_break_minutes=latest_due_assignment.night_break_minutes,
+            target_work_dates=target_work_dates,
+            daily_target_date=latest_due_assignment.work_date,
+            closing_decision=closing_decision,
+            daily_work_assignments=due_assignments,
         )
     if selection.skipped or selection.target_date is None:
         if closing_decision is not None:
@@ -768,6 +827,7 @@ def resolve_kintai_preflight(
                 target_work_dates=target_work_dates,
                 daily_target_date=None,
                 closing_decision=closing_decision,
+                daily_work_assignments=due_assignments,
             )
         return KintaiPreflightDecision(
             skipped=True,
@@ -796,6 +856,7 @@ def resolve_kintai_preflight(
         target_work_dates=target_work_dates,
         daily_target_date=selection.target_date,
         closing_decision=closing_decision,
+        daily_work_assignments=due_assignments,
     )
 
 
@@ -920,6 +981,31 @@ def collect_shift_schedule_period_assignments(
         default_break_minutes=default_break_minutes,
         default_night_break_minutes=default_night_break_minutes,
         predicate=lambda work_date, _entry, _template, _month_defaults: period_start <= work_date <= period_end,
+    )
+
+
+def collect_shift_schedule_due_assignments(
+    schedule: Mapping[str, object],
+    *,
+    run_date: dt.date,
+    default_start_time: str,
+    default_end_time: str,
+    default_break_minutes: str,
+    default_night_break_minutes: str,
+) -> tuple[tuple[KintaiWorkAssignment, ...], str]:
+    current_month_start = run_date.replace(day=1)
+    previous_month_end = current_month_start - dt.timedelta(days=1)
+    oldest_relevant_work_date = previous_month_end.replace(day=16)
+    return _collect_matching_work_assignments(
+        schedule,
+        default_start_time=default_start_time,
+        default_end_time=default_end_time,
+        default_break_minutes=default_break_minutes,
+        default_night_break_minutes=default_night_break_minutes,
+        predicate=lambda work_date, _entry, template, _month_defaults: (
+            oldest_relevant_work_date <= work_date
+            and work_date + dt.timedelta(days=derive_effective_apply_offset_days(template)) <= run_date
+        ),
     )
 
 
@@ -1892,20 +1978,38 @@ async def run_kintai_automation(
                     daily_target_date=preflight.daily_target_date,
                     closing_decision=closing_decision,
                 )
-                daily_assignment = (
-                    KintaiWorkAssignment(
-                        work_date=preflight.daily_target_date,
-                        apply_run_date=run_date,
-                        start_time=input_start_time,
-                        end_time=input_end_time,
-                        break_minutes=input_break_minutes,
-                        night_break_minutes=input_night_break_minutes,
+                daily_due_assignments = (
+                    tuple(preflight.daily_work_assignments)
+                    if preflight.daily_work_assignments
+                    else (
+                        (
+                            KintaiWorkAssignment(
+                                work_date=preflight.daily_target_date,
+                                apply_run_date=run_date,
+                                start_time=input_start_time,
+                                end_time=input_end_time,
+                                break_minutes=input_break_minutes,
+                                night_break_minutes=input_night_break_minutes,
+                            ),
+                        )
+                        if preflight.daily_target_date is not None
+                        else ()
                     )
-                    if preflight.daily_target_date is not None and not skip_daily_assignment
-                    else None
+                )
+                closing_work_dates = (
+                    {assignment.work_date for assignment in closing_decision.work_assignments}
+                    if closing_decision is not None
+                    else set()
+                )
+                closing_phase_assignments = tuple(
+                    assignment for assignment in daily_due_assignments if assignment.work_date in closing_work_dates
+                )
+                post_closing_assignments = tuple(
+                    assignment for assignment in daily_due_assignments if assignment.work_date not in closing_work_dates
                 )
                 did_closing_approval = False
                 closing_skipped_reason = ""
+                closing_state = ""
                 applied_work_dates: list[str] = []
                 already_applied_work_dates: list[str] = []
 
@@ -2064,33 +2168,40 @@ async def run_kintai_automation(
                         await page.wait_for_load_state("networkidle")
                         await _assert_allowed_url()
 
-                assignments_by_date: dict[dt.date, KintaiWorkAssignment] = {}
-                if closing_decision is not None:
-                    for assignment in closing_decision.work_assignments:
-                        assignments_by_date[assignment.work_date] = assignment
-                if daily_assignment is not None:
-                    assignments_by_date[daily_assignment.work_date] = daily_assignment
-                assignments_to_process = tuple(
-                    assignments_by_date[work_date] for work_date in sorted(assignments_by_date)
-                )
-
-                for index, assignment in enumerate(assignments_to_process):
-                    await _ensure_closeterm_apply_page()
-                    row_status, row_index, _row_locator, row_apply = await _resolve_closeterm_assignment_row(
+                async def _process_assignments(assignments: tuple[KintaiWorkAssignment, ...]) -> None:
+                    ordered_assignments = tuple(
                         assignment
+                        for _, assignment in sorted(
+                            {assignment.work_date: assignment for assignment in assignments}.items()
+                        )
                     )
-                    work_date_key = assignment.work_date.isoformat()
-                    if row_status == "already_applied":
-                        already_applied_work_dates.append(work_date_key)
-                        continue
+                    for index, assignment in enumerate(ordered_assignments):
+                        await _ensure_closeterm_apply_page()
+                        row_status, row_index, _row_locator, row_apply = await _resolve_closeterm_assignment_row(
+                            assignment
+                        )
+                        work_date_key = assignment.work_date.isoformat()
+                        if row_status == "already_applied":
+                            already_applied_work_dates.append(work_date_key)
+                            continue
 
-                    await _submit_work_assignment(
-                        assignment,
-                        row_index=row_index,
-                        row_apply=row_apply,
-                    )
-                    applied_work_dates.append(work_date_key)
-                    if index < len(assignments_to_process) - 1 or closing_decision is not None:
+                        await _submit_work_assignment(
+                            assignment,
+                            row_index=row_index,
+                            row_apply=row_apply,
+                        )
+                        applied_work_dates.append(work_date_key)
+                        if index < len(ordered_assignments) - 1:
+                            await _ensure_closeterm_apply_page()
+
+                assignments_before_closing = (
+                    closing_phase_assignments
+                    if closing_decision is not None
+                    else (() if skip_daily_assignment else daily_due_assignments)
+                )
+                if assignments_before_closing:
+                    await _process_assignments(assignments_before_closing)
+                    if closing_decision is not None:
                         await _ensure_closeterm_apply_page()
 
                 if closing_decision is not None:
@@ -2116,9 +2227,13 @@ async def run_kintai_automation(
                     )
 
                     if (await close_apply.count() == 0) or (await closing_checks.count() == 0):
-                        if (await close_cancel.count() > 0) or ("申請中" in current_tab_text) or (
-                            "承認済" in current_tab_text
-                        ):
+                        if "承認済" in current_tab_text:
+                            closing_state = "approved"
+                            closing_skipped_reason = (
+                                f"締め状況が{current_tab_text}のため締め承認申請をスキップしました。"
+                            )
+                        elif (await close_cancel.count() > 0) or ("申請中" in current_tab_text):
+                            closing_state = "pending"
                             closing_skipped_reason = (
                                 f"締め状況が{current_tab_text or '申請中/承認済'}のため締め承認申請をスキップしました。"
                             )
@@ -2192,7 +2307,23 @@ async def run_kintai_automation(
 
                         did_closing_approval = True
 
-                daily_work_date_key = daily_assignment.work_date.isoformat() if daily_assignment is not None else ""
+                should_process_post_closing_assignments = bool(
+                    post_closing_assignments
+                    and (
+                        closing_decision is None
+                        or did_closing_approval
+                        or closing_state == "approved"
+                        or not skip_daily_assignment
+                    )
+                )
+                if should_process_post_closing_assignments:
+                    await _ensure_closeterm_apply_page()
+                    await _process_assignments(post_closing_assignments)
+
+                latest_daily_assignment = daily_due_assignments[-1] if daily_due_assignments else None
+                daily_work_date_key = (
+                    latest_daily_assignment.work_date.isoformat() if latest_daily_assignment is not None else ""
+                )
                 daily_skipped = bool(
                     daily_work_date_key and daily_work_date_key in already_applied_work_dates
                 )
