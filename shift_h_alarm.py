@@ -1,0 +1,320 @@
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from dataclasses import asdict
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from shift_alarm_targets import DEFAULT_SHIFT_CODE
+from shift_alarm_targets import ShiftAlarmTargetError
+from shift_alarm_targets import check_shift_on_date
+
+
+DEFAULT_LABEL = "com.tamakuwa.shift-h-alarm"
+DEFAULT_CONFIG_PATH = Path("data/shift_h_alarm/config.json")
+DEFAULT_TIMEZONE = "Asia/Tokyo"
+DEFAULT_HOUR = 17
+DEFAULT_MINUTE = 50
+DEFAULT_SOUND_PATH = "/System/Library/Sounds/Hero.aiff"
+DEFAULT_REPEAT_INTERVAL_SECONDS = 6
+DEFAULT_MAX_RUNTIME_SECONDS = 1800
+DEFAULT_NOTIFICATION_TITLE = "シフトHアラーム"
+DEFAULT_NOTIFICATION_BODY = "今日はシフトHです。"
+DEFAULT_PID_PATH = Path("tmp/shift_h_alarm.pid")
+
+
+class ShiftHAlarmError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class ShiftHAlarmConfig:
+    schedule_path: str
+    shift_code: str
+    timezone: str
+    daily_hour: int
+    daily_minute: int
+    sound_path: str
+    repeat_interval_seconds: int
+    max_runtime_seconds: int
+    notification_title: str
+    notification_body: str
+    pid_path: str
+
+
+def default_config_path(repo_root: Path | None = None) -> Path:
+    root = repo_root or Path(__file__).resolve().parent
+    return root / DEFAULT_CONFIG_PATH
+
+
+def build_default_config(repo_root: Path | None = None) -> ShiftHAlarmConfig:
+    root = repo_root or Path(__file__).resolve().parent
+    return ShiftHAlarmConfig(
+        schedule_path=str(root / "ops" / "kintai" / "shift_schedule.json"),
+        shift_code=DEFAULT_SHIFT_CODE,
+        timezone=DEFAULT_TIMEZONE,
+        daily_hour=DEFAULT_HOUR,
+        daily_minute=DEFAULT_MINUTE,
+        sound_path=DEFAULT_SOUND_PATH,
+        repeat_interval_seconds=DEFAULT_REPEAT_INTERVAL_SECONDS,
+        max_runtime_seconds=DEFAULT_MAX_RUNTIME_SECONDS,
+        notification_title=DEFAULT_NOTIFICATION_TITLE,
+        notification_body=DEFAULT_NOTIFICATION_BODY,
+        pid_path=str(root / DEFAULT_PID_PATH),
+    )
+
+
+def write_config(path: Path, config: ShiftHAlarmConfig) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(asdict(config), ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_config(path: Path) -> ShiftHAlarmConfig:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise ShiftHAlarmError(f"shift_h_alarm config が見つかりません: {path}") from exc
+    except json.JSONDecodeError as exc:
+        raise ShiftHAlarmError(f"shift_h_alarm config の形式が不正です: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ShiftHAlarmError("shift_h_alarm config は辞書である必要があります。")
+
+    config = ShiftHAlarmConfig(
+        schedule_path=str(raw.get("schedule_path") or "").strip(),
+        shift_code=str(raw.get("shift_code") or DEFAULT_SHIFT_CODE).strip().upper(),
+        timezone=str(raw.get("timezone") or DEFAULT_TIMEZONE).strip() or DEFAULT_TIMEZONE,
+        daily_hour=int(raw.get("daily_hour", DEFAULT_HOUR)),
+        daily_minute=int(raw.get("daily_minute", DEFAULT_MINUTE)),
+        sound_path=str(raw.get("sound_path") or DEFAULT_SOUND_PATH).strip(),
+        repeat_interval_seconds=int(raw.get("repeat_interval_seconds", DEFAULT_REPEAT_INTERVAL_SECONDS)),
+        max_runtime_seconds=int(raw.get("max_runtime_seconds", DEFAULT_MAX_RUNTIME_SECONDS)),
+        notification_title=str(raw.get("notification_title") or DEFAULT_NOTIFICATION_TITLE).strip()
+        or DEFAULT_NOTIFICATION_TITLE,
+        notification_body=str(raw.get("notification_body") or DEFAULT_NOTIFICATION_BODY).strip()
+        or DEFAULT_NOTIFICATION_BODY,
+        pid_path=str(raw.get("pid_path") or "").strip(),
+    )
+    validate_config(config)
+    return config
+
+
+def validate_config(config: ShiftHAlarmConfig) -> None:
+    if not config.schedule_path:
+        raise ShiftHAlarmError("schedule_path が未設定です。")
+    if not config.shift_code:
+        raise ShiftHAlarmError("shift_code を空にできません。")
+    if not (0 <= int(config.daily_hour) <= 23):
+        raise ShiftHAlarmError("daily_hour は 0-23 の範囲で指定してください。")
+    if not (0 <= int(config.daily_minute) <= 59):
+        raise ShiftHAlarmError("daily_minute は 0-59 の範囲で指定してください。")
+    if int(config.repeat_interval_seconds) < 0:
+        raise ShiftHAlarmError("repeat_interval_seconds は 0 以上で指定してください。")
+    if int(config.max_runtime_seconds) <= 0:
+        raise ShiftHAlarmError("max_runtime_seconds は 1 以上で指定してください。")
+    if not config.sound_path:
+        raise ShiftHAlarmError("sound_path が未設定です。")
+    if not Path(config.sound_path).exists():
+        raise ShiftHAlarmError(f"sound_path が見つかりません: {config.sound_path}")
+    if not config.pid_path:
+        raise ShiftHAlarmError("pid_path が未設定です。")
+
+
+def local_today(*, timezone_name: str) -> dt.date:
+    tz = ZoneInfo(timezone_name)
+    return dt.datetime.now(tz).date()
+
+
+def should_trigger_today(config: ShiftHAlarmConfig, *, target_date: dt.date | None = None) -> bool:
+    check_date = target_date or local_today(timezone_name=config.timezone)
+    try:
+        result = check_shift_on_date(
+            config.schedule_path,
+            target_date=check_date,
+            shift_code=config.shift_code,
+        )
+    except ShiftAlarmTargetError as exc:
+        raise ShiftHAlarmError(str(exc)) from exc
+    return result.matches
+
+
+def _display_notification(title: str, body: str) -> None:
+    subprocess.run(
+        [
+            "/usr/bin/osascript",
+            "-e",
+            f'display notification {json.dumps(body, ensure_ascii=False)} with title {json.dumps(title, ensure_ascii=False)}',
+        ],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def _pid_is_running(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _write_pid(pid_path: Path) -> None:
+    pid_path.parent.mkdir(parents=True, exist_ok=True)
+    pid_path.write_text(str(os.getpid()), encoding="utf-8")
+
+
+def _cleanup_pid(pid_path: Path) -> None:
+    try:
+        pid_path.unlink()
+    except FileNotFoundError:
+        return
+
+
+def stop_alarm_process(pid_path: Path) -> bool:
+    try:
+        pid_text = pid_path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return False
+    if not pid_text.isdigit():
+        _cleanup_pid(pid_path)
+        return False
+    pid = int(pid_text)
+    if not _pid_is_running(pid):
+        _cleanup_pid(pid_path)
+        return False
+    os.kill(pid, signal.SIGTERM)
+    return True
+
+
+def run_alarm_loop(config: ShiftHAlarmConfig) -> int:
+    pid_path = Path(config.pid_path)
+    if pid_path.exists():
+        try:
+            existing_pid = int(pid_path.read_text(encoding="utf-8").strip())
+        except ValueError:
+            existing_pid = 0
+        if existing_pid and _pid_is_running(existing_pid):
+            raise ShiftHAlarmError(f"すでにアラームが動作中です: pid={existing_pid}")
+        _cleanup_pid(pid_path)
+
+    stop_requested = False
+
+    def _handle_stop(_signum: int, _frame: Any) -> None:
+        nonlocal stop_requested
+        stop_requested = True
+
+    signal.signal(signal.SIGTERM, _handle_stop)
+    signal.signal(signal.SIGINT, _handle_stop)
+
+    _write_pid(pid_path)
+    started_at = time.monotonic()
+    _display_notification(config.notification_title, config.notification_body)
+
+    try:
+        while not stop_requested:
+            elapsed = time.monotonic() - started_at
+            if elapsed >= config.max_runtime_seconds:
+                break
+
+            child = subprocess.Popen(
+                ["/usr/bin/afplay", config.sound_path],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            while child.poll() is None and not stop_requested:
+                time.sleep(0.2)
+            if stop_requested and child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+            if stop_requested:
+                break
+
+            remaining = min(
+                config.repeat_interval_seconds,
+                max(0, int(config.max_runtime_seconds - (time.monotonic() - started_at))),
+            )
+            end_wait = time.monotonic() + remaining
+            while time.monotonic() < end_wait and not stop_requested:
+                time.sleep(0.2)
+    finally:
+        _cleanup_pid(pid_path)
+
+    return 0
+
+
+def build_argument_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="H シフト日のみ鳴るバックグラウンドアラームを制御します。")
+    parser.add_argument(
+        "--config",
+        default=str(default_config_path()),
+        help="shift_h_alarm config のパス。",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    run_parser = subparsers.add_parser("run-once", help="今日が H シフトならアラームを鳴らします。")
+    run_parser.add_argument(
+        "--date",
+        help="テスト用に判定対象日を YYYY-MM-DD で指定します。未指定時は今日。",
+    )
+    run_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="鳴動は行わず、今日が H シフトかどうかだけ確認します。",
+    )
+
+    subparsers.add_parser("stop", help="現在鳴動中のアラームを停止します。")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_argument_parser()
+    args = parser.parse_args(argv)
+    config = load_config(Path(args.config))
+
+    if args.command == "stop":
+        stopped = stop_alarm_process(Path(config.pid_path))
+        print(json.dumps({"stopped": stopped}, ensure_ascii=False))
+        return 0
+
+    target_date: dt.date | None = None
+    if args.date:
+        try:
+            target_date = dt.date.fromisoformat(args.date)
+        except ValueError as exc:
+            raise ShiftHAlarmError("date は YYYY-MM-DD 形式で指定してください。") from exc
+
+    matches = should_trigger_today(config, target_date=target_date)
+    payload = {
+        "date": (target_date or local_today(timezone_name=config.timezone)).isoformat(),
+        "shift": config.shift_code,
+        "matches": matches,
+        "dry_run": bool(args.dry_run),
+    }
+    if args.dry_run or not matches:
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0
+
+    print(json.dumps(payload, ensure_ascii=False))
+    return run_alarm_loop(config)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except ShiftHAlarmError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1)
