@@ -141,9 +141,10 @@
 - デフォルト設定:
   - 時刻: `17:50`
   - 対象シフト: `H`
-  - サウンド: `/System/Library/Sounds/Hero.aiff`
+  - サウンド: `assets/shift_h_alarm/codex_alarm_sample_v2_wake_fixed.aiff`
   - 再生間隔: `6秒`
   - 最大鳴動時間: `1800秒`
+  - 鳴動時出力音量: `100` に一時変更し、停止/終了後に元へ戻す
 - install:
   - `python3 scripts/install_shift_h_alarm_launch_agent.py`
 - 手動確認:
