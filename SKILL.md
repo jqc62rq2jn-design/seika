@@ -143,8 +143,9 @@
   - 対象シフト: `H`
   - サウンド: `assets/shift_h_alarm/codex_alarm_sample_v2_wake_fixed.aiff`
   - 再生間隔: `6秒`
-  - 最大鳴動時間: `1800秒`
+  - 最大鳴動時間: `0`（無限。停止するまで鳴り続ける）
   - 鳴動時出力音量: `100` に一時変更し、停止/終了後に元へ戻す
+  - 停止方法: 画面上の `OK` ボタン、または `python3 scripts/stop_shift_h_alarm.py`
 - install:
   - `python3 scripts/install_shift_h_alarm_launch_agent.py`
 - 手動確認:
