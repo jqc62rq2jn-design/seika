@@ -10,9 +10,13 @@ from unittest.mock import patch
 
 from shift_h_alarm import ShiftHAlarmConfig
 from shift_h_alarm import ShiftHAlarmError
+from shift_h_alarm import VolumeSettings
+from shift_h_alarm import apply_alarm_volume
 from shift_h_alarm import build_argument_parser
 from shift_h_alarm import build_default_config
 from shift_h_alarm import load_config
+from shift_h_alarm import parse_volume_settings
+from shift_h_alarm import restore_output_volume
 from shift_h_alarm import should_trigger_today
 from shift_h_alarm import stop_alarm_process
 from shift_h_alarm import write_config
@@ -31,6 +35,9 @@ class ShiftHAlarmTests(unittest.TestCase):
         self.assertEqual(config.daily_hour, 17)
         self.assertEqual(config.daily_minute, 50)
         self.assertEqual(config.shift_code, "H")
+        self.assertTrue(config.boost_output_volume)
+        self.assertEqual(config.alarm_output_volume, 100)
+        self.assertTrue(config.sound_path.endswith("assets/shift_h_alarm/codex_alarm_sample_v2_wake_fixed.aiff"))
 
     def test_load_config_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -46,6 +53,8 @@ class ShiftHAlarmTests(unittest.TestCase):
                 sound_path=str(sound_path),
                 repeat_interval_seconds=6,
                 max_runtime_seconds=1800,
+                boost_output_volume=True,
+                alarm_output_volume=100,
                 notification_title="title",
                 notification_body="body",
                 pid_path=str(Path(tmp_dir) / "alarm.pid"),
@@ -80,6 +89,8 @@ class ShiftHAlarmTests(unittest.TestCase):
                 sound_path=str(sound_path),
                 repeat_interval_seconds=6,
                 max_runtime_seconds=1800,
+                boost_output_volume=True,
+                alarm_output_volume=100,
                 notification_title="title",
                 notification_body="body",
                 pid_path=str(Path(tmp_dir) / "alarm.pid"),
@@ -121,6 +132,8 @@ class ShiftHAlarmTests(unittest.TestCase):
                         "sound_path": str(Path(tmp_dir) / "missing.aiff"),
                         "repeat_interval_seconds": 6,
                         "max_runtime_seconds": 1800,
+                        "boost_output_volume": True,
+                        "alarm_output_volume": 100,
                         "notification_title": "title",
                         "notification_body": "body",
                         "pid_path": str(Path(tmp_dir) / "alarm.pid"),
@@ -130,3 +143,47 @@ class ShiftHAlarmTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ShiftHAlarmError, "sound_path"):
                 load_config(config_path)
+
+    def test_parse_volume_settings(self) -> None:
+        settings = parse_volume_settings("output volume:68, input volume:50, alert volume:100, output muted:false")
+        self.assertEqual(settings, VolumeSettings(output_volume=68, output_muted=False))
+
+    def test_apply_alarm_volume_sets_max_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sound_path = Path(tmp_dir) / "sound.aiff"
+            sound_path.write_bytes(b"dummy")
+            config = ShiftHAlarmConfig(
+                schedule_path="/tmp/shift_schedule.json",
+                shift_code="H",
+                timezone="Asia/Tokyo",
+                daily_hour=17,
+                daily_minute=50,
+                sound_path=str(sound_path),
+                repeat_interval_seconds=6,
+                max_runtime_seconds=1800,
+                boost_output_volume=True,
+                alarm_output_volume=100,
+                notification_title="title",
+                notification_body="body",
+                pid_path=str(Path(tmp_dir) / "alarm.pid"),
+            )
+            previous = VolumeSettings(output_volume=42, output_muted=True)
+            with (
+                patch("shift_h_alarm.get_volume_settings", return_value=previous),
+                patch("shift_h_alarm.set_output_muted") as muted_mock,
+                patch("shift_h_alarm.set_output_volume") as volume_mock,
+            ):
+                restored = apply_alarm_volume(config)
+            self.assertEqual(restored, previous)
+            muted_mock.assert_called_once_with(False)
+            volume_mock.assert_called_once_with(100)
+
+    def test_restore_output_volume_restores_previous_state(self) -> None:
+        previous = VolumeSettings(output_volume=33, output_muted=True)
+        with (
+            patch("shift_h_alarm.set_output_volume") as volume_mock,
+            patch("shift_h_alarm.set_output_muted") as muted_mock,
+        ):
+            restore_output_volume(previous)
+        volume_mock.assert_called_once_with(33)
+        muted_mock.assert_called_once_with(True)

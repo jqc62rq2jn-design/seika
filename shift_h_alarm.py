@@ -4,6 +4,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -24,9 +25,11 @@ DEFAULT_CONFIG_PATH = Path("data/shift_h_alarm/config.json")
 DEFAULT_TIMEZONE = "Asia/Tokyo"
 DEFAULT_HOUR = 17
 DEFAULT_MINUTE = 50
-DEFAULT_SOUND_PATH = "/System/Library/Sounds/Hero.aiff"
+DEFAULT_SOUND_PATH = Path("assets/shift_h_alarm/codex_alarm_sample_v2_wake_fixed.aiff")
 DEFAULT_REPEAT_INTERVAL_SECONDS = 6
 DEFAULT_MAX_RUNTIME_SECONDS = 1800
+DEFAULT_BOOST_OUTPUT_VOLUME = True
+DEFAULT_ALARM_OUTPUT_VOLUME = 100
 DEFAULT_NOTIFICATION_TITLE = "シフトHアラーム"
 DEFAULT_NOTIFICATION_BODY = "今日はシフトHです。"
 DEFAULT_PID_PATH = Path("tmp/shift_h_alarm.pid")
@@ -46,6 +49,8 @@ class ShiftHAlarmConfig:
     sound_path: str
     repeat_interval_seconds: int
     max_runtime_seconds: int
+    boost_output_volume: bool
+    alarm_output_volume: int
     notification_title: str
     notification_body: str
     pid_path: str
@@ -64,9 +69,11 @@ def build_default_config(repo_root: Path | None = None) -> ShiftHAlarmConfig:
         timezone=DEFAULT_TIMEZONE,
         daily_hour=DEFAULT_HOUR,
         daily_minute=DEFAULT_MINUTE,
-        sound_path=DEFAULT_SOUND_PATH,
+        sound_path=str(root / DEFAULT_SOUND_PATH),
         repeat_interval_seconds=DEFAULT_REPEAT_INTERVAL_SECONDS,
         max_runtime_seconds=DEFAULT_MAX_RUNTIME_SECONDS,
+        boost_output_volume=DEFAULT_BOOST_OUTPUT_VOLUME,
+        alarm_output_volume=DEFAULT_ALARM_OUTPUT_VOLUME,
         notification_title=DEFAULT_NOTIFICATION_TITLE,
         notification_body=DEFAULT_NOTIFICATION_BODY,
         pid_path=str(root / DEFAULT_PID_PATH),
@@ -94,9 +101,11 @@ def load_config(path: Path) -> ShiftHAlarmConfig:
         timezone=str(raw.get("timezone") or DEFAULT_TIMEZONE).strip() or DEFAULT_TIMEZONE,
         daily_hour=int(raw.get("daily_hour", DEFAULT_HOUR)),
         daily_minute=int(raw.get("daily_minute", DEFAULT_MINUTE)),
-        sound_path=str(raw.get("sound_path") or DEFAULT_SOUND_PATH).strip(),
+        sound_path=str(raw.get("sound_path") or "").strip() or str(DEFAULT_SOUND_PATH),
         repeat_interval_seconds=int(raw.get("repeat_interval_seconds", DEFAULT_REPEAT_INTERVAL_SECONDS)),
         max_runtime_seconds=int(raw.get("max_runtime_seconds", DEFAULT_MAX_RUNTIME_SECONDS)),
+        boost_output_volume=bool(raw.get("boost_output_volume", DEFAULT_BOOST_OUTPUT_VOLUME)),
+        alarm_output_volume=int(raw.get("alarm_output_volume", DEFAULT_ALARM_OUTPUT_VOLUME)),
         notification_title=str(raw.get("notification_title") or DEFAULT_NOTIFICATION_TITLE).strip()
         or DEFAULT_NOTIFICATION_TITLE,
         notification_body=str(raw.get("notification_body") or DEFAULT_NOTIFICATION_BODY).strip()
@@ -120,6 +129,8 @@ def validate_config(config: ShiftHAlarmConfig) -> None:
         raise ShiftHAlarmError("repeat_interval_seconds は 0 以上で指定してください。")
     if int(config.max_runtime_seconds) <= 0:
         raise ShiftHAlarmError("max_runtime_seconds は 1 以上で指定してください。")
+    if not (0 <= int(config.alarm_output_volume) <= 100):
+        raise ShiftHAlarmError("alarm_output_volume は 0-100 の範囲で指定してください。")
     if not config.sound_path:
         raise ShiftHAlarmError("sound_path が未設定です。")
     if not Path(config.sound_path).exists():
@@ -157,6 +168,70 @@ def _display_notification(title: str, body: str) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+@dataclass(frozen=True)
+class VolumeSettings:
+    output_volume: int
+    output_muted: bool
+
+
+def parse_volume_settings(output: str) -> VolumeSettings | None:
+    volume_match = re.search(r"output volume:(\d+)", output)
+    muted_match = re.search(r"output muted:(true|false)", output)
+    if not volume_match or not muted_match:
+        return None
+    return VolumeSettings(
+        output_volume=int(volume_match.group(1)),
+        output_muted=muted_match.group(1) == "true",
+    )
+
+
+def get_volume_settings() -> VolumeSettings | None:
+    result = subprocess.run(
+        ["/usr/bin/osascript", "-e", "get volume settings"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        return None
+    return parse_volume_settings(result.stdout.strip())
+
+
+def set_output_volume(volume: int) -> None:
+    subprocess.run(
+        ["/usr/bin/osascript", "-e", f"set volume output volume {int(volume)}"],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def set_output_muted(muted: bool) -> None:
+    command = "set volume with output muted" if muted else "set volume without output muted"
+    subprocess.run(
+        ["/usr/bin/osascript", "-e", command],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def apply_alarm_volume(config: ShiftHAlarmConfig) -> VolumeSettings | None:
+    previous = get_volume_settings()
+    if not config.boost_output_volume:
+        return previous
+    set_output_muted(False)
+    set_output_volume(config.alarm_output_volume)
+    return previous
+
+
+def restore_output_volume(previous: VolumeSettings | None) -> None:
+    if previous is None:
+        return
+    set_output_volume(previous.output_volume)
+    set_output_muted(previous.output_muted)
 
 
 def _pid_is_running(pid: int) -> bool:
@@ -219,6 +294,7 @@ def run_alarm_loop(config: ShiftHAlarmConfig) -> int:
 
     _write_pid(pid_path)
     started_at = time.monotonic()
+    previous_volume = apply_alarm_volume(config)
     _display_notification(config.notification_title, config.notification_body)
 
     try:
@@ -251,6 +327,7 @@ def run_alarm_loop(config: ShiftHAlarmConfig) -> int:
             while time.monotonic() < end_wait and not stop_requested:
                 time.sleep(0.2)
     finally:
+        restore_output_volume(previous_volume)
         _cleanup_pid(pid_path)
 
     return 0
