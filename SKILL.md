@@ -123,14 +123,33 @@
 1. まず [`scripts/shift_alarm_targets.py`](/Users/tamakuwa/seika/scripts/shift_alarm_targets.py) で、指定日または対象月の `H` 判定を取る。
 2. 単発日の依頼なら、`matches=true` の時だけ次の自動化ステップへ進める。
 3. `matches=false` なら、アラーム操作は行わずそこで止める。
-4. 月内の `H` 全日通知が欲しい依頼なら、Clock アラームへ無理に寄せず、Calendar アラートで置き換える前提で扱う。
-5. 将来、ユーザー提供の CLI / Shortcut が別途できたら、その起動条件判定にこの JSON を使う。
+4. 既存の Clock を直接触るのではなく、原則として [`shift_h_alarm.py`](/Users/tamakuwa/seika/shift_h_alarm.py) の独自アラームを使う。
+5. 毎日 17:50 に起動する launchd agent は [`scripts/install_shift_h_alarm_launch_agent.py`](/Users/tamakuwa/seika/scripts/install_shift_h_alarm_launch_agent.py) で入れる。
+6. 鳴動中の停止は [`scripts/stop_shift_h_alarm.py`](/Users/tamakuwa/seika/scripts/stop_shift_h_alarm.py) を使う。
 
 ## 確認観点
 - `target_month` が `shift_schedule.json` と一致しているか。
 - `H` 以外のシフト日を誤って含めていないか。
 - `--date` 判定で、対象日が entries に無い時に `matches=false` になっているか。
 - GUI へ依存する前に、必ずこの JSON 判定を通しているか。
+- launchd で 17:50 に `run-once` が起動するか。
+- `H` でない日は何も鳴らず終了するか。
+- 停止コマンドで現在鳴動中のプロセスを止められるか。
+
+## 独自アラーム運用
+- 実装は macOS 標準の Clock ではなく、`afplay` と `launchd` を使う独自アラームとする。
+- デフォルト設定:
+  - 時刻: `17:50`
+  - 対象シフト: `H`
+  - サウンド: `/System/Library/Sounds/Hero.aiff`
+  - 再生間隔: `6秒`
+  - 最大鳴動時間: `1800秒`
+- install:
+  - `python3 scripts/install_shift_h_alarm_launch_agent.py`
+- 手動確認:
+  - `python3 shift_h_alarm.py run-once --date 2026-06-12 --dry-run`
+- 停止:
+  - `python3 scripts/stop_shift_h_alarm.py`
 
 # hoyoverse-topup-purchase
 
