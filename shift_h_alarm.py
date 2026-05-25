@@ -27,12 +27,14 @@ DEFAULT_HOUR = 17
 DEFAULT_MINUTE = 50
 DEFAULT_SOUND_PATH = Path("assets/shift_h_alarm/codex_alarm_sample_v2_wake_fixed.aiff")
 DEFAULT_REPEAT_INTERVAL_SECONDS = 6
-DEFAULT_MAX_RUNTIME_SECONDS = 1800
+DEFAULT_MAX_RUNTIME_SECONDS = 0
 DEFAULT_BOOST_OUTPUT_VOLUME = True
 DEFAULT_ALARM_OUTPUT_VOLUME = 100
 DEFAULT_NOTIFICATION_TITLE = "シフトHアラーム"
 DEFAULT_NOTIFICATION_BODY = "今日はシフトHです。"
 DEFAULT_PID_PATH = Path("tmp/shift_h_alarm.pid")
+DEFAULT_STOP_DIALOG_BUTTON = "OK"
+DEFAULT_STOP_DIALOG_MESSAGE = "アラームを停止するには OK を押してください。"
 
 
 class ShiftHAlarmError(RuntimeError):
@@ -127,8 +129,8 @@ def validate_config(config: ShiftHAlarmConfig) -> None:
         raise ShiftHAlarmError("daily_minute は 0-59 の範囲で指定してください。")
     if int(config.repeat_interval_seconds) < 0:
         raise ShiftHAlarmError("repeat_interval_seconds は 0 以上で指定してください。")
-    if int(config.max_runtime_seconds) <= 0:
-        raise ShiftHAlarmError("max_runtime_seconds は 1 以上で指定してください。")
+    if int(config.max_runtime_seconds) < 0:
+        raise ShiftHAlarmError("max_runtime_seconds は 0 以上で指定してください。")
     if not (0 <= int(config.alarm_output_volume) <= 100):
         raise ShiftHAlarmError("alarm_output_volume は 0-100 の範囲で指定してください。")
     if not config.sound_path:
@@ -168,6 +170,36 @@ def _display_notification(title: str, body: str) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+def _start_stop_dialog(*, title: str, message: str, button: str) -> subprocess.Popen[bytes] | None:
+    try:
+        return subprocess.Popen(
+            [
+                "/usr/bin/osascript",
+                "-e",
+                (
+                    f"display dialog {json.dumps(message, ensure_ascii=False)} "
+                    f"with title {json.dumps(title, ensure_ascii=False)} "
+                    f"buttons {{{json.dumps(button, ensure_ascii=False)}}} "
+                    f"default button {json.dumps(button, ensure_ascii=False)}"
+                ),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return None
+
+
+def _terminate_process(process: subprocess.Popen[bytes] | None) -> None:
+    if process is None or process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()
 
 
 @dataclass(frozen=True)
@@ -296,11 +328,19 @@ def run_alarm_loop(config: ShiftHAlarmConfig) -> int:
     started_at = time.monotonic()
     previous_volume = apply_alarm_volume(config)
     _display_notification(config.notification_title, config.notification_body)
+    dialog_process = _start_stop_dialog(
+        title=config.notification_title,
+        message=DEFAULT_STOP_DIALOG_MESSAGE,
+        button=DEFAULT_STOP_DIALOG_BUTTON,
+    )
 
     try:
         while not stop_requested:
+            if dialog_process is not None and dialog_process.poll() is not None:
+                stop_requested = True
+                break
             elapsed = time.monotonic() - started_at
-            if elapsed >= config.max_runtime_seconds:
+            if config.max_runtime_seconds > 0 and elapsed >= config.max_runtime_seconds:
                 break
 
             child = subprocess.Popen(
@@ -309,24 +349,29 @@ def run_alarm_loop(config: ShiftHAlarmConfig) -> int:
                 stderr=subprocess.DEVNULL,
             )
             while child.poll() is None and not stop_requested:
+                if dialog_process is not None and dialog_process.poll() is not None:
+                    stop_requested = True
+                    break
                 time.sleep(0.2)
             if stop_requested and child.poll() is None:
-                child.terminate()
-                try:
-                    child.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    child.kill()
+                _terminate_process(child)
             if stop_requested:
                 break
 
-            remaining = min(
-                config.repeat_interval_seconds,
-                max(0, int(config.max_runtime_seconds - (time.monotonic() - started_at))),
-            )
+            remaining = config.repeat_interval_seconds
+            if config.max_runtime_seconds > 0:
+                remaining = min(
+                    config.repeat_interval_seconds,
+                    max(0, int(config.max_runtime_seconds - (time.monotonic() - started_at))),
+                )
             end_wait = time.monotonic() + remaining
             while time.monotonic() < end_wait and not stop_requested:
+                if dialog_process is not None and dialog_process.poll() is not None:
+                    stop_requested = True
+                    break
                 time.sleep(0.2)
     finally:
+        _terminate_process(dialog_process)
         restore_output_volume(previous_volume)
         _cleanup_pid(pid_path)
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import signal
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ from shift_h_alarm import ShiftHAlarmConfig
 from shift_h_alarm import ShiftHAlarmError
 from shift_h_alarm import VolumeSettings
 from shift_h_alarm import apply_alarm_volume
+from shift_h_alarm import _terminate_process
 from shift_h_alarm import build_argument_parser
 from shift_h_alarm import build_default_config
 from shift_h_alarm import load_config
@@ -37,6 +39,7 @@ class ShiftHAlarmTests(unittest.TestCase):
         self.assertEqual(config.shift_code, "H")
         self.assertTrue(config.boost_output_volume)
         self.assertEqual(config.alarm_output_volume, 100)
+        self.assertEqual(config.max_runtime_seconds, 0)
         self.assertTrue(config.sound_path.endswith("assets/shift_h_alarm/codex_alarm_sample_v2_wake_fixed.aiff"))
 
     def test_load_config_round_trip(self) -> None:
@@ -52,7 +55,7 @@ class ShiftHAlarmTests(unittest.TestCase):
                 daily_minute=50,
                 sound_path=str(sound_path),
                 repeat_interval_seconds=6,
-                max_runtime_seconds=1800,
+                max_runtime_seconds=0,
                 boost_output_volume=True,
                 alarm_output_volume=100,
                 notification_title="title",
@@ -88,7 +91,7 @@ class ShiftHAlarmTests(unittest.TestCase):
                 daily_minute=50,
                 sound_path=str(sound_path),
                 repeat_interval_seconds=6,
-                max_runtime_seconds=1800,
+                max_runtime_seconds=0,
                 boost_output_volume=True,
                 alarm_output_volume=100,
                 notification_title="title",
@@ -131,7 +134,7 @@ class ShiftHAlarmTests(unittest.TestCase):
                         "daily_minute": 50,
                         "sound_path": str(Path(tmp_dir) / "missing.aiff"),
                         "repeat_interval_seconds": 6,
-                        "max_runtime_seconds": 1800,
+                        "max_runtime_seconds": 0,
                         "boost_output_volume": True,
                         "alarm_output_volume": 100,
                         "notification_title": "title",
@@ -187,3 +190,17 @@ class ShiftHAlarmTests(unittest.TestCase):
             restore_output_volume(previous)
         volume_mock.assert_called_once_with(33)
         muted_mock.assert_called_once_with(True)
+
+    def test_terminate_process_ignores_finished_process(self) -> None:
+        process = unittest.mock.Mock()
+        process.poll.return_value = 0
+        _terminate_process(process)
+        process.terminate.assert_not_called()
+
+    def test_terminate_process_kills_when_wait_times_out(self) -> None:
+        process = unittest.mock.Mock()
+        process.poll.return_value = None
+        process.wait.side_effect = subprocess.TimeoutExpired(cmd="osascript", timeout=2)
+        _terminate_process(process)
+        process.terminate.assert_called_once()
+        process.kill.assert_called_once()

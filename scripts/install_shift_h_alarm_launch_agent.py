@@ -73,8 +73,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--minute は 0-59 の範囲で指定してください。")
     if args.repeat_interval_seconds < 0:
         parser.error("--repeat-interval-seconds は 0 以上で指定してください。")
-    if args.max_runtime_seconds <= 0:
-        parser.error("--max-runtime-seconds は 1 以上で指定してください。")
+    if args.max_runtime_seconds < 0:
+        parser.error("--max-runtime-seconds は 0 以上で指定してください。")
     if not (0 <= args.alarm_output_volume <= 100):
         parser.error("--alarm-output-volume は 0-100 の範囲で指定してください。")
 
