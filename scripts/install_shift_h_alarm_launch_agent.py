@@ -9,42 +9,56 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from shift_h_alarm import DEFAULT_HOUR
-from shift_h_alarm import DEFAULT_LABEL
-from shift_h_alarm import DEFAULT_MINUTE
 from shift_h_alarm import build_default_config
 from shift_h_alarm import default_config_path
 from shift_h_alarm import write_config
 
 
 def build_argument_parser() -> argparse.ArgumentParser:
+    repo_root = Path(__file__).resolve().parents[1]
+    default_config = build_default_config(repo_root)
     parser = argparse.ArgumentParser(
         description="H シフト日のみ鳴るバックグラウンドアラーム用 launchd agent をインストールします。",
     )
-    parser.add_argument("--label", default=DEFAULT_LABEL, help=f"launchd label（default: {DEFAULT_LABEL}）")
-    parser.add_argument("--hour", type=int, default=DEFAULT_HOUR, help=f"実行時刻 hour（default: {DEFAULT_HOUR}）")
+    parser.add_argument(
+        "--label",
+        default="com.tamakuwa.shift-h-alarm",
+        help="launchd label（default: com.tamakuwa.shift-h-alarm）",
+    )
+    parser.add_argument(
+        "--hour",
+        type=int,
+        default=default_config.daily_hour,
+        help=f"実行時刻 hour（default: {default_config.daily_hour}）",
+    )
     parser.add_argument(
         "--minute",
         type=int,
-        default=DEFAULT_MINUTE,
-        help=f"実行時刻 minute（default: {DEFAULT_MINUTE}）",
+        default=default_config.daily_minute,
+        help=f"実行時刻 minute（default: {default_config.daily_minute}）",
     )
     parser.add_argument(
         "--repeat-interval-seconds",
         type=int,
-        default=6,
+        default=default_config.repeat_interval_seconds,
         help="アラーム音の再生間隔（秒）",
     )
     parser.add_argument(
         "--max-runtime-seconds",
         type=int,
-        default=1800,
+        default=default_config.max_runtime_seconds,
         help="最大鳴動時間（秒）",
     )
     parser.add_argument(
         "--sound-path",
-        default="/System/Library/Sounds/Hero.aiff",
+        default=default_config.sound_path,
         help="鳴らすサウンドファイルのパス",
+    )
+    parser.add_argument(
+        "--alarm-output-volume",
+        type=int,
+        default=default_config.alarm_output_volume,
+        help=f"鳴動時に一時設定する出力音量（default: {default_config.alarm_output_volume}）",
     )
     return parser
 
@@ -61,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--repeat-interval-seconds は 0 以上で指定してください。")
     if args.max_runtime_seconds <= 0:
         parser.error("--max-runtime-seconds は 1 以上で指定してください。")
+    if not (0 <= args.alarm_output_volume <= 100):
+        parser.error("--alarm-output-volume は 0-100 の範囲で指定してください。")
 
     repo_root = Path(__file__).resolve().parents[1]
     home = Path.home()
@@ -78,6 +94,8 @@ def main(argv: list[str] | None = None) -> int:
         sound_path=args.sound_path,
         repeat_interval_seconds=args.repeat_interval_seconds,
         max_runtime_seconds=args.max_runtime_seconds,
+        boost_output_volume=True,
+        alarm_output_volume=args.alarm_output_volume,
         notification_title=config.notification_title,
         notification_body=config.notification_body,
         pid_path=config.pid_path,
