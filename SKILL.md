@@ -95,6 +95,43 @@
 - 同期先カレンダーは、明示指定がなければ最初の書き込み可能カレンダーを使う。
 - Calendar アプリを前面に出さず、バックグラウンドで同期する。
 
+# shift-h-alarm-toggle
+
+## 目的
+- `shift_schedule.json` を正として、`Shoto` の `H` シフト日だけを対象に、指定日が該当するか判定する。
+- GUI には頼らず、まず「その日が本当に H か」を機械的に確定する。
+
+## 制約
+- macOS の Clock は Apple 公式ガイド上、`Repeat` で **曜日単位** の繰り返しを持つ設計で、任意の日付列をそのままアラームへ結びつける API / CLI はこの repo には無い。
+- そのため、**非GUIで確実に実装できる範囲**は次の2つに限る。
+  1. 指定日が `H` かどうかの判定
+  2. 月内の `H` 日一覧の抽出
+- 月内すべての `H` 日へ通知を出したい場合は、Clock アラームではなく Calendar アラートへ寄せる前提で扱う。
+- 参考: [Macの時計でアラームを設定する - Apple サポート](https://support.apple.com/ja-jp/guide/clock-mac/apdwe31bfcbc/mac)
+
+## 実行コマンド
+- 実行は原則 [`scripts/shift_alarm_targets.py`](/Users/tamakuwa/seika/scripts/shift_alarm_targets.py) を使う。
+- 例:
+  - `python3 scripts/shift_alarm_targets.py --date 2026-06-12`
+  - `python3 scripts/shift_alarm_targets.py --month 2026-06`
+  - `python3 scripts/shift_alarm_targets.py --month 2026-06 --shift A`
+- 出力は JSON とする。
+  - `--date` は `{"date":"YYYY-MM-DD","target_month":"YYYY-MM","shift":"H","matches":true|false}`
+  - `--month` は `{"target_month":"YYYY-MM","shift":"H","dates":["YYYY-MM-DD", ...]}`
+
+## 手順
+1. まず [`scripts/shift_alarm_targets.py`](/Users/tamakuwa/seika/scripts/shift_alarm_targets.py) で、指定日または対象月の `H` 判定を取る。
+2. 単発日の依頼なら、`matches=true` の時だけ次の自動化ステップへ進める。
+3. `matches=false` なら、アラーム操作は行わずそこで止める。
+4. 月内の `H` 全日通知が欲しい依頼なら、Clock アラームへ無理に寄せず、Calendar アラートで置き換える前提で扱う。
+5. 将来、ユーザー提供の CLI / Shortcut が別途できたら、その起動条件判定にこの JSON を使う。
+
+## 確認観点
+- `target_month` が `shift_schedule.json` と一致しているか。
+- `H` 以外のシフト日を誤って含めていないか。
+- `--date` 判定で、対象日が entries に無い時に `matches=false` になっているか。
+- GUI へ依存する前に、必ずこの JSON 判定を通しているか。
+
 # hoyoverse-topup-purchase
 
 ## 目的
