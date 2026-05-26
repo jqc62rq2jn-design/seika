@@ -116,31 +116,34 @@
   - `python3 scripts/shift_alarm_targets.py --month 2026-06`
   - `python3 scripts/shift_alarm_targets.py --month 2026-06 --shift A`
 - 出力は JSON とする。
+- `shift_alarm_targets.py` 自体は引き続き `--shift` 指定の一致判定を返す。
   - `--date` は `{"date":"YYYY-MM-DD","target_month":"YYYY-MM","shift":"H","matches":true|false}`
   - `--month` は `{"target_month":"YYYY-MM","shift":"H","dates":["YYYY-MM-DD", ...]}`
+- 実運用の [`shift_h_alarm.py`](/Users/tamakuwa/seika/shift_h_alarm.py) は、この helper とは別に **その日に何らかのシフトがあるか** を見て鳴動を決める。
 
 ## 手順
-1. まず [`scripts/shift_alarm_targets.py`](/Users/tamakuwa/seika/scripts/shift_alarm_targets.py) で、指定日または対象月の `H` 判定を取る。
-2. 単発日の依頼なら、`matches=true` の時だけ次の自動化ステップへ進める。
-3. `matches=false` なら、アラーム操作は行わずそこで止める。
+1. まず [`scripts/shift_alarm_targets.py`](/Users/tamakuwa/seika/scripts/shift_alarm_targets.py) で、指定日または対象月のシフト情報を確認する。
+2. 単発日の依頼なら、判定できてその日にシフトが無いと確定した時だけ自動化を止める。
+3. 対象月が無い・壊れているなどで判定不能な場合は、fail-open で鳴らす側に倒す。
 4. 既存の Clock を直接触るのではなく、原則として [`shift_h_alarm.py`](/Users/tamakuwa/seika/shift_h_alarm.py) の独自アラームを使う。
 5. 毎日 17:50 に起動する launchd agent は [`scripts/install_shift_h_alarm_launch_agent.py`](/Users/tamakuwa/seika/scripts/install_shift_h_alarm_launch_agent.py) で入れる。
 6. 鳴動中の停止は [`scripts/stop_shift_h_alarm.py`](/Users/tamakuwa/seika/scripts/stop_shift_h_alarm.py) を使う。
 
 ## 確認観点
 - `target_month` が `shift_schedule.json` と一致しているか。
-- `H` 以外のシフト日を誤って含めていないか。
-- `--date` 判定で、対象日が entries に無い時に `matches=false` になっているか。
+- シフトがある日を取りこぼしていないか。
+- `--date` 判定で、対象日が entries に無い時だけ鳴らさない動きになっているか。
+- 対象月が見つからない時に fail-open で鳴るか。
 - GUI へ依存する前に、必ずこの JSON 判定を通しているか。
 - launchd で 17:50 に `run-once` が起動するか。
-- `H` でない日は何も鳴らず終了するか。
+- シフトがない日は何も鳴らず終了するか。
 - 停止コマンドで現在鳴動中のプロセスを止められるか。
 
 ## 独自アラーム運用
 - 実装は macOS 標準の Clock ではなく、`afplay` と `launchd` を使う独自アラームとする。
 - デフォルト設定:
   - 時刻: `17:50`
-  - 対象シフト: `H`
+  - 判定: その日に何らかのシフトがあれば鳴る。対象月が見つからない/壊れている場合も fail-open で鳴る
   - サウンド: `assets/shift_h_alarm/codex_alarm_sample_v2_wake_fixed.aiff`
   - 再生間隔: `6秒`
   - 最大鳴動時間: `0`（無限。停止するまで鳴り続ける）

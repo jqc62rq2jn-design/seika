@@ -29,6 +29,14 @@ class ShiftDateCheckResult:
     target_month: str
 
 
+@dataclass(frozen=True)
+class AnyShiftDateCheckResult:
+    target_date: dt.date
+    target_month: str
+    has_shift: bool
+    matched_shift: str | None
+
+
 def _normalize_target_month(schedule: Mapping[str, object], requested_month: str | None) -> str:
     if requested_month:
         parsed = parse_target_month(requested_month)
@@ -101,6 +109,42 @@ def check_shift_on_date(
         shift_code=normalized_shift,
         matches=target_date in matched_dates,
         target_month=target_month,
+    )
+
+
+def check_any_shift_on_date(
+    schedule_path: str,
+    *,
+    target_date: dt.date,
+) -> AnyShiftDateCheckResult:
+    schedule, schedule_error = load_shift_schedule(schedule_path)
+    if schedule is None:
+        raise ShiftAlarmTargetError(schedule_error or "shift_schedule.json を読み込めませんでした。")
+
+    target_month = target_date.strftime("%Y-%m")
+    month_schedule = _select_month_schedule(schedule, target_month)
+    entries = month_schedule.get("entries")
+    if not isinstance(entries, list):
+        raise ShiftAlarmTargetError(f"target_month={target_month} の entries がありません。")
+
+    matched_shift: str | None = None
+    for raw_entry in entries:
+        if not isinstance(raw_entry, Mapping):
+            continue
+        work_date = parse_schedule_date(raw_entry.get("work_date") or raw_entry.get("date"))
+        entry_shift = str(raw_entry.get("shift") or "").strip().upper()
+        if work_date is None or not entry_shift:
+            continue
+        if work_date != target_date:
+            continue
+        matched_shift = entry_shift
+        break
+
+    return AnyShiftDateCheckResult(
+        target_date=target_date,
+        target_month=target_month,
+        has_shift=matched_shift is not None,
+        matched_shift=matched_shift,
     )
 
 

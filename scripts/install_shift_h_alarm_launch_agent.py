@@ -18,7 +18,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
     repo_root = Path(__file__).resolve().parents[1]
     default_config = build_default_config(repo_root)
     parser = argparse.ArgumentParser(
-        description="H シフト日のみ鳴るバックグラウンドアラーム用 launchd agent をインストールします。",
+        description="シフトがある日に鳴るバックグラウンドアラーム用 launchd agent をインストールします。",
     )
     parser.add_argument(
         "--label",

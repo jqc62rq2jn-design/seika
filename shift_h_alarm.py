@@ -15,9 +15,10 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from shift_alarm_targets import AnyShiftDateCheckResult
 from shift_alarm_targets import DEFAULT_SHIFT_CODE
 from shift_alarm_targets import ShiftAlarmTargetError
-from shift_alarm_targets import check_shift_on_date
+from shift_alarm_targets import check_any_shift_on_date
 
 
 DEFAULT_LABEL = "com.tamakuwa.shift-h-alarm"
@@ -30,8 +31,8 @@ DEFAULT_REPEAT_INTERVAL_SECONDS = 6
 DEFAULT_MAX_RUNTIME_SECONDS = 0
 DEFAULT_BOOST_OUTPUT_VOLUME = True
 DEFAULT_ALARM_OUTPUT_VOLUME = 100
-DEFAULT_NOTIFICATION_TITLE = "シフトHアラーム"
-DEFAULT_NOTIFICATION_BODY = "今日はシフトHです。"
+DEFAULT_NOTIFICATION_TITLE = "シフトアラーム"
+DEFAULT_NOTIFICATION_BODY = "今日はシフトがあります。"
 DEFAULT_PID_PATH = Path("tmp/shift_h_alarm.pid")
 DEFAULT_STOP_DIALOG_BUTTON = "OK"
 DEFAULT_STOP_DIALOG_MESSAGE = "アラームを停止するには OK を押してください。"
@@ -147,16 +148,24 @@ def local_today(*, timezone_name: str) -> dt.date:
 
 
 def should_trigger_today(config: ShiftHAlarmConfig, *, target_date: dt.date | None = None) -> bool:
+    result = resolve_shift_status_for_alarm(config, target_date=target_date)
+    return result is None or result.has_shift
+
+
+def resolve_shift_status_for_alarm(
+    config: ShiftHAlarmConfig,
+    *,
+    target_date: dt.date | None = None,
+) -> AnyShiftDateCheckResult | None:
     check_date = target_date or local_today(timezone_name=config.timezone)
     try:
-        result = check_shift_on_date(
+        return check_any_shift_on_date(
             config.schedule_path,
             target_date=check_date,
-            shift_code=config.shift_code,
         )
     except ShiftAlarmTargetError as exc:
-        raise ShiftHAlarmError(str(exc)) from exc
-    return result.matches
+        # fail-open: 判定できない日は鳴らす
+        return None
 
 
 def _display_notification(title: str, body: str) -> None:
@@ -387,7 +396,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    run_parser = subparsers.add_parser("run-once", help="今日が H シフトならアラームを鳴らします。")
+    run_parser = subparsers.add_parser("run-once", help="今日に何らかのシフトがあればアラームを鳴らします。")
     run_parser.add_argument(
         "--date",
         help="テスト用に判定対象日を YYYY-MM-DD で指定します。未指定時は今日。",
@@ -395,7 +404,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
     run_parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="鳴動は行わず、今日が H シフトかどうかだけ確認します。",
+        help="鳴動は行わず、今日にシフトがあるかどうかだけ確認します。",
     )
 
     subparsers.add_parser("stop", help="現在鳴動中のアラームを停止します。")
@@ -419,10 +428,12 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             raise ShiftHAlarmError("date は YYYY-MM-DD 形式で指定してください。") from exc
 
-    matches = should_trigger_today(config, target_date=target_date)
+    shift_status = resolve_shift_status_for_alarm(config, target_date=target_date)
+    matches = shift_status is None or shift_status.has_shift
     payload = {
         "date": (target_date or local_today(timezone_name=config.timezone)).isoformat(),
-        "shift": config.shift_code,
+        "default_trigger": shift_status is None,
+        "matched_shift": None if shift_status is None else shift_status.matched_shift,
         "matches": matches,
         "dry_run": bool(args.dry_run),
     }
