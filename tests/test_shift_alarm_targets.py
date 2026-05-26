@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from shift_alarm_targets import ShiftAlarmTargetError
+from shift_alarm_targets import check_any_shift_on_date
 from shift_alarm_targets import build_argument_parser
 from shift_alarm_targets import check_shift_on_date
 from shift_alarm_targets import list_shift_dates_for_month
@@ -66,6 +67,46 @@ class ShiftAlarmTargetsTests(unittest.TestCase):
             shift_code="H",
         )
         self.assertFalse(not_matched.matches)
+
+    def test_check_any_shift_on_date_returns_matched_shift(self) -> None:
+        schedule_path = self._write_temp_schedule(
+            {
+                "months": [
+                    {
+                        "target_month": "2026-06",
+                        "entries": [
+                            {"date": "2026-06-12", "shift": "A"},
+                        ],
+                    }
+                ]
+            }
+        )
+        matched = check_any_shift_on_date(
+            schedule_path,
+            target_date=dt.date(2026, 6, 12),
+        )
+        self.assertTrue(matched.has_shift)
+        self.assertEqual(matched.matched_shift, "A")
+
+    def test_check_any_shift_on_date_reports_no_shift_when_month_exists(self) -> None:
+        schedule_path = self._write_temp_schedule(
+            {
+                "months": [
+                    {
+                        "target_month": "2026-06",
+                        "entries": [
+                            {"date": "2026-06-12", "shift": "H"},
+                        ],
+                    }
+                ]
+            }
+        )
+        result = check_any_shift_on_date(
+            schedule_path,
+            target_date=dt.date(2026, 6, 13),
+        )
+        self.assertFalse(result.has_shift)
+        self.assertIsNone(result.matched_shift)
 
     def test_main_prints_month_listing_json(self) -> None:
         schedule_path = self._write_temp_schedule(

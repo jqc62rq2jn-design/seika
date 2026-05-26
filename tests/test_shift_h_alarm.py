@@ -18,6 +18,7 @@ from shift_h_alarm import build_argument_parser
 from shift_h_alarm import build_default_config
 from shift_h_alarm import load_config
 from shift_h_alarm import parse_volume_settings
+from shift_h_alarm import resolve_shift_status_for_alarm
 from shift_h_alarm import restore_output_volume
 from shift_h_alarm import should_trigger_today
 from shift_h_alarm import stop_alarm_process
@@ -41,6 +42,11 @@ class ShiftHAlarmTests(unittest.TestCase):
         self.assertEqual(config.alarm_output_volume, 100)
         self.assertEqual(config.max_runtime_seconds, 0)
         self.assertTrue(config.sound_path.endswith("assets/shift_h_alarm/codex_alarm_sample_v2_wake_fixed.aiff"))
+
+    def test_build_default_config_uses_generic_shift_notification(self) -> None:
+        config = build_default_config(Path("/repo"))
+        self.assertEqual(config.notification_title, "シフトアラーム")
+        self.assertEqual(config.notification_body, "今日はシフトがあります。")
 
     def test_load_config_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -66,7 +72,7 @@ class ShiftHAlarmTests(unittest.TestCase):
             loaded = load_config(config_path)
             self.assertEqual(loaded, config)
 
-    def test_should_trigger_today_uses_shift_schedule(self) -> None:
+    def test_should_trigger_today_rings_for_any_shift(self) -> None:
         schedule_path = self._write_temp_schedule(
             {
                 "months": [
@@ -99,7 +105,31 @@ class ShiftHAlarmTests(unittest.TestCase):
                 pid_path=str(Path(tmp_dir) / "alarm.pid"),
             )
             self.assertTrue(should_trigger_today(config, target_date=dt.date(2026, 6, 12)))
-            self.assertFalse(should_trigger_today(config, target_date=dt.date(2026, 6, 13)))
+            self.assertTrue(should_trigger_today(config, target_date=dt.date(2026, 6, 13)))
+            self.assertFalse(should_trigger_today(config, target_date=dt.date(2026, 6, 14)))
+
+    def test_should_trigger_today_fails_open_when_month_is_missing(self) -> None:
+        schedule_path = self._write_temp_schedule({"months": []})
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sound_path = Path(tmp_dir) / "sound.aiff"
+            sound_path.write_bytes(b"dummy")
+            config = ShiftHAlarmConfig(
+                schedule_path=schedule_path,
+                shift_code="H",
+                timezone="Asia/Tokyo",
+                daily_hour=17,
+                daily_minute=50,
+                sound_path=str(sound_path),
+                repeat_interval_seconds=6,
+                max_runtime_seconds=0,
+                boost_output_volume=True,
+                alarm_output_volume=100,
+                notification_title="title",
+                notification_body="body",
+                pid_path=str(Path(tmp_dir) / "alarm.pid"),
+            )
+            self.assertTrue(should_trigger_today(config, target_date=dt.date(2026, 6, 12)))
+            self.assertIsNone(resolve_shift_status_for_alarm(config, target_date=dt.date(2026, 6, 12)))
 
     def test_stop_alarm_process_returns_false_when_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
