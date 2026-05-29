@@ -7,8 +7,10 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 from unittest.mock import patch
 
+from shift_h_alarm import _consume_stop_dialog_result
 from shift_h_alarm import ShiftHAlarmConfig
 from shift_h_alarm import ShiftHAlarmError
 from shift_h_alarm import VolumeSettings
@@ -140,10 +142,20 @@ class ShiftHAlarmTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             pid_path = Path(tmp_dir) / "alarm.pid"
             pid_path.write_text("12345", encoding="utf-8")
-            with patch("shift_h_alarm._pid_is_running", return_value=True), patch("os.kill") as kill_mock:
+            with patch("shift_h_alarm._is_alarm_process", return_value=True), patch("os.kill") as kill_mock:
                 stopped = stop_alarm_process(pid_path)
             self.assertTrue(stopped)
             kill_mock.assert_called_once_with(12345, signal.SIGTERM)
+
+    def test_stop_alarm_process_cleans_up_stale_unrelated_pid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            pid_path = Path(tmp_dir) / "alarm.pid"
+            pid_path.write_text("12345", encoding="utf-8")
+            with patch("shift_h_alarm._is_alarm_process", return_value=False), patch("os.kill") as kill_mock:
+                stopped = stop_alarm_process(pid_path)
+            self.assertFalse(stopped)
+            kill_mock.assert_not_called()
+            self.assertFalse(pid_path.exists())
 
     def test_argument_parser_requires_command(self) -> None:
         parser = build_argument_parser()
@@ -234,3 +246,22 @@ class ShiftHAlarmTests(unittest.TestCase):
         _terminate_process(process)
         process.terminate.assert_called_once()
         process.kill.assert_called_once()
+
+    def test_consume_stop_dialog_result_requests_stop_only_on_success(self) -> None:
+        ok_process = Mock()
+        ok_process.poll.return_value = 0
+        should_stop, updated = _consume_stop_dialog_result(ok_process)
+        self.assertTrue(should_stop)
+        self.assertIsNone(updated)
+
+        failed_process = Mock()
+        failed_process.poll.return_value = 1
+        should_stop, updated = _consume_stop_dialog_result(failed_process)
+        self.assertFalse(should_stop)
+        self.assertIsNone(updated)
+
+        running_process = Mock()
+        running_process.poll.return_value = None
+        should_stop, updated = _consume_stop_dialog_result(running_process)
+        self.assertFalse(should_stop)
+        self.assertIs(updated, running_process)

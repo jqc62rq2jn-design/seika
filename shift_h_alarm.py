@@ -211,6 +211,19 @@ def _terminate_process(process: subprocess.Popen[bytes] | None) -> None:
         process.kill()
 
 
+def _consume_stop_dialog_result(
+    process: subprocess.Popen[bytes] | None,
+) -> tuple[bool, subprocess.Popen[bytes] | None]:
+    if process is None:
+        return False, None
+    return_code = process.poll()
+    if return_code is None:
+        return False, process
+    if return_code == 0:
+        return True, None
+    return False, None
+
+
 @dataclass(frozen=True)
 class VolumeSettings:
     output_volume: int
@@ -285,6 +298,32 @@ def _pid_is_running(pid: int) -> bool:
     return True
 
 
+def _alarm_process_script_path() -> str:
+    return str(Path(__file__).resolve())
+
+
+def _get_process_command(pid: int) -> str | None:
+    result = subprocess.run(
+        ["/bin/ps", "-o", "command=", "-p", str(pid)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        return None
+    command = result.stdout.strip()
+    return command or None
+
+
+def _is_alarm_process(pid: int) -> bool:
+    if not _pid_is_running(pid):
+        return False
+    command = _get_process_command(pid)
+    if not command:
+        return False
+    return _alarm_process_script_path() in command
+
+
 def _write_pid(pid_path: Path) -> None:
     pid_path.parent.mkdir(parents=True, exist_ok=True)
     pid_path.write_text(str(os.getpid()), encoding="utf-8")
@@ -306,7 +345,7 @@ def stop_alarm_process(pid_path: Path) -> bool:
         _cleanup_pid(pid_path)
         return False
     pid = int(pid_text)
-    if not _pid_is_running(pid):
+    if not _is_alarm_process(pid):
         _cleanup_pid(pid_path)
         return False
     os.kill(pid, signal.SIGTERM)
@@ -320,7 +359,7 @@ def run_alarm_loop(config: ShiftHAlarmConfig) -> int:
             existing_pid = int(pid_path.read_text(encoding="utf-8").strip())
         except ValueError:
             existing_pid = 0
-        if existing_pid and _pid_is_running(existing_pid):
+        if existing_pid and _is_alarm_process(existing_pid):
             raise ShiftHAlarmError(f"すでにアラームが動作中です: pid={existing_pid}")
         _cleanup_pid(pid_path)
 
@@ -345,7 +384,8 @@ def run_alarm_loop(config: ShiftHAlarmConfig) -> int:
 
     try:
         while not stop_requested:
-            if dialog_process is not None and dialog_process.poll() is not None:
+            dialog_requested_stop, dialog_process = _consume_stop_dialog_result(dialog_process)
+            if dialog_requested_stop:
                 stop_requested = True
                 break
             elapsed = time.monotonic() - started_at
@@ -358,7 +398,8 @@ def run_alarm_loop(config: ShiftHAlarmConfig) -> int:
                 stderr=subprocess.DEVNULL,
             )
             while child.poll() is None and not stop_requested:
-                if dialog_process is not None and dialog_process.poll() is not None:
+                dialog_requested_stop, dialog_process = _consume_stop_dialog_result(dialog_process)
+                if dialog_requested_stop:
                     stop_requested = True
                     break
                 time.sleep(0.2)
@@ -375,7 +416,8 @@ def run_alarm_loop(config: ShiftHAlarmConfig) -> int:
                 )
             end_wait = time.monotonic() + remaining
             while time.monotonic() < end_wait and not stop_requested:
-                if dialog_process is not None and dialog_process.poll() is not None:
+                dialog_requested_stop, dialog_process = _consume_stop_dialog_result(dialog_process)
+                if dialog_requested_stop:
                     stop_requested = True
                     break
                 time.sleep(0.2)
@@ -388,7 +430,7 @@ def run_alarm_loop(config: ShiftHAlarmConfig) -> int:
 
 
 def build_argument_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="H シフト日のみ鳴るバックグラウンドアラームを制御します。")
+    parser = argparse.ArgumentParser(description="シフトがある日に鳴るバックグラウンドアラームを制御します。")
     parser.add_argument(
         "--config",
         default=str(default_config_path()),
