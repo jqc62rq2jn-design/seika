@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 _ALLOWED_DIALOG_MESSAGES = {
     "休憩時間が0分、もしくは未入力となっていますが、よろしいでしょうか？",
     "深夜休憩が100分以上となっています。深夜休憩の入力に間違いはありませんか？",
+    "メール送信処理を行いました。",
 }
 
 _ALLOWED_URL_PREFIXES = (
@@ -257,6 +258,117 @@ def parse_basic_info_period_end_date(period_text: object, *, run_date: dt.date) 
     if not parsed_dates:
         return None
     return max(parsed_dates)
+
+
+def parse_basic_info_period_date_range(
+    period_text: object,
+    *,
+    run_date: dt.date,
+) -> tuple[dt.date, dt.date] | None:
+    text = str(period_text or "").strip()
+    if not text:
+        return None
+
+    parsed_dates: list[dt.date] = []
+    for match in _FULL_DATE_TOKEN_PATTERN.finditer(text):
+        year, month, day = map(int, match.groups())
+        try:
+            parsed_dates.append(dt.date(year, month, day))
+        except ValueError:
+            continue
+    if parsed_dates:
+        return min(parsed_dates), max(parsed_dates)
+
+    for match in _MONTH_DAY_TOKEN_PATTERN.finditer(text):
+        month, day = map(int, match.groups())
+        year = infer_basic_info_period_year(run_date=run_date, month=month)
+        try:
+            parsed_dates.append(dt.date(year, month, day))
+        except ValueError:
+            continue
+    if not parsed_dates:
+        return None
+    return min(parsed_dates), max(parsed_dates)
+
+
+def basic_info_period_contains_date(
+    period_text: object,
+    *,
+    target_date: dt.date,
+    run_date: dt.date,
+) -> bool:
+    period_range = parse_basic_info_period_date_range(period_text, run_date=run_date)
+    if period_range is None:
+        return False
+    period_start, period_end = period_range
+    return period_start <= target_date <= period_end
+
+
+def select_basic_info_selection_row(
+    rows: Iterable[Mapping[str, object]],
+    *,
+    run_date: dt.date,
+    button_kind: str,
+    target_date: dt.date | None = None,
+    require_unsubmitted: bool = True,
+) -> tuple[Mapping[str, object] | None, str]:
+    if button_kind not in {"daily", "close"}:
+        raise ValueError(f"unsupported button kind: {button_kind}")
+
+    flag_key = "hasDaily" if button_kind == "daily" else "hasClose"
+    button_label = "日々勤怠" if button_kind == "daily" else "締め勤怠"
+
+    def _row_label(row: Mapping[str, object]) -> str:
+        return f"{str(row.get('jobCode', '') or '').strip()} {str(row.get('period', '') or '').strip()}".strip()
+
+    def _is_unsubmitted(row: Mapping[str, object]) -> bool:
+        return "あり" in str(row.get("unsubmittedText", "") or "")
+
+    candidates = [row for row in rows if bool(row.get(flag_key))]
+    if target_date is not None:
+        candidates = [
+            row
+            for row in candidates
+            if basic_info_period_contains_date(
+                row.get("period", ""),
+                target_date=target_date,
+                run_date=run_date,
+            )
+        ]
+        if not candidates:
+            return None, (
+                f"基本情報選択画面で target_date={target_date.isoformat()} を含む"
+                f"「{button_label}」行が見つかりませんでした。"
+            )
+        if require_unsubmitted:
+            candidates = [row for row in candidates if _is_unsubmitted(row)]
+            if not candidates:
+                return None, (
+                    f"基本情報選択画面で target_date={target_date.isoformat()} を含む"
+                    f"「{button_label}」行は見つかりましたが、未申請=あり の候補がありませんでした。"
+                )
+        elif len(candidates) > 1:
+            unsubmitted_candidates = [row for row in candidates if _is_unsubmitted(row)]
+            if len(unsubmitted_candidates) == 1:
+                candidates = unsubmitted_candidates
+    else:
+        if require_unsubmitted:
+            candidates = [row for row in candidates if _is_unsubmitted(row)]
+        if not candidates:
+            return None, "基本情報選択画面が表示されましたが、未申請=あり の行が見つかりませんでした。"
+
+    if len(candidates) != 1:
+        joined = ", ".join(_row_label(row) for row in candidates)
+        if target_date is not None:
+            return None, (
+                f"基本情報選択画面で target_date={target_date.isoformat()} に対応する"
+                f"「{button_label}」候補が複数あり、対象を特定できませんでした: {joined}"
+            )
+        return None, (
+            f"基本情報選択画面で未申請=あり の候補が複数あり、対象を特定できませんでした: {joined}"
+        )
+
+    return candidates[0], ""
 
 
 def detect_stale_basic_info_period(
@@ -1304,112 +1416,32 @@ async def run_kintai_automation(
         if stale_reason:
             raise KintaiAutomationError(stale_reason)
 
-    async def _select_basic_info_daily_apply() -> None:
+    async def _click_basic_info_control(*, row_order: int, button_kind: str) -> None:
         if page is None:
             raise KintaiAutomationError("ページが初期化されていません。")
-        await _raise_if_basic_info_period_stale()
-        rows = await _extract_basic_info_selection_rows()
-
-        # 未申請=あり の行を特定し、その行の「日々勤怠」ボタンをクリックする。
-        matches = [
-            row
-            for row in rows
-            if bool(row.get("hasDaily"))
-            and "あり" in str(row.get("unsubmittedText", "") or "")
-        ]
-        if not matches:
-            raise KintaiAutomationError(
-                "基本情報選択画面が表示されましたが、未申請=あり の行が見つかりませんでした。"
-            )
-        if len(matches) != 1:
-            joined = ", ".join(
-                f"{m.get('jobCode','').strip()} {m.get('period','').strip()}".strip()
-                for m in matches
-            )
-            raise KintaiAutomationError(
-                "基本情報選択画面で未申請=あり の候補が複数あり、対象を特定できませんでした: "
-                + joined
-            )
 
         button_handle = await page.evaluate_handle(
             """
-            () => {
+            ({ rowOrder, buttonKind }) => {
               const tables = Array.from(document.querySelectorAll("table"));
+              let currentRowOrder = 0;
 
-              for (const table of tables) {
-                const headerRow = table.querySelector("tr");
-                if (!headerRow) continue;
-
-                const headers = Array.from(headerRow.querySelectorAll("th,td")).map((c) =>
-                  (c.innerText || "").trim()
-                );
-                const unsubmittedIdx = headers.findIndex((h) => h.includes("未申請"));
-                if (unsubmittedIdx < 0) continue;
-
-                const rows = Array.from(table.querySelectorAll("tr")).slice(1);
-                for (const row of rows) {
-                  const cells = Array.from(row.querySelectorAll("th,td"));
-                  if (cells.length <= unsubmittedIdx) continue;
-                  const unsubmittedText = (cells[unsubmittedIdx].innerText || "").trim();
-                  if (!unsubmittedText.includes("あり")) continue;
-
-                  const daily =
+              const pickControl = (row) => {
+                if (buttonKind === "daily") {
+                  return (
                     row.querySelector('input[value*="日々"]') ||
                     Array.from(row.querySelectorAll("button,a")).find((el) =>
-                      ((el.innerText || el.textContent || \"\").trim().includes(\"日々\"))
-                    );
-                  if (!daily) continue;
-                  return daily;
+                      ((el.innerText || el.textContent || "").trim().includes("日々"))
+                    )
+                  );
                 }
-              }
-
-              return null;
-            }
-            """
-        )
-        button = button_handle.as_element()
-        if button is None:
-            raise KintaiAutomationError(
-                "基本情報選択画面で「日々勤怠」ボタンの特定に失敗しました。"
-            )
-
-        active_logger.info("[kintai] basic info selection page detected; clicking daily apply")
-        await button.click()
-        await page.wait_for_load_state("networkidle")
-        await asyncio.sleep(0.2)
-        await _assert_allowed_url()
-
-    async def _select_basic_info_close_apply() -> None:
-        if page is None:
-            raise KintaiAutomationError("ページが初期化されていません。")
-        await _raise_if_basic_info_period_stale()
-        rows = await _extract_basic_info_selection_rows()
-
-        # 未申請=あり の行を特定し、その行の「締め勤怠」ボタンをクリックする。
-        matches = [
-            row
-            for row in rows
-            if bool(row.get("hasClose"))
-            and "あり" in str(row.get("unsubmittedText", "") or "")
-        ]
-        if not matches:
-            raise KintaiAutomationError(
-                "基本情報選択画面が表示されましたが、未申請=あり の行が見つかりませんでした。"
-            )
-        if len(matches) != 1:
-            joined = ", ".join(
-                f"{m.get('jobCode','').strip()} {m.get('period','').strip()}".strip()
-                for m in matches
-            )
-            raise KintaiAutomationError(
-                "基本情報選択画面で未申請=あり の候補が複数あり、対象を特定できませんでした: "
-                + joined
-            )
-
-        button_handle = await page.evaluate_handle(
-            """
-            () => {
-              const tables = Array.from(document.querySelectorAll("table"));
+                return (
+                  row.querySelector('input[value*="締め"]') ||
+                  Array.from(row.querySelectorAll("button,a")).find((el) =>
+                    ((el.innerText || el.textContent || "").trim().includes("締め"))
+                  )
+                );
+              };
 
               for (const table of tables) {
                 const headerRow = table.querySelector("tr");
@@ -1424,35 +1456,102 @@ async def run_kintai_automation(
                 const rows = Array.from(table.querySelectorAll("tr")).slice(1);
                 for (const row of rows) {
                   const cells = Array.from(row.querySelectorAll("th,td"));
-                  if (cells.length <= unsubmittedIdx) continue;
-                  const unsubmittedText = (cells[unsubmittedIdx].innerText || "").trim();
-                  if (!unsubmittedText.includes("あり")) continue;
+                  if (cells.length === 0) continue;
 
-                  const close =
-                    row.querySelector('input[value*="締め"]') ||
-                    Array.from(row.querySelectorAll("button,a")).find((el) =>
-                      ((el.innerText || el.textContent || \"\").trim().includes(\"締め\"))
-                    );
-                  if (!close) continue;
-                  return close;
+                  const controls = Array.from(row.querySelectorAll("input,button,a"));
+                  const hasDaily = controls.some((el) => {
+                    const value = (el.value || "").trim();
+                    const label = ((el.innerText || el.textContent || "") + "").trim();
+                    const combined = `${value} ${label}`;
+                    return combined.includes("日々") && combined.includes("勤怠");
+                  });
+                  const hasClose = controls.some((el) => {
+                    const value = (el.value || "").trim();
+                    const label = ((el.innerText || el.textContent || "") + "").trim();
+                    const combined = `${value} ${label}`;
+                    return combined.includes("締め") && combined.includes("勤怠");
+                  });
+                  if (!hasDaily && !hasClose) continue;
+
+                  if (currentRowOrder === rowOrder) {
+                    return pickControl(row);
+                  }
+                  currentRowOrder += 1;
                 }
               }
 
               return null;
             }
-            """
+            """,
+            {"rowOrder": int(row_order), "buttonKind": button_kind},
         )
         button = button_handle.as_element()
         if button is None:
+            label = "日々勤怠" if button_kind == "daily" else "締め勤怠"
             raise KintaiAutomationError(
-                "基本情報選択画面で「締め勤怠」ボタンの特定に失敗しました。"
+                f"基本情報選択画面で「{label}」ボタンの特定に失敗しました。"
             )
 
-        active_logger.info("[kintai] basic info selection page detected; clicking close apply")
         await button.click()
         await page.wait_for_load_state("networkidle")
         await asyncio.sleep(0.2)
         await _assert_allowed_url()
+
+    async def _open_basic_info_selection_page() -> None:
+        if page is None:
+            raise KintaiAutomationError("ページが初期化されていません。")
+        if await _is_basic_info_selection_signature():
+            return
+
+        selection_tab = page.locator(
+            'a[onclick*="/s/EPSINP01/"], [onclick*="/s/EPSINP01/"], a[href*="EPSINP01"], '
+            'a:has-text("基本情報選択"), button:has-text("基本情報選択"), '
+            '[role="tab"]:has-text("基本情報選択"), [onclick]:has-text("基本情報選択")'
+        )
+        if await selection_tab.count() == 0:
+            raise KintaiAutomationError("基本情報選択タブが見つかりませんでした。")
+
+        active_logger.info("[kintai] navigating to basic info selection page")
+        await selection_tab.first.click()
+        await page.wait_for_load_state("networkidle")
+        await asyncio.sleep(0.2)
+        await _assert_allowed_url()
+        if not await _is_basic_info_selection_signature():
+            raise KintaiAutomationError("基本情報選択画面へ遷移できませんでした。")
+
+    async def _select_basic_info_daily_apply(target_date: dt.date | None = None) -> None:
+        if page is None:
+            raise KintaiAutomationError("ページが初期化されていません。")
+        await _raise_if_basic_info_period_stale()
+        rows = await _extract_basic_info_selection_rows()
+        row, select_error = select_basic_info_selection_row(
+            rows,
+            run_date=run_date,
+            button_kind="daily",
+            target_date=target_date,
+            require_unsubmitted=True,
+        )
+        if row is None:
+            raise KintaiAutomationError(select_error)
+        active_logger.info("[kintai] basic info selection page detected; clicking daily apply")
+        await _click_basic_info_control(row_order=int(row.get("rowOrder", 0)), button_kind="daily")
+
+    async def _select_basic_info_close_apply(target_date: dt.date | None = None) -> None:
+        if page is None:
+            raise KintaiAutomationError("ページが初期化されていません。")
+        await _raise_if_basic_info_period_stale()
+        rows = await _extract_basic_info_selection_rows()
+        row, select_error = select_basic_info_selection_row(
+            rows,
+            run_date=run_date,
+            button_kind="close",
+            target_date=target_date,
+            require_unsubmitted=(target_date is None),
+        )
+        if row is None:
+            raise KintaiAutomationError(select_error)
+        active_logger.info("[kintai] basic info selection page detected; clicking close apply")
+        await _click_basic_info_control(row_order=int(row.get("rowOrder", 0)), button_kind="close")
 
     async def _is_closeterm_apply_signature() -> bool:
         if page is None:
@@ -1599,12 +1698,12 @@ async def run_kintai_automation(
             return []
         return [r for r in rows if isinstance(r, dict)]
 
-    async def _ensure_closeterm_apply_page() -> None:
+    async def _ensure_closeterm_apply_page(target_date: dt.date | None = None) -> None:
         if page is None:
             raise KintaiAutomationError("ページが初期化されていません。")
 
         if await _is_basic_info_selection_signature():
-            await _select_basic_info_close_apply()
+            await _select_basic_info_close_apply(target_date=target_date)
 
         # ログイン直後に日々申請タブへ着地することがあるため、必ず「締め申請」を選択する。
         if not await _is_closeterm_apply_signature():
@@ -1628,8 +1727,25 @@ async def run_kintai_automation(
             await asyncio.sleep(0.2)
             await _assert_allowed_url()
             if await _is_basic_info_selection_signature():
-                await _select_basic_info_close_apply()
+                await _select_basic_info_close_apply(target_date=target_date)
 
+        await _assert_closeterm_apply_signature()
+
+        if target_date is None:
+            return
+
+        ym = await _extract_closeterm_year_month()
+        rows = await _extract_closeterm_rows()
+        visible_days = {
+            int(r.get("day"))
+            for r in rows
+            if r.get("day") is not None and r.get("idx") is not None
+        }
+        if ym == (target_date.year, target_date.month) and int(target_date.day) in visible_days:
+            return
+
+        await _open_basic_info_selection_page()
+        await _select_basic_info_close_apply(target_date=target_date)
         await _assert_closeterm_apply_signature()
 
     async def _closeterm_has_input_form() -> bool:
@@ -1962,7 +2078,7 @@ async def run_kintai_automation(
                         + extra
                     )
 
-                await _ensure_closeterm_apply_page()
+                await _ensure_closeterm_apply_page(target_date=target_date)
 
                 def _task_ok(task: asyncio.Task[object]) -> bool:
                     if not task.done():
@@ -2176,7 +2292,7 @@ async def run_kintai_automation(
                         )
                     )
                     for index, assignment in enumerate(ordered_assignments):
-                        await _ensure_closeterm_apply_page()
+                        await _ensure_closeterm_apply_page(target_date=assignment.work_date)
                         row_status, row_index, _row_locator, row_apply = await _resolve_closeterm_assignment_row(
                             assignment
                         )
@@ -2192,7 +2308,9 @@ async def run_kintai_automation(
                         )
                         applied_work_dates.append(work_date_key)
                         if index < len(ordered_assignments) - 1:
-                            await _ensure_closeterm_apply_page()
+                            await _ensure_closeterm_apply_page(
+                                target_date=ordered_assignments[index + 1].work_date
+                            )
 
                 assignments_before_closing = (
                     closing_phase_assignments
@@ -2202,11 +2320,11 @@ async def run_kintai_automation(
                 if assignments_before_closing:
                     await _process_assignments(assignments_before_closing)
                     if closing_decision is not None:
-                        await _ensure_closeterm_apply_page()
+                        await _ensure_closeterm_apply_page(target_date=closing_decision.period_end)
 
                 if closing_decision is not None:
-                    await _ensure_closeterm_apply_page()
                     closing_target_date = closing_decision.period_end
+                    await _ensure_closeterm_apply_page(target_date=closing_target_date)
                     await _ensure_closeterm_target_date_visible(closing_target_date)
 
                     if page is None:
@@ -2317,7 +2435,7 @@ async def run_kintai_automation(
                     )
                 )
                 if should_process_post_closing_assignments:
-                    await _ensure_closeterm_apply_page()
+                    await _ensure_closeterm_apply_page(target_date=post_closing_assignments[0].work_date)
                     await _process_assignments(post_closing_assignments)
 
                 latest_daily_assignment = daily_due_assignments[-1] if daily_due_assignments else None
