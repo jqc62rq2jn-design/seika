@@ -1,0 +1,69 @@
+[cust@MAT-AES1 ~]$ uptime
+ 02:27:57 up 59 days,  3:13,  1 user,  load average: 0.31, 0.20, 0.16
+[cust@MAT-AES1 ~]$ date
+Mon May 25 02:27:57 JST 2026
+[cust@MAT-AES1 ~]$ ntpq -p
+     remote           refid      st t when poll reach   delay   offset  jitter
+==============================================================================
+*198.152.254.241 172.30.137.21    5 u  123 1024  377    0.560    0.169   0.060
+[cust@MAT-AES1 ~]$ df -h
+Filesystem                                       Size  Used Avail Use% Mounted on
+/dev/mapper/rhel_base--rhel74-root                13G  3.0G  9.4G  24% /
+
+ssh cust@198.152.254.231
+[cust@MAT-AES2 ~]$ uptime
+ 02:27:57 up 59 days,  2:31,  1 user,  load average: 0.08, 0.09, 0.11
+[cust@MAT-AES2 ~]$ date
+Mon May 25 02:27:57 JST 2026
+[cust@MAT-AES2 ~]$ ntpq -p
+     remote           refid      st t when poll reach   delay   offset  jitter
+==============================================================================
+*172.20.46.70    172.30.137.21    5 u  756 1024  377    0.564    0.116   0.084
+[cust@MAT-AES2 ~]$ df -h
+Filesystem                                       Size  Used Avail Use% Mounted on
+/dev/mapper/rhel_base--rhel74-root                13G  2.6G  9.8G  21% /
+logout
+Connection to 198.152.254.231 closed.
+
+ssh dadmin@198.152.254.201
+[dadmin@MATPBXCM01 ~]$ server
+SERVER STATUS
+Standby Refreshed? yes
+Standby Shadowing: on
+Duplication Link: up
+Elapsed Time since Init/Interchange: 59d 03:13:00
+[dadmin@MATPBXCM01 ~]$ statapp
+proc1 1/1 UP
+proc2 2/2 UP
+[dadmin@MATPBXCM01 ~]$ exit
+logout
+Connection to 198.152.254.201 closed.
+
+ssh dadmin@198.152.254.202
+[dadmin@MATPBXCM02 ~]$ server
+SERVER STATUS
+Standby Refreshed? yes
+Standby Shadowing: on
+Duplication Link: up
+Elapsed Time since Init/Interchange: 45d 03:03:00
+[dadmin@MATPBXCM02 ~]$ statapp
+proc1 1/1 UP
+proc2 2/2 UP
+[dadmin@MATPBXCM02 ~]$ ssh cms@198.152.254.211
+(BDL0951AAB)-(Primary)=# ntpq -p
+*MATMGR01        172.30.137.21    5 u  592 1024  377    0.779    0.021   0.105
+(BDL0951AAB)-(Primary)=# uptime
+ 02:27:57 up 59 days,  3:13,  1 user,  load average: 0.31, 0.20, 0.16
+(BDL0951AAB)-(Primary)=# date
+Mon May 25 02:27:57 JST 2026
+(BDL0951AAB)-(Primary)=# df -k
+/dev/mapper/root 102400 2048 100352 2% /
+(BDL0951AAB)-(Primary)=# ssh secondary
+[root@BDL0951AD3 ~]$ ntpq -p
+*MATMGR01        172.30.137.21    5 u  592 1024  377    0.779    0.021   0.105
+[root@BDL0951AD3 ~]$ uptime
+ 02:27:57 up 59 days,  3:13,  1 user,  load average: 0.31, 0.20, 0.16
+[root@BDL0951AD3 ~]$ date
+Mon May 25 02:27:57 JST 2026
+[root@BDL0951AD3 ~]$ df -k
+/dev/mapper/root 102400 2048 100352 2% /

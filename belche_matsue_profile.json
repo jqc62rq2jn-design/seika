@@ -1,0 +1,27 @@
+{
+  "siteName": "Matsue",
+  "windowsResultsRoot": "C:\\Users\\skohashikawa\\Avaya\\ATC - HELPDESK\\MTS",
+  "logNameKeywords": [
+    "ベルチェ",
+    "松江"
+  ],
+  "requiredSubdirectories": [
+    "AES",
+    "CM",
+    "CMS"
+  ],
+  "aesHostRegex": "^MAT-",
+  "cmHostRegex": "^MAT",
+  "cmsHostRegex": "^BDL",
+  "requiredCmsBlockCount": 2,
+  "aesTailMarkers": [
+    "^no time difference$"
+  ],
+  "cmTailMarkers": [
+    "^SAT cannot execute on standby server - exiting$"
+  ],
+  "cmsTailMarkers": [
+    "^no time difference$",
+    "^Archiving Status:"
+  ]
+}
