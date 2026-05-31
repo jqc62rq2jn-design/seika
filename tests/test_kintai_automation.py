@@ -9,7 +9,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from kintai_automation import (
+    _ALLOWED_DIALOG_MESSAGES,
     add_minutes_to_hhmm,
+    basic_info_period_contains_date,
     contains_kintai_trigger,
     detect_stale_basic_info_period,
     describe_kintai_screenshot,
@@ -22,10 +24,12 @@ from kintai_automation import (
     KintaiClosingDecision,
     normalize_shift_schedule,
     KintaiAutomationConfig,
+    parse_basic_info_period_date_range,
     parse_basic_info_period_end_date,
     resolve_kintai_preflight,
     run_kintai_automation,
     select_shift_schedule_for_run_date,
+    select_basic_info_selection_row,
     should_consider_closing_for_source,
     should_skip_daily_assignment_for_catchup_closing,
     upsert_shift_schedule_month,
@@ -33,6 +37,9 @@ from kintai_automation import (
 
 
 class KintaiAutomationHelpersTests(unittest.TestCase):
+    def test_allowed_dialog_messages_include_mail_send_notice(self) -> None:
+        self.assertIn("メール送信処理を行いました。", _ALLOWED_DIALOG_MESSAGES)
+
     def test_describe_kintai_screenshot_reports_saved_without_exposing_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             screenshot_path = Path(tmp_dir) / "private" / "kintai-20260311.png"
@@ -222,6 +229,89 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
             run_date=dt.date(2026, 5, 20),
         )
         self.assertEqual(end_date, dt.date(2026, 5, 31))
+
+    def test_parse_basic_info_period_date_range_accepts_full_year_range(self) -> None:
+        period_range = parse_basic_info_period_date_range(
+            "2026/05/16 ～ 2026/05/31",
+            run_date=dt.date(2026, 5, 20),
+        )
+        self.assertEqual(period_range, (dt.date(2026, 5, 16), dt.date(2026, 5, 31)))
+
+    def test_basic_info_period_contains_date(self) -> None:
+        self.assertTrue(
+            basic_info_period_contains_date(
+                "2026/02/01 - 2026/04/30",
+                target_date=dt.date(2026, 4, 17),
+                run_date=dt.date(2026, 5, 20),
+            )
+        )
+        self.assertFalse(
+            basic_info_period_contains_date(
+                "2026/05/01 - 2026/07/31",
+                target_date=dt.date(2026, 4, 17),
+                run_date=dt.date(2026, 5, 20),
+            )
+        )
+
+    def test_select_basic_info_selection_row_picks_target_period_even_when_unsubmitted_none(self) -> None:
+        rows = (
+            {
+                "jobCode": "A",
+                "period": "2026/05/01 - 2026/07/31",
+                "unsubmittedText": "あり",
+                "rowOrder": 0,
+                "hasDaily": True,
+                "hasClose": True,
+            },
+            {
+                "jobCode": "B",
+                "period": "2026/02/01 - 2026/04/30",
+                "unsubmittedText": "なし",
+                "rowOrder": 1,
+                "hasDaily": True,
+                "hasClose": True,
+            },
+        )
+        row, reason = select_basic_info_selection_row(
+            rows,
+            run_date=dt.date(2026, 5, 20),
+            button_kind="close",
+            target_date=dt.date(2026, 4, 17),
+            require_unsubmitted=False,
+        )
+        self.assertEqual(reason, "")
+        assert row is not None
+        self.assertEqual(row["rowOrder"], 1)
+
+    def test_select_basic_info_selection_row_prefers_unsubmitted_candidate_when_period_matches_multiple(self) -> None:
+        rows = (
+            {
+                "jobCode": "A",
+                "period": "2026/05/01 - 2026/07/31",
+                "unsubmittedText": "あり",
+                "rowOrder": 0,
+                "hasDaily": True,
+                "hasClose": True,
+            },
+            {
+                "jobCode": "B",
+                "period": "2026/05/01 - 2026/07/31",
+                "unsubmittedText": "なし",
+                "rowOrder": 1,
+                "hasDaily": True,
+                "hasClose": True,
+            },
+        )
+        row, reason = select_basic_info_selection_row(
+            rows,
+            run_date=dt.date(2026, 5, 20),
+            button_kind="close",
+            target_date=dt.date(2026, 5, 17),
+            require_unsubmitted=False,
+        )
+        self.assertEqual(reason, "")
+        assert row is not None
+        self.assertEqual(row["rowOrder"], 0)
 
     def test_detect_stale_basic_info_period_flags_single_old_row(self) -> None:
         reason = detect_stale_basic_info_period(
