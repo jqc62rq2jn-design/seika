@@ -293,6 +293,47 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
         )
         page.close.assert_awaited_once()
 
+    async def test_fetch_search_page_text_recovers_from_modern_logged_out_search_page_with_auto_login(self) -> None:
+        page = _FakePage(
+            [
+                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+            ]
+        )
+        logged_out_text = (
+            "See what's happening Select an option below: Continue with phone "
+            "Google で続ける Continue with Apple or Email or username Continue "
+            "By continuing, you agree to our Terms of Service, Privacy Policy and Cookie Use."
+        )
+        ready_text = "ZZZ Redemption Code: ZZZFREE100"
+        context = SimpleNamespace(new_page=AsyncMock(return_value=page))
+        scraper = XScraper(
+            context,
+            1000,
+            login_username="user@example.com",
+            login_password="password",
+        )
+
+        calls = {"count": 0}
+
+        async def _fake_body_text(_page):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                return logged_out_text
+            return ready_text
+
+        with patch.object(scraper, "_try_auto_login", AsyncMock(return_value=True)) as mocked_login:
+            with patch.object(
+                scraper,
+                "_get_body_inner_text",
+                AsyncMock(side_effect=_fake_body_text),
+            ):
+                result = await scraper.fetch_search_page_text("ZZZ Redemption Code")
+
+        self.assertEqual(result, ready_text)
+        mocked_login.assert_awaited_once_with(page)
+        page.close.assert_awaited_once()
+
     async def test_fetch_recent_tweets_raises_login_required_when_search_page_is_logged_out_and_no_credentials(self) -> None:
         page = _FakePage(["https://x.com/gkmas_official"])
         page.evaluate.return_value = (
