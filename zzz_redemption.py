@@ -691,7 +691,9 @@ class HoyoverseRedeemer:
             await self._click_first_visible(
                 page,
                 "button:has-text('Log In'), button:has-text('Login'), button:has-text('ログイン'), "
-                "a:has-text('Log In'), a:has-text('Login'), a:has-text('ログイン')",
+                "a:has-text('Log In'), a:has-text('Login'), a:has-text('ログイン'), "
+                ".mihoyo-account-role__content, .web-cdkey-user__logout, "
+                "div[role='button']:has-text('Log In'), div[role='button']:has-text('Login'), div[role='button']:has-text('ログイン')",
             )
             await page.wait_for_timeout(1200)
             login_frame = self._find_login_frame(page)

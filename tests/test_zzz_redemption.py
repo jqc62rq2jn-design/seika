@@ -473,6 +473,42 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ZZZRedeemerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ensure_logged_in_uses_hoyoverse_page_login_triggers_before_filling_fields(self) -> None:
+        frame = SimpleNamespace(wait_for_timeout=AsyncMock())
+        page = SimpleNamespace(wait_for_timeout=AsyncMock(), wait_for_load_state=AsyncMock())
+        redeemer = HoyoverseRedeemer(
+            SimpleNamespace(),
+            30000,
+            login_email="mail@example.com",
+            login_password="secret",
+        )
+        frame_states = [None, frame, None]
+
+        def fake_find_login_frame(_page):
+            return frame_states.pop(0)
+
+        redeemer._find_login_frame = fake_find_login_frame
+        redeemer._needs_login = AsyncMock(side_effect=[True, False])
+        redeemer._click_first_visible = AsyncMock(return_value=True)
+        redeemer._type_first_visible = AsyncMock(side_effect=[True, True])
+
+        await redeemer._ensure_logged_in(page)
+
+        first_click_selector = redeemer._click_first_visible.await_args_list[0].args[1]
+        self.assertIn(".mihoyo-account-role__content", first_click_selector)
+        self.assertIn(".web-cdkey-user__logout", first_click_selector)
+        redeemer._type_first_visible.assert_any_await(
+            frame,
+            "input[name='username'], input[type='email'], input[name='email'], "
+            "input[autocomplete='email'], input[placeholder*='Email'], input[placeholder*='メール']",
+            "mail@example.com",
+        )
+        redeemer._type_first_visible.assert_any_await(
+            frame,
+            "input[type='password'], input[name='password'], input[autocomplete='current-password']",
+            "secret",
+        )
+
     async def test_ensure_code_filled_uses_explicit_code_field_selector(self) -> None:
         redeemer = HoyoverseRedeemer(
             SimpleNamespace(),
