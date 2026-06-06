@@ -168,6 +168,10 @@ class XScraper:
             "create account",
             "already have an account? sign in",
             "sign up with apple",
+            "continue with phone",
+            "continue with apple",
+            "email or username",
+            "google で続ける",
             "google で登録",
             "sign up",
         )
