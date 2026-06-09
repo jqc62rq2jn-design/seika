@@ -859,6 +859,7 @@ class ZZZRedeemerTests(unittest.IsolatedAsyncioTestCase):
             "入力した引換コードは無効です",
             "引換コード期限切れ",
             "プロダクトコード使用不可",
+            "該当交換コードは本プラットフォームで利用できません",
         ):
             redeemer._read_first_visible_text = AsyncMock(return_value=message)
 
