@@ -190,7 +190,11 @@ INVALID_CODE_KEYWORDS = (
     "exchange code error",
     "code expired",
     "無効な交換コード",
+    "引換コードは無効",
+    "コードは無効",
     "交換コードエラー",
+    "引換コード期限切れ",
+    "コード期限切れ",
     "使用期限",
 )
 DISALLOWED_CODE_TOKENS = {
@@ -667,6 +671,14 @@ def _line_starts_with_code(line_upper: str, code: str) -> bool:
     return not suffix or suffix[0] in {" ", "\t", "-", ":", "|", "/", ")", "]", "」", '"'}
 
 
+def _line_starts_with_code_listing(line_upper: str, code: str) -> bool:
+    stripped = line_upper.strip()
+    if not stripped.startswith(code):
+        return False
+    suffix = stripped[len(code) :].lstrip()
+    return suffix.startswith(("-", ":", "|", "/", ")", "]", "」", '"'))
+
+
 def _has_reward_context(line_lower: str) -> bool:
     return any(keyword in line_lower for keyword in REWARD_CONTEXT_KEYWORDS)
 
@@ -715,6 +727,7 @@ def extract_candidate_codes(text: str) -> list[str]:
                 continue
             line_focuses_code = _line_focuses_code(line_upper, code)
             line_starts_with_code = _line_starts_with_code(line_upper, code)
+            line_starts_listing = _line_starts_with_code_listing(line_upper, code)
             from_redemption_url = code in redemption_url_codes
             if digit_count >= 2:
                 if not (
@@ -730,8 +743,7 @@ def extract_candidate_codes(text: str) -> list[str]:
                 if not (
                     from_redemption_url
                     or line_focuses_code
-                    or (line_starts_with_code and (contextual_trigger or reward_context))
-                    or (contextual_trigger and len(code) >= 7)
+                    or (line_starts_listing and reward_context)
                     or (code.startswith("ZZZ") and len(code) >= 5)
                 ):
                     continue
