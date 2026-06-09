@@ -188,20 +188,30 @@ INVALID_CODE_KEYWORDS = (
     "redemption code error",
     "exchange code error",
     "code expired",
+    "product code unavailable",
     "無効な交換コード",
     "引換コードは無効",
     "コードは無効",
+    "入力した引換コードは無効",
     "交換コードエラー",
     "引換コード期限切れ",
     "コード期限切れ",
+    "プロダクトコード使用不可",
+    "使用不可",
     "使用期限",
 )
 DISALLOWED_CODE_TOKENS = {
     "ACCOUNT",
     "ANDROID",
+    "ANOTHER",
     "AVAILABLE",
+    "ALTHOUGH",
+    "ANYONE",
+    "BANGBOO",
+    "BECAUSE",
     "COMMENT",
     "CONFIRM",
+    "DECEASED",
     "DENNIES",
     "DENNY",
     "DIRECT",
@@ -218,6 +228,7 @@ DISALLOWED_CODE_TOKENS = {
     "INCLUDES",
     "INVALID",
     "INVESTIGATOR",
+    "LIMITED",
     "LIVESTREAM",
     "MODULE",
     "MODULES",
@@ -228,9 +239,13 @@ DISALLOWED_CODE_TOKENS = {
     "POLYCHROME",
     "POLYCHROMES",
     "PROGRAM",
+    "PROBABLY",
+    "QUICKLY",
+    "REFERENCE",
     "REDEEM",
     "REDEEMED",
     "REDEMPTION",
+    "REMEMBER",
     "REWARD",
     "REWARDS",
     "SENIOR",
@@ -238,14 +253,42 @@ DISALLOWED_CODE_TOKENS = {
     "SPECIAL",
     "SUBMIT",
     "TODAY",
+    "TOSHIYUKI",
+    "UNDERCOVERRNB",
     "UNKNOWN",
     "UNTIL",
     "VALID",
     "VERSION",
     "ZENLESS",
+    "ZENLESSWORLD",
     "ZENLESSZONEZERO",
     "ZZZERO",
 }
+STANDALONE_CODE_CONTEXT_KEYWORDS = (
+    "code",
+    "redeem code",
+    "redemption code",
+    "exchange code",
+    "gift code",
+    "coupon",
+    "交換コード",
+    "引換コード",
+    "コード",
+    "兑换码",
+    "交換码",
+)
+STANDALONE_CODE_CONTEXT_QUALIFIERS = (
+    "new",
+    "gift",
+    "bonus",
+    "livestream",
+    "live stream",
+    "special program",
+    "version",
+    "available",
+    "below",
+    "of ",
+)
 REWARD_CONTEXT_KEYWORDS = (
     "polychrome",
     "denny",
@@ -691,6 +734,14 @@ def _has_reward_context(line_lower: str) -> bool:
     return any(keyword in line_lower for keyword in REWARD_CONTEXT_KEYWORDS)
 
 
+def _has_standalone_code_context(line_lower: str) -> bool:
+    if not any(keyword in line_lower for keyword in STANDALONE_CODE_CONTEXT_KEYWORDS):
+        return False
+    return _has_reward_context(line_lower) or any(
+        keyword in line_lower for keyword in STANDALONE_CODE_CONTEXT_QUALIFIERS
+    )
+
+
 def _add_candidate(candidates: list[str], seen: set[str], code: str) -> None:
     normalized = normalize_code_token(code)
     if normalized and normalized not in seen:
@@ -712,6 +763,7 @@ def extract_candidate_codes(text: str) -> list[str]:
     candidates: list[str] = []
     seen: set[str] = set()
     trigger_window = 0
+    standalone_code_window = 0
     for raw_line in (text or "").splitlines():
         line = raw_line.strip()
         if not line:
@@ -721,6 +773,8 @@ def extract_candidate_codes(text: str) -> list[str]:
         line_lower = normalized_line.lower()
         line_has_trigger = any(keyword in line_lower for keyword in TRIGGER_KEYWORDS)
         contextual_trigger = line_has_trigger or trigger_window > 0
+        standalone_code_context = _has_standalone_code_context(line_lower)
+        contextual_standalone_code = standalone_code_context or standalone_code_window > 0
         reward_context = _has_reward_context(line_lower)
         redemption_url_codes = set(_extract_redemption_url_codes(normalized_line))
         for code in redemption_url_codes:
@@ -737,6 +791,8 @@ def extract_candidate_codes(text: str) -> list[str]:
             line_starts_with_code = _line_starts_with_code(line_upper, code)
             line_starts_listing = _line_starts_with_code_listing(line_upper, code)
             from_redemption_url = code in redemption_url_codes
+            line_is_single_token = " ".join(line_upper.split()) == code
+            explicit_code_label = line_focuses_code and not line_is_single_token and line_has_trigger
             if digit_count >= 2:
                 if not (
                     contextual_trigger
@@ -750,15 +806,17 @@ def extract_candidate_codes(text: str) -> list[str]:
                     continue
                 if not (
                     from_redemption_url
-                    or line_focuses_code
+                    or explicit_code_label
+                    or (line_is_single_token and contextual_standalone_code)
                     or (line_starts_listing and reward_context)
-                    or (code.startswith("ZZZ") and len(code) >= 5)
+                    or (code.startswith("ZZZ") and len(code) >= 5 and contextual_standalone_code)
                 ):
                     continue
             if code in seen:
                 continue
             _add_candidate(candidates, seen, code)
         trigger_window = 1 if line_has_trigger else max(trigger_window - 1, 0)
+        standalone_code_window = 1 if standalone_code_context else max(standalone_code_window - 1, 0)
     return candidates
 
 
