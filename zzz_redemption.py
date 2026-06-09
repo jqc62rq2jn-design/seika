@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import quote
+from urllib.parse import unquote
 
 from json_state_backup import load_json_dict_with_backup
 from x_feed_config import build_browser_args
@@ -71,16 +72,29 @@ except ModuleNotFoundError as exc:
         return _MissingPlaywrightManager()
 
 
-ZZZ_X_SEARCH_QUERY_DEFAULT = "from:ZenlessWorld code"
+ZZZ_X_SEARCH_QUERIES_DEFAULT = (
+    "from:ZenlessWorld code",
+    "from:ZenlessWorld redemption",
+    "from:ZenlessWorld redeem",
+    "Zenless Zone Zero Redemption Code",
+    "Zenless Zone Zero Redeem Code",
+)
+ZZZ_X_SEARCH_QUERY_DEFAULT = ZZZ_X_SEARCH_QUERIES_DEFAULT[0]
 ZZZ_X_SEARCH_LIMIT_DEFAULT = 20
 ZZZ_MAX_KNOWN_CODES_DEFAULT = 500
+ZZZ_LEGACY_RECHECK_LIMIT_DEFAULT = 5
 REDEMPTION_URL_TEMPLATE = "https://zenless.hoyoverse.com/redemption?code={code}"
 DISCORD_MESSAGE_MAX_LENGTH = 2000
 HOYOVERSE_REDEMPTION_SERVER = "Asia"
 HOYOVERSE_KEYCHAIN_SERVICE = "seika-hoyoverse"
 HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT = "login_email"
 HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT = "login_password"
-CODE_TOKEN_RE = re.compile(r"(?<![A-Z0-9])[A-Z0-9]{7,16}(?![A-Z0-9])")
+CODE_TOKEN_RE = re.compile(r"(?<![A-Z0-9])[A-Z0-9]{5,24}(?![A-Z0-9])")
+REDEMPTION_URL_CODE_RE = re.compile(
+    r"zenless\.hoyoverse\.com/[^\s?#]*/?redemption\?[^\s#]*?\bcode=([A-Za-z0-9%]{5,48})",
+    re.IGNORECASE,
+)
+INVISIBLE_CODE_CHARS_RE = re.compile(r"[\u200b-\u200f\ufeff]")
 CODE_CONFUSABLE_TRANSLATION = str.maketrans(
     {
         "Α": "A",
@@ -182,13 +196,58 @@ INVALID_CODE_KEYWORDS = (
 DISALLOWED_CODE_TOKENS = {
     "ACCOUNT",
     "ANDROID",
+    "AVAILABLE",
     "COMMENT",
+    "CONFIRM",
+    "DENNIES",
+    "DENNY",
+    "ENERGY",
+    "ENGINE",
+    "EXPIRED",
+    "EXPIRES",
     "FIREFOX",
+    "GLOBAL",
+    "HTTPS",
+    "HTTP",
     "HOYOVERSE",
     "INVALID",
+    "INVESTIGATOR",
+    "LIVESTREAM",
+    "MODULE",
+    "MODULES",
     "MATERIALS",
+    "OFFICIAL",
+    "POLYCHROME",
+    "POLYCHROMES",
     "REDEEM",
+    "REDEEMED",
+    "REDEMPTION",
+    "REWARDS",
+    "SENIOR",
+    "SERVER",
+    "SPECIAL",
+    "SUBMIT",
+    "TODAY",
+    "UNKNOWN",
+    "UNTIL",
+    "VALID",
+    "VERSION",
+    "ZENLESS",
 }
+REWARD_CONTEXT_KEYWORDS = (
+    "polychrome",
+    "denny",
+    "dennies",
+    "investigator",
+    "w-engine",
+    "module",
+    "reward",
+    "rewards",
+    "valid until",
+    "expired",
+    "expires",
+    "quick redeem",
+)
 UNKNOWN_RETRY_DELAYS_SECONDS = (10 * 60, 60 * 60, 6 * 60 * 60)
 
 
@@ -298,7 +357,8 @@ def load_hoyoverse_keychain_credentials() -> tuple[str, str]:
 
 
 def normalize_code_text(text: str) -> str:
-    return unicodedata.normalize("NFKC", text or "").translate(CODE_CONFUSABLE_TRANSLATION)
+    normalized = unicodedata.normalize("NFKC", text or "").translate(CODE_CONFUSABLE_TRANSLATION)
+    return INVISIBLE_CODE_CHARS_RE.sub("", normalized)
 
 
 def normalize_code_token(code: str) -> str:
@@ -324,6 +384,7 @@ class MonitorConfig:
     x_login_username: str
     x_login_password: str
     x_login_email: str
+    legacy_recheck_limit: int
 
     @classmethod
     def from_env(cls) -> "MonitorConfig":
@@ -355,11 +416,11 @@ class MonitorConfig:
         x_search_queries = parse_list_env(
             first_env(
                 "ZZZ_REDEMPTION_X_SEARCH_QUERIES",
-                default=ZZZ_X_SEARCH_QUERY_DEFAULT,
+                default="\n".join(ZZZ_X_SEARCH_QUERIES_DEFAULT),
             )
         )
         if not x_search_queries:
-            x_search_queries = [ZZZ_X_SEARCH_QUERY_DEFAULT]
+            x_search_queries = list(ZZZ_X_SEARCH_QUERIES_DEFAULT)
         return cls(
             notify_channel_id=notify_channel_id,
             state_path=Path(
@@ -385,7 +446,7 @@ class MonitorConfig:
                 30000,
                 minimum=5000,
             ),
-            bootstrap_silent=env_bool("ZZZ_REDEMPTION_BOOTSTRAP_SILENT", True),
+            bootstrap_silent=env_bool("ZZZ_REDEMPTION_BOOTSTRAP_SILENT", False),
             login_email=login_email,
             login_password=login_password,
             lock_path=Path(
@@ -419,6 +480,11 @@ class MonitorConfig:
                 "X_LOGIN_EMAIL",
                 default=x_login_email,
             ),
+            legacy_recheck_limit=env_int(
+                "ZZZ_REDEMPTION_LEGACY_RECHECK_LIMIT",
+                ZZZ_LEGACY_RECHECK_LIMIT_DEFAULT,
+                minimum=0,
+            ),
         )
 
 
@@ -447,10 +513,11 @@ class JsonStateStore:
 
     def _default_state(self) -> dict[str, Any]:
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "bootstrapped": False,
             "known_codes": [],
             "retry_codes": {},
+            "code_results": {},
         }
 
     def _load(self) -> dict[str, Any]:
@@ -460,6 +527,9 @@ class JsonStateStore:
         loaded.setdefault("bootstrapped", False)
         loaded.setdefault("known_codes", [])
         loaded.setdefault("retry_codes", {})
+        if not isinstance(loaded.get("code_results"), dict):
+            loaded["code_results"] = {}
+        loaded["schema_version"] = 2
         return loaded
 
     def is_bootstrapped(self) -> bool:
@@ -473,13 +543,16 @@ class JsonStateStore:
         code = normalize_code_token(code)
         return code in self.state.get("known_codes", [])
 
-    def mark_known(self, code: str) -> None:
+    def mark_known(self, code: str, *, status: str = "known") -> None:
         code = normalize_code_token(code)
         known_codes = list(self.state.setdefault("known_codes", []))
+        self.state.setdefault("code_results", {})[code] = {
+            "status": status or "known",
+            "updated_at": _isoformat(utc_now()),
+        }
         if code in known_codes:
             removed = self.state.setdefault("retry_codes", {}).pop(code, None)
-            if removed is not None:
-                self.dirty = True
+            self.dirty = True
             return
         known_codes.append(code)
         if len(known_codes) > self.max_known_codes:
@@ -488,13 +561,28 @@ class JsonStateStore:
         self.state.setdefault("retry_codes", {}).pop(code, None)
         self.dirty = True
 
-    def mark_known_many(self, codes: list[str]) -> None:
+    def mark_known_many(self, codes: list[str], *, status: str = "known") -> None:
         for code in codes:
-            self.mark_known(code)
+            self.mark_known(code, status=status)
 
-    def can_attempt(self, code: str, *, now: datetime | None = None) -> bool:
+    def has_terminal_result(self, code: str) -> bool:
         code = normalize_code_token(code)
-        if self.is_known(code):
+        result = self.state.setdefault("code_results", {}).get(code)
+        return isinstance(result, dict) and bool(result.get("status"))
+
+    def should_recheck_legacy_known(self, code: str) -> bool:
+        code = normalize_code_token(code)
+        return self.is_known(code) and not self.has_terminal_result(code)
+
+    def can_attempt(
+        self,
+        code: str,
+        *,
+        now: datetime | None = None,
+        include_known: bool = False,
+    ) -> bool:
+        code = normalize_code_token(code)
+        if self.is_known(code) and not include_known:
             return False
         retry_codes = self.state.setdefault("retry_codes", {})
         entry = retry_codes.get(code)
@@ -526,11 +614,10 @@ class JsonStateStore:
             except (TypeError, ValueError):
                 attempts = 0
         attempts += 1
+        result = "scheduled"
         if attempts > retry_limit:
-            retry_codes.pop(code, None)
-            self.state["retry_codes"] = retry_codes
-            self.mark_known(code)
-            return "exhausted"
+            attempts = retry_limit
+            result = "limited"
         delay_seconds = retry_delays_seconds[min(attempts - 1, len(retry_delays_seconds) - 1)]
         retry_codes[code] = {
             "attempts": attempts,
@@ -542,7 +629,7 @@ class JsonStateStore:
             retry_codes.pop(oldest_code, None)
         self.state["retry_codes"] = retry_codes
         self.dirty = True
-        return "scheduled"
+        return result
 
     def save(self, force: bool = False) -> None:
         if not self.dirty and not force:
@@ -570,6 +657,37 @@ def _line_focuses_code(line_upper: str, code: str) -> bool:
     return any(wrapper in normalized for wrapper in wrappers)
 
 
+def _line_starts_with_code(line_upper: str, code: str) -> bool:
+    stripped = line_upper.strip()
+    if stripped == code:
+        return True
+    if not stripped.startswith(code):
+        return False
+    suffix = stripped[len(code) :]
+    return not suffix or suffix[0] in {" ", "\t", "-", ":", "|", "/", ")", "]", "」", '"'}
+
+
+def _has_reward_context(line_lower: str) -> bool:
+    return any(keyword in line_lower for keyword in REWARD_CONTEXT_KEYWORDS)
+
+
+def _add_candidate(candidates: list[str], seen: set[str], code: str) -> None:
+    normalized = normalize_code_token(code)
+    if normalized and normalized not in seen:
+        seen.add(normalized)
+        candidates.append(normalized)
+
+
+def _extract_redemption_url_codes(line: str) -> list[str]:
+    codes: list[str] = []
+    for match in REDEMPTION_URL_CODE_RE.finditer(line):
+        raw = unquote(match.group(1).split("&", 1)[0])
+        code = normalize_code_token(raw)
+        if CODE_TOKEN_RE.fullmatch(code):
+            codes.append(code)
+    return codes
+
+
 def extract_candidate_codes(text: str) -> list[str]:
     candidates: list[str] = []
     seen: set[str] = set()
@@ -583,6 +701,10 @@ def extract_candidate_codes(text: str) -> list[str]:
         line_lower = normalized_line.lower()
         line_has_trigger = any(keyword in line_lower for keyword in TRIGGER_KEYWORDS)
         contextual_trigger = line_has_trigger or trigger_window > 0
+        reward_context = _has_reward_context(line_lower)
+        redemption_url_codes = set(_extract_redemption_url_codes(normalized_line))
+        for code in redemption_url_codes:
+            _add_candidate(candidates, seen, code)
         for match in CODE_TOKEN_RE.finditer(line_upper):
             code = match.group(0)
             digit_count = sum(char.isdigit() for char in code)
@@ -592,20 +714,30 @@ def extract_candidate_codes(text: str) -> list[str]:
             if code in DISALLOWED_CODE_TOKENS:
                 continue
             line_focuses_code = _line_focuses_code(line_upper, code)
+            line_starts_with_code = _line_starts_with_code(line_upper, code)
+            from_redemption_url = code in redemption_url_codes
             if digit_count >= 2:
-                if not contextual_trigger and not code.startswith("ZZZ"):
+                if not (
+                    contextual_trigger
+                    or code.startswith("ZZZ")
+                    or from_redemption_url
+                    or (line_starts_with_code and reward_context)
+                ):
                     continue
             else:
-                if len(code) < 8 and not contextual_trigger and not code.startswith("ZZZ"):
+                if len(code) < 5:
                     continue
-                if not line_focuses_code:
-                    continue
-                if not contextual_trigger and not code.startswith("ZZZ"):
+                if not (
+                    from_redemption_url
+                    or line_focuses_code
+                    or (line_starts_with_code and (contextual_trigger or reward_context))
+                    or (contextual_trigger and len(code) >= 7)
+                    or (code.startswith("ZZZ") and len(code) >= 5)
+                ):
                     continue
             if code in seen:
                 continue
-            seen.add(code)
-            candidates.append(code)
+            _add_candidate(candidates, seen, code)
         trigger_window = 1 if line_has_trigger else max(trigger_window - 1, 0)
     return candidates
 
@@ -622,7 +754,7 @@ class XSearchCodeSource:
         errors: list[str] = []
         for query in self.config.x_search_queries:
             try:
-                page_text = (await self.scraper.fetch_search_page_text(query)).strip()
+                page_text = (await self._fetch_query_text(query)).strip()
             except Exception as exc:
                 errors.append(f"{query}:{type(exc).__name__}:{exc}")
                 continue
@@ -635,6 +767,33 @@ class XSearchCodeSource:
         if errors:
             raise RuntimeError(" / ".join(errors[:3]))
         return "\n".join(chunks)
+
+    async def _fetch_query_text(self, query: str) -> str:
+        structured_error: Exception | None = None
+        fetch_tweets = getattr(self.scraper, "fetch_search_tweets", None)
+        if callable(fetch_tweets):
+            try:
+                tweets = await fetch_tweets(query, self.config.x_search_limit)
+            except Exception as exc:
+                structured_error = exc
+            else:
+                tweet_chunks = [
+                    str(getattr(tweet, "text", "") or "").strip()
+                    for tweet in tweets
+                    if str(getattr(tweet, "text", "") or "").strip()
+                ]
+                if tweet_chunks:
+                    return "\n".join(tweet_chunks)
+
+        try:
+            return await self.scraper.fetch_search_page_text(query)
+        except Exception as page_exc:
+            if structured_error is None:
+                raise
+            raise RuntimeError(
+                f"structured={type(structured_error).__name__}: {structured_error}; "
+                f"page={type(page_exc).__name__}: {page_exc}"
+            ) from page_exc
 
 
 class CodeSource(Protocol):
@@ -1040,7 +1199,7 @@ class ZZZRedemptionMonitor:
         if not self.state_store.is_bootstrapped():
             self.state_store.set_bootstrapped(True)
             if self.config.bootstrap_silent:
-                self.state_store.mark_known_many(codes)
+                self.state_store.mark_known_many(codes, status="bootstrap_silent")
                 self.state_store.save(force=True)
                 if codes:
                     self.logger.info(
@@ -1053,9 +1212,15 @@ class ZZZRedemptionMonitor:
 
         soft_errors: list[str] = []
         now = utc_now()
-        for code in codes:
-            if not self.state_store.can_attempt(code, now=now):
+        for index, code in enumerate(codes):
+            legacy_recheck = (
+                index < self.config.legacy_recheck_limit
+                and self.state_store.should_recheck_legacy_known(code)
+            )
+            if not self.state_store.can_attempt(code, now=now, include_known=legacy_recheck):
                 continue
+            if legacy_recheck:
+                self.logger.info("[zzz_redemption] rechecking legacy known code=%s", code)
             self.logger.info("[zzz_redemption] attempting code=%s", code)
             try:
                 result = await self.redeemer.redeem_code(code)
@@ -1078,7 +1243,6 @@ class ZZZRedemptionMonitor:
                     soft_errors.append(f"{code}:{type(exc).__name__}")
                 continue
 
-            self.state_store.mark_known(code)
             result_detail = getattr(result, "detail", result.status)
             self.logger.info(
                 "[zzz_redemption] result code=%s status=%s detail=%s",
@@ -1087,13 +1251,30 @@ class ZZZRedemptionMonitor:
                 result_detail,
             )
             if result.success:
+                self.state_store.mark_known(code, status=result.status)
                 try:
                     await self._notify_success(code)
                 except Exception as exc:
                     self.logger.exception("[zzz_redemption] failed to notify success code=%s", code)
                     soft_errors.append(f"{code}:notify_failed:{type(exc).__name__}")
-            elif result.status not in {"already_redeemed", "invalid", "submitted"}:
-                soft_errors.append(f"{code}:{result.status}")
+            elif result.status in {"already_redeemed", "invalid"}:
+                self.state_store.mark_known(code, status=result.status)
+            elif result.status == "submitted":
+                retry_result = self.state_store.schedule_retry(
+                    code,
+                    now=now,
+                    retry_limit=self.config.max_unknown_retries,
+                    reason=f"submitted:{result_detail}",
+                )
+                soft_errors.append(f"{code}:submitted:{retry_result}")
+            else:
+                retry_result = self.state_store.schedule_retry(
+                    code,
+                    now=now,
+                    retry_limit=self.config.max_unknown_retries,
+                    reason=f"{result.status}:{result_detail}",
+                )
+                soft_errors.append(f"{code}:{result.status}:{retry_result}")
 
         self.state_store.save(force=True)
         self._note_success(soft_errors=soft_errors)
