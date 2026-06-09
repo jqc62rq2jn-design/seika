@@ -15,6 +15,7 @@ from zzz_redemption import (
     HoyoverseRedeemer,
     JsonStateStore,
     MonitorConfig,
+    SourcePost,
     XSearchCodeSource,
     ZZZRedemptionMonitor,
     ZZZ_X_SEARCH_QUERIES_DEFAULT,
@@ -139,6 +140,12 @@ class ZZZRedemptionParsingTests(unittest.TestCase):
         text = "NEW CODE OF 300 POLYCHROMES\nPROMEIΑ\n#ZenlessZoneZero"
         self.assertEqual(extract_candidate_codes(text), ["PROMEIA"])
 
+    def test_extract_candidate_codes_can_assume_structured_post_is_code_context(self) -> None:
+        self.assertEqual(
+            extract_candidate_codes("PROMEIA", assume_code_context=True),
+            ["PROMEIA"],
+        )
+
     def test_normalize_code_text_maps_homoglyphs_to_ascii(self) -> None:
         self.assertEqual(normalize_code_text("PROMEIΑ"), "PROMEIA")
 
@@ -238,6 +245,45 @@ class ZZZKeychainTests(unittest.TestCase):
 
 
 class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fetch_source_posts_preserves_structured_tweet_ids(self) -> None:
+        fake_scraper = SimpleNamespace(
+            fetch_search_tweets=AsyncMock(
+                side_effect=[
+                    [
+                        SimpleNamespace(
+                            tweet_id="100",
+                            text="PROMEIA",
+                            url="https://x.com/ZenlessWorld/status/100",
+                        )
+                    ],
+                    [
+                        SimpleNamespace(
+                            tweet_id="100",
+                            text="PROMEIA",
+                            url="https://x.com/ZenlessWorld/status/100",
+                        ),
+                        SimpleNamespace(
+                            tweet_id="101",
+                            text="New code: ZZZ30BANGBOO",
+                            url="https://x.com/ZenlessWorld/status/101",
+                        ),
+                    ],
+                ]
+            ),
+            fetch_search_page_text=AsyncMock(return_value="noisy page"),
+        )
+        config = SimpleNamespace(
+            x_search_queries=["from:ZenlessWorld code", "from:ZenlessWorld gift"],
+            x_search_limit=20,
+        )
+        source = XSearchCodeSource(fake_scraper, config)
+
+        posts = await source.fetch_source_posts()
+
+        self.assertEqual([post.post_id for post in posts], ["100", "101"])
+        self.assertEqual([post.text for post in posts], ["PROMEIA", "New code: ZZZ30BANGBOO"])
+        fake_scraper.fetch_search_page_text.assert_not_awaited()
+
     async def test_fetch_source_text_prefers_structured_tweet_texts(self) -> None:
         fake_scraper = SimpleNamespace(
             fetch_search_tweets=AsyncMock(
@@ -382,6 +428,24 @@ class ZZZRedemptionStateTests(unittest.TestCase):
             self.assertFalse(store.is_known("ZZZFREE100"))
             self.assertIn("ZZZFREE100", store.state["retry_codes"])
 
+    def test_mark_post_processed_records_metadata_and_prunes_old_posts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = JsonStateStore(
+                Path(tmp_dir) / "zzz_redemption_state.json",
+                max_processed_posts=2,
+            )
+            store.mark_post_processed("100", status="processed", codes=["PROMEIΑ"], url="url-100")
+            store.mark_post_processed("101", status="no_code")
+            store.mark_post_processed("102", status="processed", codes=["ZZZFREE100"])
+
+            self.assertFalse(store.is_post_processed("100"))
+            self.assertTrue(store.is_post_processed("101"))
+            self.assertTrue(store.is_post_processed("102"))
+            self.assertEqual(
+                store.state["processed_posts"]["102"]["codes"],
+                ["ZZZFREE100"],
+            )
+
 
 UNKNOWN_DELAY_SECONDS = 10 * 60
 
@@ -425,6 +489,79 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
 
             redeemer.redeem_code.assert_not_awaited()
             self.assertTrue(state_store.is_known("ZZZFREE100"))
+
+    async def test_processed_source_post_is_skipped_after_terminal_result(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "zzz_redemption_state.json"
+            state_store = JsonStateStore(state_path)
+            state_store.set_bootstrapped(True)
+            config = self._build_config(state_path=state_path, bootstrap_silent=False)
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            source = SimpleNamespace(
+                fetch_source_posts=AsyncMock(
+                    return_value=[
+                        SourcePost(
+                            post_id="100",
+                            text="PROMEIA",
+                            url="https://x.com/ZenlessWorld/status/100",
+                        )
+                    ]
+                )
+            )
+            redeemer = SimpleNamespace(
+                redeem_code=AsyncMock(
+                    return_value=SimpleNamespace(success=False, status="already_redeemed")
+                )
+            )
+            monitor = ZZZRedemptionMonitor(client, config, source, redeemer, state_store)
+
+            await monitor.check_feed()
+            await monitor.check_feed()
+
+            redeemer.redeem_code.assert_awaited_once_with("PROMEIA")
+            self.assertTrue(state_store.is_post_processed("100"))
+            self.assertEqual(
+                state_store.state["processed_posts"]["100"]["codes"],
+                ["PROMEIA"],
+            )
+
+    async def test_source_post_without_code_is_not_marked_processed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "zzz_redemption_state.json"
+            state_store = JsonStateStore(state_path)
+            state_store.set_bootstrapped(True)
+            config = self._build_config(state_path=state_path, bootstrap_silent=False)
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            source = SimpleNamespace(
+                fetch_source_posts=AsyncMock(
+                    return_value=[
+                        SourcePost(
+                            post_id="100",
+                            text="ZenlessWorld",
+                            url="https://x.com/ZenlessWorld/status/100",
+                        )
+                    ]
+                )
+            )
+            redeemer = SimpleNamespace(redeem_code=AsyncMock())
+            monitor = ZZZRedemptionMonitor(client, config, source, redeemer, state_store)
+
+            with self.assertLogs("zzz_redemption", level="WARNING") as logs:
+                await monitor.check_feed()
+                await monitor.check_feed()
+
+            redeemer.redeem_code.assert_not_awaited()
+            self.assertFalse(state_store.is_post_processed("100"))
+            self.assertEqual(
+                logs.output.count(
+                    "WARNING:zzz_redemption:[zzz_redemption] source post id=100 "
+                    "matched search but no code was extracted "
+                    "url=https://x.com/ZenlessWorld/status/100"
+                ),
+                2,
+            )
 
     async def test_invalid_code_is_marked_known_without_notification(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -551,6 +551,14 @@ class RedemptionResult:
     detail: str
 
 
+@dataclass(frozen=True)
+class SourcePost:
+    post_id: str
+    text: str
+    url: str = ""
+    query: str = ""
+
+
 class JsonStateStore:
     def __init__(
         self,
@@ -558,21 +566,24 @@ class JsonStateStore:
         *,
         max_known_codes: int = ZZZ_MAX_KNOWN_CODES_DEFAULT,
         max_retry_codes: int = 200,
+        max_processed_posts: int = 500,
     ) -> None:
         self.path = path
         self.max_known_codes = max_known_codes
         self.max_retry_codes = max_retry_codes
+        self.max_processed_posts = max_processed_posts
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.state = self._load()
         self.dirty = False
 
     def _default_state(self) -> dict[str, Any]:
         return {
-            "schema_version": 2,
+            "schema_version": 3,
             "bootstrapped": False,
             "known_codes": [],
             "retry_codes": {},
             "code_results": {},
+            "processed_posts": {},
         }
 
     def _load(self) -> dict[str, Any]:
@@ -584,7 +595,9 @@ class JsonStateStore:
         loaded.setdefault("retry_codes", {})
         if not isinstance(loaded.get("code_results"), dict):
             loaded["code_results"] = {}
-        loaded["schema_version"] = 2
+        if not isinstance(loaded.get("processed_posts"), dict):
+            loaded["processed_posts"] = {}
+        loaded["schema_version"] = 3
         return loaded
 
     def is_bootstrapped(self) -> bool:
@@ -686,6 +699,41 @@ class JsonStateStore:
         self.dirty = True
         return result
 
+    def is_post_processed(self, post_id: str) -> bool:
+        post_id = clean_env(post_id)
+        if not post_id:
+            return False
+        return post_id in self.state.setdefault("processed_posts", {})
+
+    def mark_post_processed(
+        self,
+        post_id: str,
+        *,
+        status: str,
+        codes: list[str] | None = None,
+        url: str = "",
+    ) -> None:
+        post_id = clean_env(post_id)
+        if not post_id:
+            return
+        processed_posts = dict(self.state.setdefault("processed_posts", {}))
+        normalized_codes = []
+        for code in codes or []:
+            normalized_code = normalize_code_token(code)
+            if normalized_code:
+                normalized_codes.append(normalized_code)
+        processed_posts[post_id] = {
+            "status": status or "processed",
+            "codes": normalized_codes,
+            "url": clean_env(url),
+            "updated_at": _isoformat(utc_now()),
+        }
+        while len(processed_posts) > self.max_processed_posts:
+            oldest_post_id = next(iter(processed_posts))
+            processed_posts.pop(oldest_post_id, None)
+        self.state["processed_posts"] = processed_posts
+        self.dirty = True
+
     def save(self, force: bool = False) -> None:
         if not self.dirty and not force:
             return
@@ -759,7 +807,7 @@ def _extract_redemption_url_codes(line: str) -> list[str]:
     return codes
 
 
-def extract_candidate_codes(text: str) -> list[str]:
+def extract_candidate_codes(text: str, *, assume_code_context: bool = False) -> list[str]:
     candidates: list[str] = []
     seen: set[str] = set()
     trigger_window = 0
@@ -772,8 +820,8 @@ def extract_candidate_codes(text: str) -> list[str]:
         line_upper = normalized_line.upper()
         line_lower = normalized_line.lower()
         line_has_trigger = any(keyword in line_lower for keyword in TRIGGER_KEYWORDS)
-        contextual_trigger = line_has_trigger or trigger_window > 0
-        standalone_code_context = _has_standalone_code_context(line_lower)
+        contextual_trigger = assume_code_context or line_has_trigger or trigger_window > 0
+        standalone_code_context = assume_code_context or _has_standalone_code_context(line_lower)
         contextual_standalone_code = standalone_code_context or standalone_code_window > 0
         reward_context = _has_reward_context(line_lower)
         redemption_url_codes = set(_extract_redemption_url_codes(normalized_line))
@@ -827,26 +875,44 @@ class XSearchCodeSource:
         self.logger = logging.getLogger(__name__)
 
     async def fetch_source_text(self) -> str:
-        chunks: list[str] = []
-        seen_chunks: set[str] = set()
+        posts = await self.fetch_source_posts()
+        return "\n".join(post.text for post in posts if post.text.strip())
+
+    async def fetch_source_posts(self) -> list[SourcePost]:
+        posts: list[SourcePost] = []
+        seen_post_ids: set[str] = set()
+        seen_texts: set[str] = set()
         errors: list[str] = []
         for query in self.config.x_search_queries:
             try:
-                page_text = (await self._fetch_query_text(query)).strip()
+                query_posts = await self._fetch_query_posts(query)
             except Exception as exc:
                 errors.append(f"{query}:{type(exc).__name__}:{exc}")
                 continue
-            if not page_text or page_text in seen_chunks:
-                continue
-            seen_chunks.add(page_text)
-            chunks.append(page_text)
-        if chunks:
-            return "\n".join(chunks)
+            for post in query_posts:
+                post_id = clean_env(post.post_id)
+                text = post.text.strip()
+                if not text:
+                    continue
+                if post_id:
+                    if post_id in seen_post_ids:
+                        continue
+                    seen_post_ids.add(post_id)
+                elif text in seen_texts:
+                    continue
+                seen_texts.add(text)
+                posts.append(post)
+        if posts:
+            return posts
         if errors:
             raise RuntimeError(" / ".join(errors[:3]))
-        return "\n".join(chunks)
+        return posts
 
     async def _fetch_query_text(self, query: str) -> str:
+        posts = await self._fetch_query_posts(query)
+        return "\n".join(post.text for post in posts if post.text.strip())
+
+    async def _fetch_query_posts(self, query: str) -> list[SourcePost]:
         structured_error: Exception | None = None
         fetch_tweets = getattr(self.scraper, "fetch_search_tweets", None)
         if callable(fetch_tweets):
@@ -855,16 +921,27 @@ class XSearchCodeSource:
             except Exception as exc:
                 structured_error = exc
             else:
-                tweet_chunks = [
-                    str(getattr(tweet, "text", "") or "").strip()
-                    for tweet in tweets
-                    if str(getattr(tweet, "text", "") or "").strip()
-                ]
-                if tweet_chunks:
-                    return "\n".join(tweet_chunks)
+                tweet_posts = []
+                for tweet in tweets:
+                    text = str(getattr(tweet, "text", "") or "").strip()
+                    if not text:
+                        continue
+                    tweet_posts.append(
+                        SourcePost(
+                            post_id=clean_env(str(getattr(tweet, "tweet_id", "") or "")),
+                            text=text,
+                            url=clean_env(str(getattr(tweet, "url", "") or "")),
+                            query=query,
+                        )
+                    )
+                if tweet_posts:
+                    return tweet_posts
 
         try:
-            return await self.scraper.fetch_search_page_text(query)
+            page_text = (await self.scraper.fetch_search_page_text(query)).strip()
+            if not page_text:
+                return []
+            return [SourcePost(post_id="", text=page_text, query=query)]
         except Exception as page_exc:
             if structured_error is None:
                 raise
@@ -1262,12 +1339,40 @@ class ZZZRedemptionMonitor:
 
     async def check_feed(self) -> None:
         try:
-            text = await self.source.fetch_source_text()
+            posts = await self._fetch_source_posts()
         except Exception as exc:
             self._note_failure(exc)
             raise
 
-        codes = extract_candidate_codes(text)
+        post_candidates: list[tuple[SourcePost, list[str]]] = []
+        codes: list[str] = []
+        seen_codes: set[str] = set()
+        for post in posts:
+            post_id = clean_env(post.post_id)
+            if post_id and self.state_store.is_post_processed(post_id):
+                continue
+            post_codes = extract_candidate_codes(post.text, assume_code_context=bool(post_id))
+            if post_id:
+                self.logger.info(
+                    "[zzz_redemption] source post id=%s codes=%d url=%s",
+                    post_id,
+                    len(post_codes),
+                    post.url,
+                )
+            if not post_codes:
+                if post_id:
+                    self.logger.warning(
+                        "[zzz_redemption] source post id=%s matched search but no code was extracted url=%s",
+                        post_id,
+                        post.url,
+                    )
+                continue
+            post_candidates.append((post, post_codes))
+            for code in post_codes:
+                normalized_code = normalize_code_token(code)
+                if normalized_code and normalized_code not in seen_codes:
+                    seen_codes.add(normalized_code)
+                    codes.append(normalized_code)
         if codes:
             self.logger.info(
                 "[zzz_redemption] candidate codes count=%d codes=%s",
@@ -1278,6 +1383,13 @@ class ZZZRedemptionMonitor:
             self.state_store.set_bootstrapped(True)
             if self.config.bootstrap_silent:
                 self.state_store.mark_known_many(codes, status="bootstrap_silent")
+                for post, post_codes in post_candidates:
+                    self.state_store.mark_post_processed(
+                        post.post_id,
+                        status="bootstrap_silent",
+                        codes=post_codes,
+                        url=post.url,
+                    )
                 self.state_store.save(force=True)
                 if codes:
                     self.logger.info(
@@ -1354,8 +1466,38 @@ class ZZZRedemptionMonitor:
                 )
                 soft_errors.append(f"{code}:{result.status}:{retry_result}")
 
+        for post, post_codes in post_candidates:
+            if post.post_id and all(self.state_store.has_terminal_result(code) for code in post_codes):
+                self.state_store.mark_post_processed(
+                    post.post_id,
+                    status="processed",
+                    codes=post_codes,
+                    url=post.url,
+                )
+
         self.state_store.save(force=True)
         self._note_success(soft_errors=soft_errors)
+
+    async def _fetch_source_posts(self) -> list[SourcePost]:
+        fetch_posts = getattr(self.source, "fetch_source_posts", None)
+        if callable(fetch_posts):
+            raw_posts = await fetch_posts()
+            return [
+                post
+                if isinstance(post, SourcePost)
+                else SourcePost(
+                    post_id=clean_env(str(getattr(post, "post_id", "") or "")),
+                    text=str(getattr(post, "text", "") or ""),
+                    url=clean_env(str(getattr(post, "url", "") or "")),
+                    query=clean_env(str(getattr(post, "query", "") or "")),
+                )
+                for post in raw_posts
+                if str(getattr(post, "text", "") or "").strip()
+            ]
+        text = await self.source.fetch_source_text()
+        if not text.strip():
+            return []
+        return [SourcePost(post_id="", text=text)]
 
     def _note_success(self, *, soft_errors: list[str] | None = None) -> None:
         self.last_success_at = utc_now()
