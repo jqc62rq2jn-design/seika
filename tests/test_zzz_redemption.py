@@ -68,6 +68,20 @@ class ZZZRedemptionParsingTests(unittest.TestCase):
 
         self.assertEqual(extract_candidate_codes(text), ["PROMEIA"])
 
+    def test_extract_candidate_codes_ignores_single_word_x_chrome_without_code_context(self) -> None:
+        text = "\n".join(
+            [
+                "Search",
+                "Zenless Zone Zero Official",
+                "ZenlessWorld",
+                "Toshiyuki",
+                "Undercover RNB",
+                "Latest posts",
+            ]
+        )
+
+        self.assertEqual(extract_candidate_codes(text), [])
+
     def test_extract_candidate_codes_accepts_current_all_letter_and_reward_lines(self) -> None:
         text = "\n".join(
             [
@@ -106,7 +120,11 @@ class ZZZRedemptionParsingTests(unittest.TestCase):
                 "Remember to use the original direct link because anyone can download it.",
                 "Reward: ZZZERO",
                 "Program includes other download order details.",
+                "ZenlessWorld",
+                "Toshiyuki",
+                "Undercover RNB",
                 "Code: MEETTHEVOIDHUNTER",
+                "NEW CODE OF 300 POLYCHROMES",
                 "PROMEIA",
                 "ZZZ30BANGBOO - 60 Polychrome and 6,666 Dennies",
             ]
@@ -700,7 +718,11 @@ class ZZZRedeemerTests(unittest.IsolatedAsyncioTestCase):
             login_email="",
             login_password="",
         )
-        for message in ("入力した引換コードは無効です", "引換コード期限切れ"):
+        for message in (
+            "入力した引換コードは無効です",
+            "引換コード期限切れ",
+            "プロダクトコード使用不可",
+        ):
             redeemer._read_first_visible_text = AsyncMock(return_value=message)
 
             status, detail = await redeemer._detect_result(SimpleNamespace())
