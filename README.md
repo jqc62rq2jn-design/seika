@@ -449,7 +449,7 @@ python3 x_feed.py --prepare-login
 - `ZZZ_REDEMPTION_NAVIGATION_TIMEOUT_MS` (default: `30000`)
 - `ZZZ_REDEMPTION_BOOTSTRAP_SILENT` (`true`/`false`, default: `false`)
 - `ZZZ_REDEMPTION_X_SEARCH_QUERIES`
-  - default: `from:ZenlessWorld code`, `from:ZenlessWorld redemption`, `from:ZenlessWorld redeem`, `Zenless Zone Zero Redemption Code`, `Zenless Zone Zero Redeem Code`
+  - default: `from:ZenlessWorld code`, `from:ZenlessWorld redemption`, `from:ZenlessWorld redeem`, `from:ZenlessWorld gift`
 - `ZZZ_REDEMPTION_X_SEARCH_LIMIT` (default: `20`)
 - `ZZZ_REDEMPTION_X_LOGIN_USERNAME` / `ZZZ_REDEMPTION_X_LOGIN_PASSWORD` / `ZZZ_REDEMPTION_X_LOGIN_EMAIL`
   - 未指定時は `X_LOGIN_USERNAME` / `X_LOGIN_PASSWORD` / `X_LOGIN_EMAIL` を流用

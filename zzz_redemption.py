@@ -76,8 +76,7 @@ ZZZ_X_SEARCH_QUERIES_DEFAULT = (
     "from:ZenlessWorld code",
     "from:ZenlessWorld redemption",
     "from:ZenlessWorld redeem",
-    "Zenless Zone Zero Redemption Code",
-    "Zenless Zone Zero Redeem Code",
+    "from:ZenlessWorld gift",
 )
 ZZZ_X_SEARCH_QUERY_DEFAULT = ZZZ_X_SEARCH_QUERIES_DEFAULT[0]
 ZZZ_X_SEARCH_LIMIT_DEFAULT = 20
@@ -205,6 +204,8 @@ DISALLOWED_CODE_TOKENS = {
     "CONFIRM",
     "DENNIES",
     "DENNY",
+    "DIRECT",
+    "DOWNLOAD",
     "ENERGY",
     "ENGINE",
     "EXPIRED",
@@ -214,6 +215,7 @@ DISALLOWED_CODE_TOKENS = {
     "HTTPS",
     "HTTP",
     "HOYOVERSE",
+    "INCLUDES",
     "INVALID",
     "INVESTIGATOR",
     "LIVESTREAM",
@@ -221,11 +223,15 @@ DISALLOWED_CODE_TOKENS = {
     "MODULES",
     "MATERIALS",
     "OFFICIAL",
+    "ORDER",
+    "OTHER",
     "POLYCHROME",
     "POLYCHROMES",
+    "PROGRAM",
     "REDEEM",
     "REDEEMED",
     "REDEMPTION",
+    "REWARD",
     "REWARDS",
     "SENIOR",
     "SERVER",
@@ -237,6 +243,8 @@ DISALLOWED_CODE_TOKENS = {
     "VALID",
     "VERSION",
     "ZENLESS",
+    "ZENLESSZONEZERO",
+    "ZZZERO",
 }
 REWARD_CONTEXT_KEYWORDS = (
     "polychrome",

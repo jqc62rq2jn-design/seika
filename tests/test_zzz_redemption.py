@@ -104,6 +104,8 @@ class ZZZRedemptionParsingTests(unittest.TestCase):
                 "Zenless Zone Zero redemption codes",
                 "Another code list, although limited rewards may expire quickly.",
                 "Remember to use the original direct link because anyone can download it.",
+                "Reward: ZZZERO",
+                "Program includes other download order details.",
                 "Code: MEETTHEVOIDHUNTER",
                 "PROMEIA",
                 "ZZZ30BANGBOO - 60 Polychrome and 6,666 Dennies",
