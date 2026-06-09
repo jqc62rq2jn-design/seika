@@ -459,6 +459,7 @@ python3 x_feed.py --prepare-login
 - `ZZZ_REDEMPTION_MAX_UNKNOWN_RETRIES` (default: `3`)
 - `ZZZ_REDEMPTION_LEGACY_RECHECK_LIMIT` (default: `5`)
 - `known_codes` は state に保持され、重複入力防止に使われます。保存件数は最新 `500` 件までです。
+- X の構造化検索結果で取れた `post_id` は、コードが終端結果まで進んだ後に `processed_posts` へ保持され、同じ公式ポストを繰り返し抽出しません。検索にヒットしたポストからコードを抽出できない場合は、警告して未処理のまま残します。
 - 例外や `submitted` など結果不明の交換試行は `known_codes` に入れず、バックオフ後に再試行します。
 - 古い state で終端結果が記録されていない `known_codes` は、最新候補の先頭 `ZZZ_REDEMPTION_LEGACY_RECHECK_LIMIT` 件だけ再検査します。
 
