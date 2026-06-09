@@ -98,6 +98,23 @@ class ZZZRedemptionParsingTests(unittest.TestCase):
         text = "NEW CODE OF 300 POLYCHROMES"
         self.assertEqual(extract_candidate_codes(text), [])
 
+    def test_extract_candidate_codes_does_not_collect_general_words_near_code_context(self) -> None:
+        text = "\n".join(
+            [
+                "Zenless Zone Zero redemption codes",
+                "Another code list, although limited rewards may expire quickly.",
+                "Remember to use the original direct link because anyone can download it.",
+                "Code: MEETTHEVOIDHUNTER",
+                "PROMEIA",
+                "ZZZ30BANGBOO - 60 Polychrome and 6,666 Dennies",
+            ]
+        )
+
+        self.assertEqual(
+            extract_candidate_codes(text),
+            ["MEETTHEVOIDHUNTER", "PROMEIA", "ZZZ30BANGBOO"],
+        )
+
     def test_extract_candidate_codes_normalizes_homoglyph_letters(self) -> None:
         text = "NEW CODE OF 300 POLYCHROMES\nPROMEIΑ\n#ZenlessZoneZero"
         self.assertEqual(extract_candidate_codes(text), ["PROMEIA"])
@@ -673,6 +690,21 @@ class ZZZRedeemerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(status, "already_redeemed")
         self.assertEqual(detail, "already_redeemed")
+
+    async def test_detect_result_recognizes_japanese_invalid_and_expired_messages(self) -> None:
+        redeemer = HoyoverseRedeemer(
+            SimpleNamespace(),
+            30000,
+            login_email="",
+            login_password="",
+        )
+        for message in ("入力した引換コードは無効です", "引換コード期限切れ"):
+            redeemer._read_first_visible_text = AsyncMock(return_value=message)
+
+            status, detail = await redeemer._detect_result(SimpleNamespace())
+
+            self.assertEqual(status, "invalid")
+            self.assertEqual(detail, "invalid")
 
 
 if __name__ == "__main__":
