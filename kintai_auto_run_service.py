@@ -25,6 +25,11 @@ from kintai_automation import (
 
 _PLAN_HORIZON_DAYS = 93
 _CLOCK_PATTERN = re.compile(r"^(\d{2}):(\d{2})$")
+_CLOSING_COMPLETE_MARKERS = (
+    "締め承認申請が完了しました",
+    "締め状況が申請中",
+    "締め状況が承認済",
+)
 
 
 @dataclass(frozen=True)
@@ -616,6 +621,7 @@ class KintaiAutoRunService:
 
     def _refresh_plan_if_needed(self, now_local: dt.datetime) -> dict[str, Any]:
         plan = self._load_plan_payload()
+        state = self._load_state_payload()
         current_fingerprint = self._current_plan_fingerprint()
         today = now_local.date()
         desired_end = today + dt.timedelta(days=_PLAN_HORIZON_DAYS)
@@ -628,6 +634,7 @@ class KintaiAutoRunService:
             or latest_planned is None
             or latest_planned < desired_end
             or not today_present
+            or self._plan_has_completed_closing_ready(plan, state, today=today)
         )
         if not need_refresh:
             return plan
@@ -647,6 +654,7 @@ class KintaiAutoRunService:
     ) -> dict[str, Any]:
         kintai_config = self.build_kintai_config()
         fingerprint = json.loads(self._current_plan_fingerprint())
+        state = self._load_state_payload()
         days: dict[str, dict[str, Any]] = {}
         rng = random.Random()
         for offset in range(max(0, horizon_days) + 1):
@@ -667,6 +675,37 @@ class KintaiAutoRunService:
                     "target_work_dates": list(decision.target_work_dates),
                 }
                 continue
+            completed_closing_reason = self._completed_closing_reason(
+                state,
+                decision,
+                run_date=run_date,
+            )
+            if completed_closing_reason:
+                closing_decision = decision.closing_decision
+                if closing_decision is None:
+                    raise RuntimeError("completed closing decision missing closing_decision")
+                post_closing_assignments = tuple(
+                    assignment
+                    for assignment in decision.daily_work_assignments
+                    if assignment.work_date > closing_decision.period_end
+                )
+                if not post_closing_assignments:
+                    days[run_key] = {
+                        "decision": "skip",
+                        "reason": completed_closing_reason,
+                        "scheduled_for": "",
+                        "target_date": closing_decision.period_end.isoformat(),
+                        "target_work_dates": list(closing_decision.target_work_dates),
+                    }
+                    continue
+                decision_target_date = post_closing_assignments[-1].work_date
+                decision_target_work_dates = [
+                    assignment.work_date.isoformat()
+                    for assignment in post_closing_assignments
+                ]
+            else:
+                decision_target_date = decision.target_date
+                decision_target_work_dates = list(decision.target_work_dates)
             scheduled_dt = choose_random_run_datetime(
                 run_date,
                 timezone_name=self.config.timezone,
@@ -678,14 +717,124 @@ class KintaiAutoRunService:
                 "decision": "ready",
                 "reason": "",
                 "scheduled_for": scheduled_dt.isoformat(),
-                "target_date": decision.target_date.isoformat(),
-                "target_work_dates": list(decision.target_work_dates),
+                "target_date": decision_target_date.isoformat(),
+                "target_work_dates": decision_target_work_dates,
             }
         payload = self._default_plan_payload()
         payload["fingerprint"] = fingerprint
         payload["days"] = days
         self._prune_plan_payload(payload, today=start_date)
         return payload
+
+    def _plan_has_completed_closing_ready(
+        self,
+        plan: Mapping[str, Any],
+        state: Mapping[str, Any],
+        *,
+        today: dt.date,
+    ) -> bool:
+        days = plan.get("days")
+        if not isinstance(days, Mapping):
+            return False
+        today_key = today.isoformat()
+        for run_key, item in days.items():
+            if not isinstance(run_key, str) or run_key < today_key or not isinstance(item, Mapping):
+                continue
+            if str(item.get("decision", "") or "") != "ready":
+                continue
+            try:
+                run_date = dt.date.fromisoformat(run_key)
+            except ValueError:
+                continue
+            target_date = self._parse_date(str(item.get("target_date", "") or ""))
+            if target_date is None:
+                continue
+            target_work_dates = tuple(
+                str(value)
+                for value in item.get("target_work_dates", [])
+                if value
+            )
+            if self._state_has_completed_closing(
+                state,
+                period_end=target_date,
+                target_work_dates=target_work_dates,
+                before_date=run_date,
+            ):
+                return True
+        return False
+
+    def _completed_closing_reason(
+        self,
+        state: Mapping[str, Any],
+        decision: Any,
+        *,
+        run_date: dt.date,
+    ) -> str:
+        closing_decision = getattr(decision, "closing_decision", None)
+        if closing_decision is None:
+            return ""
+        completed = self._state_has_completed_closing(
+            state,
+            period_end=closing_decision.period_end,
+            target_work_dates=closing_decision.target_work_dates,
+            before_date=run_date,
+        )
+        if not completed:
+            return ""
+        return (
+            "締め申請済みの期間のため、同じ締め承認申請を再実行しません。"
+            f" period_end={closing_decision.period_end.isoformat()}"
+        )
+
+    def _state_has_completed_closing(
+        self,
+        state: Mapping[str, Any],
+        *,
+        period_end: dt.date,
+        target_work_dates: tuple[str, ...],
+        before_date: dt.date | None = None,
+    ) -> bool:
+        days = state.get("days")
+        if not isinstance(days, Mapping):
+            return False
+        expected_work_dates = {str(value) for value in target_work_dates if value}
+        for run_key, item in days.items():
+            if not isinstance(run_key, str) or not isinstance(item, Mapping):
+                continue
+            if before_date is not None:
+                try:
+                    recorded_run_date = dt.date.fromisoformat(run_key)
+                except ValueError:
+                    continue
+                if recorded_run_date >= before_date:
+                    continue
+            if not self._state_entry_completes_closing(item):
+                continue
+            entry_target_date = self._parse_date(str(item.get("target_date", "") or ""))
+            if entry_target_date != period_end:
+                continue
+            entry_work_dates = {
+                str(value)
+                for value in item.get("target_work_dates", [])
+                if value
+            }
+            if expected_work_dates and entry_work_dates and entry_work_dates != expected_work_dates:
+                continue
+            return True
+        return False
+
+    def _state_entry_completes_closing(self, item: Mapping[str, Any]) -> bool:
+        status = str(item.get("status", "") or "")
+        if status not in {"success", "skip"}:
+            return False
+        reason = str(item.get("reason", "") or "")
+        return any(marker in reason for marker in _CLOSING_COMPLETE_MARKERS)
+
+    def _parse_date(self, raw: str) -> dt.date | None:
+        try:
+            return dt.date.fromisoformat(str(raw or "").strip())
+        except ValueError:
+            return None
 
     def _latest_planned_date(self, payload: Mapping[str, Any]) -> dt.date | None:
         latest: dt.date | None = None
