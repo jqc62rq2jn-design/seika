@@ -79,7 +79,7 @@ ZZZ_X_SEARCH_QUERIES_DEFAULT = (
     "from:ZenlessWorld gift",
 )
 ZZZ_X_SEARCH_QUERY_DEFAULT = ZZZ_X_SEARCH_QUERIES_DEFAULT[0]
-ZZZ_X_SEARCH_LIMIT_DEFAULT = 20
+ZZZ_X_SEARCH_LIMIT_DEFAULT = 10
 ZZZ_MAX_KNOWN_CODES_DEFAULT = 500
 ZZZ_LEGACY_RECHECK_LIMIT_DEFAULT = 5
 REDEMPTION_URL_TEMPLATE = "https://zenless.hoyoverse.com/redemption?code={code}"
@@ -89,6 +89,7 @@ HOYOVERSE_KEYCHAIN_SERVICE = "seika-hoyoverse"
 HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT = "login_email"
 HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT = "login_password"
 CODE_TOKEN_RE = re.compile(r"(?<![A-Z0-9])[A-Z0-9]{5,24}(?![A-Z0-9])")
+CODE_LABEL_RE = re.compile(r"\bcode\s*[:：]\s*([^\r\n]+)", re.IGNORECASE)
 REDEMPTION_URL_CODE_RE = re.compile(
     r"zenless\.hoyoverse\.com/[^\s?#]*/?redemption\?[^\s#]*?\bcode=([A-Za-z0-9%]{5,48})",
     re.IGNORECASE,
@@ -809,7 +810,29 @@ def _extract_redemption_url_codes(line: str) -> list[str]:
     return codes
 
 
-def extract_candidate_codes(text: str, *, assume_code_context: bool = False) -> list[str]:
+def _extract_code_label_codes(line: str) -> list[str]:
+    codes: list[str] = []
+    normalized_line = normalize_code_text(line)
+    for match in CODE_LABEL_RE.finditer(normalized_line):
+        raw_value = match.group(1).strip()
+        if not raw_value:
+            continue
+        normalized_value = normalize_code_token(raw_value)
+        if CODE_TOKEN_RE.fullmatch(normalized_value):
+            codes.append(normalized_value)
+            continue
+        value_upper = normalize_code_text(raw_value).upper()
+        for token_match in CODE_TOKEN_RE.finditer(value_upper):
+            codes.append(normalize_code_token(token_match.group(0)))
+    return codes
+
+
+def extract_candidate_codes(
+    text: str,
+    *,
+    assume_code_context: bool = False,
+    code_label_only: bool = False,
+) -> list[str]:
     candidates: list[str] = []
     seen: set[str] = set()
     trigger_window = 0
@@ -819,6 +842,14 @@ def extract_candidate_codes(text: str, *, assume_code_context: bool = False) -> 
         if not line:
             continue
         normalized_line = normalize_code_text(line)
+        for code in _extract_code_label_codes(normalized_line):
+            if code not in DISALLOWED_CODE_TOKENS:
+                _add_candidate(candidates, seen, code)
+        redemption_url_codes = set(_extract_redemption_url_codes(normalized_line))
+        for code in redemption_url_codes:
+            _add_candidate(candidates, seen, code)
+        if code_label_only:
+            continue
         line_upper = normalized_line.upper()
         line_lower = normalized_line.lower()
         line_has_trigger = any(keyword in line_lower for keyword in TRIGGER_KEYWORDS)
@@ -826,9 +857,6 @@ def extract_candidate_codes(text: str, *, assume_code_context: bool = False) -> 
         standalone_code_context = assume_code_context or _has_standalone_code_context(line_lower)
         contextual_standalone_code = standalone_code_context or standalone_code_window > 0
         reward_context = _has_reward_context(line_lower)
-        redemption_url_codes = set(_extract_redemption_url_codes(normalized_line))
-        for code in redemption_url_codes:
-            _add_candidate(candidates, seen, code)
         for match in CODE_TOKEN_RE.finditer(line_upper):
             code = match.group(0)
             digit_count = sum(char.isdigit() for char in code)
@@ -887,7 +915,7 @@ class XSearchCodeSource:
         errors: list[str] = []
         for query in self.config.x_search_queries:
             try:
-                query_posts = await self._fetch_query_posts(query)
+                query_posts = await self._fetch_query_posts(query, limit=self.config.x_search_limit)
             except Exception as exc:
                 errors.append(f"{query}:{type(exc).__name__}:{exc}")
                 continue
@@ -905,21 +933,21 @@ class XSearchCodeSource:
                 seen_texts.add(text)
                 posts.append(post)
         if posts:
-            return posts
+            return self._limit_source_posts(posts)
         if errors:
             raise RuntimeError(" / ".join(errors[:3]))
         return posts
 
     async def _fetch_query_text(self, query: str) -> str:
-        posts = await self._fetch_query_posts(query)
+        posts = await self._fetch_query_posts(query, limit=self.config.x_search_limit)
         return "\n".join(post.text for post in posts if post.text.strip())
 
-    async def _fetch_query_posts(self, query: str) -> list[SourcePost]:
+    async def _fetch_query_posts(self, query: str, *, limit: int) -> list[SourcePost]:
         structured_error: Exception | None = None
         fetch_tweets = getattr(self.scraper, "fetch_search_tweets", None)
         if callable(fetch_tweets):
             try:
-                tweets = await fetch_tweets(query, self.config.x_search_limit)
+                tweets = await fetch_tweets(query, limit)
             except Exception as exc:
                 structured_error = exc
             else:
@@ -951,6 +979,23 @@ class XSearchCodeSource:
                 f"structured={type(structured_error).__name__}: {structured_error}; "
                 f"page={type(page_exc).__name__}: {page_exc}"
             ) from page_exc
+
+    def _limit_source_posts(self, posts: list[SourcePost]) -> list[SourcePost]:
+        limit = max(1, int(getattr(self.config, "x_search_limit", ZZZ_X_SEARCH_LIMIT_DEFAULT)))
+        structured_posts = [post for post in posts if clean_env(post.post_id)]
+        fallback_posts = [post for post in posts if not clean_env(post.post_id)]
+        if structured_posts:
+            structured_posts.sort(key=self._post_sort_key, reverse=True)
+            return structured_posts[:limit]
+        return fallback_posts[:limit]
+
+    @staticmethod
+    def _post_sort_key(post: SourcePost) -> tuple[int, str]:
+        post_id = clean_env(post.post_id)
+        try:
+            return (int(post_id), post_id)
+        except ValueError:
+            return (0, post_id)
 
 
 class CodeSource(Protocol):
@@ -1353,7 +1398,11 @@ class ZZZRedemptionMonitor:
             post_id = clean_env(post.post_id)
             if post_id and self.state_store.is_post_processed(post_id):
                 continue
-            post_codes = extract_candidate_codes(post.text, assume_code_context=bool(post_id))
+            post_codes = extract_candidate_codes(
+                post.text,
+                assume_code_context=bool(post_id),
+                code_label_only=bool(post_id),
+            )
             if post_id:
                 self.logger.info(
                     "[zzz_redemption] source post id=%s codes=%d url=%s",
@@ -1367,6 +1416,12 @@ class ZZZRedemptionMonitor:
                         "[zzz_redemption] source post id=%s matched search but no code was extracted url=%s",
                         post_id,
                         post.url,
+                    )
+                    self.state_store.mark_post_processed(
+                        post_id,
+                        status="no_code",
+                        codes=[],
+                        url=post.url,
                     )
                 continue
             post_candidates.append((post, post_codes))

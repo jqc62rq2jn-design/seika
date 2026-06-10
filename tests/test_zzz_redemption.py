@@ -101,6 +101,35 @@ class ZZZRedemptionParsingTests(unittest.TestCase):
         text = "New redeem code: MEETTHEVOIDHUNTER"
         self.assertEqual(extract_candidate_codes(text), ["MEETTHEVOIDHUNTER"])
 
+    def test_extract_candidate_codes_reads_code_label_until_newline(self) -> None:
+        text = "\n".join(
+            [
+                "Zenless Zone Zero new redemption post",
+                "Code: E0T2FPJGC",
+                "Rewards: 300 Polychrome",
+            ]
+        )
+
+        self.assertEqual(
+            extract_candidate_codes(text, code_label_only=True),
+            ["E0T2FPJGC"],
+        )
+
+    def test_extract_candidate_codes_code_label_only_ignores_unlabeled_words(self) -> None:
+        text = "\n".join(
+            [
+                "New code list",
+                "MEETTHEVOIDHUNTER",
+                "Reward: ZZZERO",
+                "Code: GUS9MDKX2K",
+            ]
+        )
+
+        self.assertEqual(
+            extract_candidate_codes(text, assume_code_context=True, code_label_only=True),
+            ["GUS9MDKX2K"],
+        )
+
     def test_extract_candidate_codes_reads_redemption_url_code(self) -> None:
         text = "https://zenless.hoyoverse.com/redemption?code=beyondtheclouds"
         self.assertEqual(extract_candidate_codes(text), ["BEYONDTHECLOUDS"])
@@ -222,6 +251,7 @@ class ZZZKeychainTests(unittest.TestCase):
                     config = MonitorConfig.from_env()
         self.assertEqual(config.x_search_queries, list(ZZZ_X_SEARCH_QUERIES_DEFAULT))
         self.assertEqual(config.x_search_queries[0], ZZZ_X_SEARCH_QUERY_DEFAULT)
+        self.assertEqual(config.x_search_limit, 10)
         self.assertFalse(config.bootstrap_silent)
 
     def test_monitor_config_falls_back_to_x_keychain_credentials(self) -> None:
@@ -280,9 +310,39 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
 
         posts = await source.fetch_source_posts()
 
-        self.assertEqual([post.post_id for post in posts], ["100", "101"])
-        self.assertEqual([post.text for post in posts], ["PROMEIA", "New code: ZZZ30BANGBOO"])
+        self.assertEqual([post.post_id for post in posts], ["101", "100"])
+        self.assertEqual([post.text for post in posts], ["New code: ZZZ30BANGBOO", "PROMEIA"])
         fake_scraper.fetch_search_page_text.assert_not_awaited()
+
+    async def test_fetch_source_posts_limits_unique_posts_by_newest_id(self) -> None:
+        fake_scraper = SimpleNamespace(
+            fetch_search_tweets=AsyncMock(
+                side_effect=[
+                    [
+                        SimpleNamespace(tweet_id="100", text="Code: CODE00100"),
+                        SimpleNamespace(tweet_id="102", text="Code: CODE00102"),
+                        SimpleNamespace(tweet_id="101", text="Code: CODE00101"),
+                    ],
+                    [
+                        SimpleNamespace(tweet_id="102", text="Code: CODE00102"),
+                        SimpleNamespace(tweet_id="104", text="Code: CODE00104"),
+                        SimpleNamespace(tweet_id="103", text="Code: CODE00103"),
+                    ],
+                ]
+            ),
+            fetch_search_page_text=AsyncMock(return_value="noisy page"),
+        )
+        config = SimpleNamespace(
+            x_search_queries=["from:ZenlessWorld code", "from:ZenlessWorld gift"],
+            x_search_limit=3,
+        )
+        source = XSearchCodeSource(fake_scraper, config)
+
+        posts = await source.fetch_source_posts()
+
+        self.assertEqual([post.post_id for post in posts], ["104", "103", "102"])
+        fake_scraper.fetch_search_tweets.assert_any_await("from:ZenlessWorld code", 3)
+        fake_scraper.fetch_search_tweets.assert_any_await("from:ZenlessWorld gift", 3)
 
     async def test_fetch_source_text_prefers_structured_tweet_texts(self) -> None:
         fake_scraper = SimpleNamespace(
@@ -503,7 +563,7 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
                     return_value=[
                         SourcePost(
                             post_id="100",
-                            text="PROMEIA",
+                            text="Code: PROMEIA",
                             url="https://x.com/ZenlessWorld/status/100",
                         )
                     ]
@@ -526,7 +586,7 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
                 ["PROMEIA"],
             )
 
-    async def test_source_post_without_code_is_not_marked_processed(self) -> None:
+    async def test_source_post_without_code_is_marked_no_code(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             state_path = Path(tmp_dir) / "zzz_redemption_state.json"
             state_store = JsonStateStore(state_path)
@@ -553,14 +613,15 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
                 await monitor.check_feed()
 
             redeemer.redeem_code.assert_not_awaited()
-            self.assertFalse(state_store.is_post_processed("100"))
+            self.assertTrue(state_store.is_post_processed("100"))
+            self.assertEqual(state_store.state["processed_posts"]["100"]["status"], "no_code")
             self.assertEqual(
                 logs.output.count(
                     "WARNING:zzz_redemption:[zzz_redemption] source post id=100 "
                     "matched search but no code was extracted "
                     "url=https://x.com/ZenlessWorld/status/100"
                 ),
-                2,
+                1,
             )
 
     async def test_invalid_code_is_marked_known_without_notification(self) -> None:
