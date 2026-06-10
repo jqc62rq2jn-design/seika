@@ -883,6 +883,63 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
             ("2026-03-02", "2026-03-10", "2026-03-17"),
         )
 
+    def test_resolve_kintai_preflight_first_half_closing_excludes_previous_period_backlog(self) -> None:
+        schedule = {
+            "months": [
+                {
+                    "version": 1,
+                    "updated_at": "2026-05-01T00:00:00+09:00",
+                    "target_month": "2026-05",
+                    "shift_templates": {
+                        "N": {"label": "20:00-08:00", "start_time": "2000", "end_time": "3200"},
+                    },
+                    "entries": [
+                        {"work_date": "2026-05-16", "shift": "N"},
+                        {"work_date": "2026-05-31", "shift": "N"},
+                    ],
+                },
+                {
+                    "version": 1,
+                    "updated_at": "2026-06-01T00:00:00+09:00",
+                    "target_month": "2026-06",
+                    "shift_templates": {
+                        "N": {"label": "20:00-08:00", "start_time": "2000", "end_time": "3200"},
+                    },
+                    "entries": [
+                        {"work_date": "2026-06-01", "shift": "N"},
+                        {"work_date": "2026-06-14", "shift": "N"},
+                    ],
+                },
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            schedule_path = Path(tmp_dir) / "shift_schedule.json"
+            schedule_path.write_text(json.dumps(schedule), encoding="utf-8")
+            decision = resolve_kintai_preflight(
+                KintaiAutomationConfig(
+                    login_url="https://example.com",
+                    corp_id="corp",
+                    user_id="user",
+                    password="pw",
+                    shift_schedule_path=str(schedule_path),
+                ),
+                run_date=dt.date(2026, 6, 16),
+                require_schedule=True,
+                auto_run=True,
+            )
+
+        self.assertFalse(decision.skipped, decision.reason)
+        self.assertIsNotNone(decision.closing_decision)
+        assert decision.closing_decision is not None
+        self.assertEqual(decision.closing_decision.phase, "first_half")
+        self.assertEqual(decision.closing_decision.period_start, dt.date(2026, 6, 1))
+        self.assertEqual(decision.closing_decision.period_end, dt.date(2026, 6, 15))
+        self.assertEqual(decision.target_work_dates, ("2026-06-01", "2026-06-14"))
+        self.assertEqual(
+            tuple(assignment.work_date.isoformat() for assignment in decision.daily_work_assignments),
+            ("2026-06-01", "2026-06-14"),
+        )
+
     def test_resolve_kintai_preflight_collects_due_backlog_without_exact_run_date_match(self) -> None:
         schedule = {
             "months": [

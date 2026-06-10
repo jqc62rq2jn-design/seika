@@ -507,6 +507,7 @@ python3 -m unittest \
 - 資格情報は `.env` から読みます（`KINTAI_*` または後方互換の `SEIKA_KINTAI_*`）。
 - 既定で headful/slow-mo/画面保持が有効です。不要なら `--headless` / `--slow-mo-ms 0` / `--hold-seconds 0` を指定します。
 - `--send-mail` は実送信を行います（さらに環境側で `KINTAI_FINAL_MAIL_SEND_ENABLED=true` が必要です）。
+- `kintai_auto_run` は月中（1-15日）と月末（16日-月末）の締め申請を別期間として扱い、状態ファイル上で申請済み/申請中/承認済みになった締め期間は future plan から再実行対象として外します。
 
 ## Kintai Failure Email Notification
 

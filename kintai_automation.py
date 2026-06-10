@@ -843,8 +843,6 @@ def resolve_kintai_preflight(
             target_work_dates=(),
         )
 
-    latest_due_assignment = due_assignments[-1] if due_assignments else None
-    due_target_work_dates = tuple(assignment.work_date.isoformat() for assignment in due_assignments)
     closing_decision: KintaiClosingDecision | None = None
     if auto_run:
         closing_decision, closing_error = resolve_auto_run_closing_decision(
@@ -868,6 +866,15 @@ def resolve_kintai_preflight(
                 target_work_dates=(),
             )
 
+    if closing_decision is not None:
+        due_assignments = tuple(
+            assignment
+            for assignment in due_assignments
+            if assignment.work_date >= closing_decision.period_start
+        )
+
+    latest_due_assignment = due_assignments[-1] if due_assignments else None
+    due_target_work_dates = tuple(assignment.work_date.isoformat() for assignment in due_assignments)
     target_work_dates = due_target_work_dates or selection.target_work_dates
     if closing_decision is not None and should_skip_daily_assignment_for_catchup_closing(
         source="auto_run" if auto_run else "manual",
