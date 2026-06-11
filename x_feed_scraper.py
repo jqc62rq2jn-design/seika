@@ -93,7 +93,7 @@ class XScraper:
                 articles = await page.query_selector_all("article[data-testid='tweet']")
                 if not articles:
                     raise
-            articles = await page.query_selector_all("article[data-testid='tweet']")
+            articles = await self._collect_tweet_articles(page, limit)
 
             tweets: list[Tweet] = []
             for article in articles[:limit]:
@@ -103,6 +103,30 @@ class XScraper:
             return tweets
         finally:
             await page.close()
+
+    async def _collect_tweet_articles(self, page, limit: int) -> list[Any]:
+        selector = "article[data-testid='tweet']"
+        safe_limit = max(1, int(limit))
+        max_attempts = max(2, min(10, safe_limit + 1))
+        last_count = -1
+        stalled_attempts = 0
+        articles: list[Any] = []
+        for attempt in range(max_attempts):
+            articles = await page.query_selector_all(selector)
+            if len(articles) >= safe_limit:
+                return articles[:safe_limit]
+            if len(articles) == last_count:
+                stalled_attempts += 1
+            else:
+                stalled_attempts = 0
+                last_count = len(articles)
+            if stalled_attempts >= 2 or attempt == max_attempts - 1:
+                break
+            with suppress(PlaywrightTimeoutError, PlaywrightError):
+                await page.evaluate("() => window.scrollBy(0, Math.max(window.innerHeight * 2, 1200))")
+            with suppress(PlaywrightTimeoutError, PlaywrightError):
+                await page.wait_for_timeout(700)
+        return articles[:safe_limit]
 
     async def _fetch_page_text_from_url(self, url: str) -> str:
         page = await self._open_ready_page(url)

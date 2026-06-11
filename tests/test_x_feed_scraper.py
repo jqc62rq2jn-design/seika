@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 from x_feed import PLAYWRIGHT_AVAILABLE, XScraper
 from x_feed import PlaywrightTimeoutError
@@ -74,6 +74,46 @@ class _FakeArticle:
         return self._selector_hits.get(selector)
 
 
+class _FakeNode:
+    def __init__(self, *, text: str = "", href: str = "") -> None:
+        self._text = text
+        self._href = href
+
+    async def inner_text(self) -> str:
+        return self._text
+
+    async def get_attribute(self, name: str) -> str:
+        if name == "href":
+            return self._href
+        return ""
+
+    async def evaluate(self, _script: str) -> str:
+        return self._href
+
+
+class _ParsedFakeArticle:
+    def __init__(self, *, tweet_id: str, text: str) -> None:
+        self._tweet_id = tweet_id
+        self._text = text
+
+    async def query_selector(self, selector: str):
+        if selector == "[data-testid='tweetText']":
+            return _FakeNode(text=self._text)
+        if selector == "[data-testid='User-Name']":
+            return _FakeNode(text="Zenless Zone Zero\n@ZenlessWorld")
+        return None
+
+    async def query_selector_all(self, selector: str):
+        if selector == "a[href*='/status/'] time":
+            return []
+        if selector == "a[href*='/status/']":
+            return [_FakeNode(href=f"/ZenlessWorld/status/{self._tweet_id}")]
+        return []
+
+    async def inner_text(self) -> str:
+        return self._text
+
+
 class _TimeoutOncePage(_FakePage):
     def __init__(self, urls: list[str]) -> None:
         super().__init__(urls)
@@ -95,6 +135,34 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
             scraper._build_live_search_url("from:ZenlessWorld"),
             "https://x.com/search?q=from%3AZenlessWorld&f=live",
         )
+
+    async def test_fetch_search_tweets_scrolls_until_limit(self) -> None:
+        articles = [
+            _ParsedFakeArticle(tweet_id="100", text="first"),
+            _ParsedFakeArticle(tweet_id="101", text="second"),
+            _ParsedFakeArticle(tweet_id="102", text="third"),
+        ]
+        page = _FakePage(["https://x.com/search?q=from%3AZenlessWorld&f=live"])
+        page.query_selector_all.side_effect = [
+            [articles[0]],
+            articles,
+        ]
+        context = SimpleNamespace(new_page=AsyncMock(return_value=page))
+        scraper = XScraper(context, 1000)
+
+        result = await scraper.fetch_search_tweets("from:ZenlessWorld", limit=3)
+
+        self.assertEqual([tweet.tweet_id for tweet in result], ["100", "101", "102"])
+        self.assertEqual([tweet.text for tweet in result], ["first", "second", "third"])
+        self.assertEqual(
+            page.goto_calls,
+            ["https://x.com/search?q=from%3AZenlessWorld&f=live"],
+        )
+        self.assertIn(
+            call("() => window.scrollBy(0, Math.max(window.innerHeight * 2, 1200))"),
+            page.evaluate.await_args_list,
+        )
+        page.close.assert_awaited_once()
 
     async def test_fetch_recent_tweets_retries_with_auto_login(self) -> None:
         page = _FakePage(
