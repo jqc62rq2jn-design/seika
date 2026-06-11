@@ -18,6 +18,7 @@ from zzz_redemption import (
     SourcePost,
     XSearchCodeSource,
     ZZZRedemptionMonitor,
+    ZZZ_SOURCE_POST_EXTRACTOR_VERSION,
     ZZZ_X_SEARCH_QUERIES_DEFAULT,
     ZZZ_X_SEARCH_QUERY_DEFAULT,
     extract_candidate_codes,
@@ -113,6 +114,38 @@ class ZZZRedemptionParsingTests(unittest.TestCase):
         self.assertEqual(
             extract_candidate_codes(text, code_label_only=True),
             ["E0T2FPJGC"],
+        )
+
+    def test_extract_candidate_codes_reads_plural_code_label_with_multiple_codes(self) -> None:
+        text = "Codes: PROMEIA / ZZZ30BANGBOO / MEETTHEVOIDHUNTER"
+
+        self.assertEqual(
+            extract_candidate_codes(text),
+            ["PROMEIA", "ZZZ30BANGBOO", "MEETTHEVOIDHUNTER"],
+        )
+
+    def test_extract_candidate_codes_reads_unlabeled_multiple_codes_from_source_post(self) -> None:
+        text = "\n".join(
+            [
+                "Version 2.0 Special Program redemption codes",
+                "PROMEIA",
+                "ZZZ30BANGBOO",
+                "MEETTHEVOIDHUNTER",
+                "Rewards: 300 Polychrome",
+            ]
+        )
+
+        self.assertEqual(
+            extract_candidate_codes(text, assume_code_context=True),
+            ["PROMEIA", "ZZZ30BANGBOO", "MEETTHEVOIDHUNTER"],
+        )
+
+    def test_extract_candidate_codes_reads_inline_codes_without_colon(self) -> None:
+        text = "New redemption codes PROMEIA / ZZZ30BANGBOO / MEETTHEVOIDHUNTER"
+
+        self.assertEqual(
+            extract_candidate_codes(text),
+            ["PROMEIA", "ZZZ30BANGBOO", "MEETTHEVOIDHUNTER"],
         )
 
     def test_extract_candidate_codes_code_label_only_ignores_unlabeled_words(self) -> None:
@@ -250,6 +283,7 @@ class ZZZKeychainTests(unittest.TestCase):
                 ):
                     config = MonitorConfig.from_env()
         self.assertEqual(config.x_search_queries, list(ZZZ_X_SEARCH_QUERIES_DEFAULT))
+        self.assertEqual(config.x_search_queries, ["from:ZenlessWorld"])
         self.assertEqual(config.x_search_queries[0], ZZZ_X_SEARCH_QUERY_DEFAULT)
         self.assertEqual(config.x_search_limit, 10)
         self.assertFalse(config.bootstrap_silent)
@@ -505,6 +539,28 @@ class ZZZRedemptionStateTests(unittest.TestCase):
                 store.state["processed_posts"]["102"]["codes"],
                 ["ZZZFREE100"],
             )
+            self.assertEqual(
+                store.state["processed_posts"]["101"]["extractor_version"],
+                ZZZ_SOURCE_POST_EXTRACTOR_VERSION,
+            )
+
+    def test_legacy_no_code_post_is_reprocessed_after_extractor_upgrade(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = JsonStateStore(Path(tmp_dir) / "zzz_redemption_state.json")
+            store.state["processed_posts"]["100"] = {
+                "status": "no_code",
+                "codes": [],
+                "url": "https://x.com/ZenlessWorld/status/100",
+            }
+            store.state["processed_posts"]["101"] = {
+                "status": "no_code",
+                "codes": [],
+                "url": "https://x.com/ZenlessWorld/status/101",
+                "extractor_version": ZZZ_SOURCE_POST_EXTRACTOR_VERSION,
+            }
+
+            self.assertFalse(store.is_post_processed("100"))
+            self.assertTrue(store.is_post_processed("101"))
 
 
 UNKNOWN_DELAY_SECONDS = 10 * 60
@@ -584,6 +640,92 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 state_store.state["processed_posts"]["100"]["codes"],
                 ["PROMEIA"],
+            )
+
+    async def test_source_post_without_code_label_redeems_multiple_codes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "zzz_redemption_state.json"
+            state_store = JsonStateStore(state_path)
+            state_store.set_bootstrapped(True)
+            config = self._build_config(state_path=state_path, bootstrap_silent=False)
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            source = SimpleNamespace(
+                fetch_source_posts=AsyncMock(
+                    return_value=[
+                        SourcePost(
+                            post_id="100",
+                            text="\n".join(
+                                [
+                                    "Version 2.0 Special Program redemption codes",
+                                    "PROMEIA",
+                                    "ZZZ30BANGBOO",
+                                    "MEETTHEVOIDHUNTER",
+                                    "Rewards: 300 Polychrome",
+                                ]
+                            ),
+                            url="https://x.com/ZenlessWorld/status/100",
+                        )
+                    ]
+                )
+            )
+            redeemer = SimpleNamespace(
+                redeem_code=AsyncMock(
+                    return_value=SimpleNamespace(success=False, status="already_redeemed")
+                )
+            )
+            monitor = ZZZRedemptionMonitor(client, config, source, redeemer, state_store)
+
+            await monitor.check_feed()
+            await monitor.check_feed()
+
+            self.assertEqual(
+                [await_args.args[0] for await_args in redeemer.redeem_code.await_args_list],
+                ["PROMEIA", "ZZZ30BANGBOO", "MEETTHEVOIDHUNTER"],
+            )
+            self.assertTrue(state_store.is_post_processed("100"))
+            self.assertEqual(
+                state_store.state["processed_posts"]["100"]["codes"],
+                ["PROMEIA", "ZZZ30BANGBOO", "MEETTHEVOIDHUNTER"],
+            )
+
+    async def test_legacy_no_code_source_post_is_reprocessed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "zzz_redemption_state.json"
+            state_store = JsonStateStore(state_path)
+            state_store.set_bootstrapped(True)
+            state_store.state["processed_posts"]["100"] = {
+                "status": "no_code",
+                "codes": [],
+                "url": "https://x.com/ZenlessWorld/status/100",
+            }
+            config = self._build_config(state_path=state_path, bootstrap_silent=False)
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            client = _DummyDiscordClient(discord_channel)
+            source = SimpleNamespace(
+                fetch_source_posts=AsyncMock(
+                    return_value=[
+                        SourcePost(
+                            post_id="100",
+                            text="Version 2.0 Special Program redemption codes\nPROMEIA",
+                            url="https://x.com/ZenlessWorld/status/100",
+                        )
+                    ]
+                )
+            )
+            redeemer = SimpleNamespace(
+                redeem_code=AsyncMock(
+                    return_value=SimpleNamespace(success=False, status="already_redeemed")
+                )
+            )
+            monitor = ZZZRedemptionMonitor(client, config, source, redeemer, state_store)
+
+            await monitor.check_feed()
+
+            redeemer.redeem_code.assert_awaited_once_with("PROMEIA")
+            self.assertEqual(
+                state_store.state["processed_posts"]["100"]["extractor_version"],
+                ZZZ_SOURCE_POST_EXTRACTOR_VERSION,
             )
 
     async def test_source_post_without_code_is_marked_no_code(self) -> None:
