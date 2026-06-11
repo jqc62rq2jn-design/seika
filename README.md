@@ -449,7 +449,8 @@ python3 x_feed.py --prepare-login
 - `ZZZ_REDEMPTION_NAVIGATION_TIMEOUT_MS` (default: `30000`)
 - `ZZZ_REDEMPTION_BOOTSTRAP_SILENT` (`true`/`false`, default: `false`)
 - `ZZZ_REDEMPTION_X_SEARCH_QUERIES`
-  - default: `from:ZenlessWorld code`, `from:ZenlessWorld redemption`, `from:ZenlessWorld redeem`, `from:ZenlessWorld gift`
+  - default: `from:ZenlessWorld`
+  - X の live 検索 URL は `https://x.com/search?q=from%3AZenlessWorld&f=live`
 - `ZZZ_REDEMPTION_X_SEARCH_LIMIT` (default: `10`)
 - `ZZZ_REDEMPTION_X_LOGIN_USERNAME` / `ZZZ_REDEMPTION_X_LOGIN_PASSWORD` / `ZZZ_REDEMPTION_X_LOGIN_EMAIL`
   - 未指定時は `X_LOGIN_USERNAME` / `X_LOGIN_PASSWORD` / `X_LOGIN_EMAIL` を流用
@@ -459,7 +460,7 @@ python3 x_feed.py --prepare-login
 - `ZZZ_REDEMPTION_MAX_UNKNOWN_RETRIES` (default: `3`)
 - `ZZZ_REDEMPTION_LEGACY_RECHECK_LIMIT` (default: `5`)
 - `known_codes` は state に保持され、重複入力防止に使われます。保存件数は最新 `500` 件までです。
-- X の構造化検索結果で取れた `post_id` は、コードが終端結果まで進んだ後に `processed_posts` へ保持され、同じ公式ポストを繰り返し抽出しません。検索にヒットしたポストからコードを抽出できない場合は、警告して `no_code` として記録します。
+- X の構造化検索結果で取れた `post_id` は、コードが終端結果まで進んだ後に `processed_posts` へ保持され、同じ公式ポストを繰り返し抽出しません。抽出は `Code:` / `Codes:` ラベル、HoYoVerse redemption URL、公式ポスト本文中のコード行・複数コード行に対応します。検索にヒットしたポストからコードを抽出できない場合は、警告して `no_code` として記録しますが、抽出器バージョンが上がった場合は旧 `no_code` 投稿を再確認します。
 - 例外や `submitted` など結果不明の交換試行は `known_codes` に入れず、バックオフ後に再試行します。
 - 古い state で終端結果が記録されていない `known_codes` は、最新候補の先頭 `ZZZ_REDEMPTION_LEGACY_RECHECK_LIMIT` 件だけ再検査します。
 

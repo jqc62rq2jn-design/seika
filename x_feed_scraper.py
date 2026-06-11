@@ -152,7 +152,6 @@ class XScraper:
         params = urlencode(
             {
                 "q": query,
-                "src": "typed_query",
                 "f": "live",
             }
         )

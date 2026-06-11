@@ -88,6 +88,14 @@ class _TimeoutOncePage(_FakePage):
 
 @unittest.skipUnless(PLAYWRIGHT_AVAILABLE, "playwright is not installed")
 class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
+    def test_build_live_search_url_matches_zenless_source_url(self) -> None:
+        scraper = XScraper(SimpleNamespace(), 1000)
+
+        self.assertEqual(
+            scraper._build_live_search_url("from:ZenlessWorld"),
+            "https://x.com/search?q=from%3AZenlessWorld&f=live",
+        )
+
     async def test_fetch_recent_tweets_retries_with_auto_login(self) -> None:
         page = _FakePage(
             [
@@ -147,7 +155,7 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
         page = _FakePage(
             [
                 "https://x.com/i/flow/login",
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
             ]
         )
         context = SimpleNamespace(new_page=AsyncMock(return_value=page))
@@ -166,8 +174,8 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             page.goto_calls,
             [
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
             ],
         )
         page.close.assert_awaited_once()
@@ -176,7 +184,7 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
         page = _FakePage(
             [
                 "https://x.com/i/flow/login",
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
             ]
         )
         page.evaluate.return_value = "ZZZ Redemption Code: ZZZFREE100"
@@ -196,8 +204,8 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             page.goto_calls,
             [
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
             ],
         )
         page.close.assert_awaited_once()
@@ -205,7 +213,7 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
     async def test_fetch_search_page_text_continues_when_domcontentloaded_times_out_but_target_loaded(self) -> None:
         page = _TimeoutOncePage(
             [
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
             ]
         )
         async def _evaluate(script: str):
@@ -224,7 +232,7 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             page.goto_calls,
             [
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
             ],
         )
         page.close.assert_awaited_once()
@@ -232,7 +240,7 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
     async def test_fetch_search_page_text_raises_for_generic_error_page(self) -> None:
         page = _FakePage(
             [
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
             ]
         )
         page.evaluate.return_value = (
@@ -249,8 +257,8 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
     async def test_fetch_search_page_text_recovers_from_logged_out_search_page_with_auto_login(self) -> None:
         page = _FakePage(
             [
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
             ]
         )
         logged_out_text = (
@@ -287,8 +295,8 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             page.goto_calls,
             [
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
             ],
         )
         page.close.assert_awaited_once()
@@ -296,8 +304,8 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
     async def test_fetch_search_page_text_recovers_from_modern_logged_out_search_page_with_auto_login(self) -> None:
         page = _FakePage(
             [
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
-                "https://x.com/search?q=ZZZ+Redemption+Code&src=typed_query&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
+                "https://x.com/search?q=ZZZ+Redemption+Code&f=live",
             ]
         )
         logged_out_text = (

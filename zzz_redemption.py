@@ -72,14 +72,10 @@ except ModuleNotFoundError as exc:
         return _MissingPlaywrightManager()
 
 
-ZZZ_X_SEARCH_QUERIES_DEFAULT = (
-    "from:ZenlessWorld code",
-    "from:ZenlessWorld redemption",
-    "from:ZenlessWorld redeem",
-    "from:ZenlessWorld gift",
-)
+ZZZ_X_SEARCH_QUERIES_DEFAULT = ("from:ZenlessWorld",)
 ZZZ_X_SEARCH_QUERY_DEFAULT = ZZZ_X_SEARCH_QUERIES_DEFAULT[0]
 ZZZ_X_SEARCH_LIMIT_DEFAULT = 10
+ZZZ_SOURCE_POST_EXTRACTOR_VERSION = 2
 ZZZ_MAX_KNOWN_CODES_DEFAULT = 500
 ZZZ_LEGACY_RECHECK_LIMIT_DEFAULT = 5
 REDEMPTION_URL_TEMPLATE = "https://zenless.hoyoverse.com/redemption?code={code}"
@@ -89,7 +85,7 @@ HOYOVERSE_KEYCHAIN_SERVICE = "seika-hoyoverse"
 HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT = "login_email"
 HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT = "login_password"
 CODE_TOKEN_RE = re.compile(r"(?<![A-Z0-9])[A-Z0-9]{5,24}(?![A-Z0-9])")
-CODE_LABEL_RE = re.compile(r"\bcode\s*[:：]\s*([^\r\n]+)", re.IGNORECASE)
+CODE_LABEL_RE = re.compile(r"\bcodes?\s*[:：]\s*([^\r\n]+)", re.IGNORECASE)
 REDEMPTION_URL_CODE_RE = re.compile(
     r"zenless\.hoyoverse\.com/[^\s?#]*/?redemption\?[^\s#]*?\bcode=([A-Za-z0-9%]{5,48})",
     re.IGNORECASE,
@@ -212,8 +208,11 @@ DISALLOWED_CODE_TOKENS = {
     "ANYONE",
     "BANGBOO",
     "BECAUSE",
+    "BELOW",
     "COMMENT",
     "CONFIRM",
+    "CODES",
+    "COUPON",
     "DECEASED",
     "DENNIES",
     "DENNY",
@@ -221,6 +220,8 @@ DISALLOWED_CODE_TOKENS = {
     "DOWNLOAD",
     "ENERGY",
     "ENGINE",
+    "EXCHANGE",
+    "EXPIRE",
     "EXPIRED",
     "EXPIRES",
     "FIREFOX",
@@ -232,6 +233,7 @@ DISALLOWED_CODE_TOKENS = {
     "INVALID",
     "INVESTIGATOR",
     "LIMITED",
+    "LOGIN",
     "LIVESTREAM",
     "MODULE",
     "MODULES",
@@ -702,11 +704,26 @@ class JsonStateStore:
         self.dirty = True
         return result
 
-    def is_post_processed(self, post_id: str) -> bool:
+    def is_post_processed(
+        self,
+        post_id: str,
+        *,
+        extractor_version: int = ZZZ_SOURCE_POST_EXTRACTOR_VERSION,
+    ) -> bool:
         post_id = clean_env(post_id)
         if not post_id:
             return False
-        return post_id in self.state.setdefault("processed_posts", {})
+        processed_posts = self.state.setdefault("processed_posts", {})
+        entry = processed_posts.get(post_id)
+        if entry is None:
+            return False
+        if isinstance(entry, dict) and clean_env(str(entry.get("status", ""))) == "no_code":
+            try:
+                stored_version = int(entry.get("extractor_version", 0) or 0)
+            except (TypeError, ValueError):
+                stored_version = 0
+            return stored_version >= extractor_version
+        return True
 
     def mark_post_processed(
         self,
@@ -715,6 +732,7 @@ class JsonStateStore:
         status: str,
         codes: list[str] | None = None,
         url: str = "",
+        extractor_version: int = ZZZ_SOURCE_POST_EXTRACTOR_VERSION,
     ) -> None:
         post_id = clean_env(post_id)
         if not post_id:
@@ -729,6 +747,7 @@ class JsonStateStore:
             "status": status or "processed",
             "codes": normalized_codes,
             "url": clean_env(url),
+            "extractor_version": extractor_version,
             "updated_at": _isoformat(utc_now()),
         }
         while len(processed_posts) > self.max_processed_posts:
@@ -779,6 +798,33 @@ def _line_starts_with_code_listing(line_upper: str, code: str) -> bool:
         return False
     suffix = stripped[len(code) :].lstrip()
     return suffix.startswith(("-", ":", "|", "/", ")", "]", "」", '"'))
+
+
+def _line_has_code_trigger_before_token(line_upper: str, code: str) -> bool:
+    index = line_upper.find(code)
+    if index <= 0:
+        return False
+    prefix = line_upper[:index]
+    for marker in ("CODES", "CODE", "交換コード", "引換コード", "兑换码", "コード"):
+        marker_index = prefix.rfind(marker)
+        if marker_index < 0:
+            continue
+        tail = prefix[marker_index + len(marker) :]
+        if not re.sub(r"[\s:：=\-/,|#]+", "", tail):
+            return True
+        tail_tokens = [
+            token
+            for token in re.findall(r"[A-Z0-9]+", tail.upper())
+            if token not in {"AND", "OR"}
+        ]
+        if tail_tokens and all(
+            CODE_TOKEN_RE.fullmatch(token)
+            and token not in DISALLOWED_CODE_TOKENS
+            and sum(char.isalpha() for char in token) >= 4
+            for token in tail_tokens
+        ):
+            return True
+    return False
 
 
 def _has_reward_context(line_lower: str) -> bool:
@@ -868,6 +914,7 @@ def extract_candidate_codes(
             line_focuses_code = _line_focuses_code(line_upper, code)
             line_starts_with_code = _line_starts_with_code(line_upper, code)
             line_starts_listing = _line_starts_with_code_listing(line_upper, code)
+            line_trigger_precedes_code = _line_has_code_trigger_before_token(line_upper, code)
             from_redemption_url = code in redemption_url_codes
             line_is_single_token = " ".join(line_upper.split()) == code
             explicit_code_label = line_focuses_code and not line_is_single_token and line_has_trigger
@@ -885,6 +932,7 @@ def extract_candidate_codes(
                 if not (
                     from_redemption_url
                     or explicit_code_label
+                    or (line_has_trigger and line_trigger_precedes_code)
                     or (line_is_single_token and contextual_standalone_code)
                     or (line_starts_listing and reward_context)
                     or (code.startswith("ZZZ") and len(code) >= 5 and contextual_standalone_code)
@@ -1401,7 +1449,6 @@ class ZZZRedemptionMonitor:
             post_codes = extract_candidate_codes(
                 post.text,
                 assume_code_context=bool(post_id),
-                code_label_only=bool(post_id),
             )
             if post_id:
                 self.logger.info(
