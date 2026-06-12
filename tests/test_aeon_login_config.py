@@ -23,7 +23,7 @@ class AeonKeychainConfigTests(unittest.TestCase):
             )
 
     def test_load_aeon_keychain_credentials_reads_login_id_and_password(self) -> None:
-        def fake_run(args, capture_output, text, check):
+        def fake_run(args, capture_output, text, check, timeout):
             account = args[args.index("-a") + 1]
             value = {
                 AEON_LOGIN_ID_ACCOUNT: "aeon-user\n",
@@ -37,6 +37,14 @@ class AeonKeychainConfigTests(unittest.TestCase):
                     load_aeon_keychain_credentials(AEON_LOGIN_KEYCHAIN_SERVICE),
                     ("aeon-user", "aeon-pass"),
                 )
+
+    def test_load_aeon_keychain_credentials_returns_empty_on_timeout(self) -> None:
+        with patch("aeon_login_config.shutil.which", return_value="/usr/bin/security"):
+            with patch(
+                "aeon_login_config.subprocess.run",
+                side_effect=subprocess.TimeoutExpired(cmd=["security"], timeout=3),
+            ):
+                self.assertEqual(load_aeon_keychain_credentials(AEON_LOGIN_KEYCHAIN_SERVICE), ("", ""))
 
     def test_store_keychain_generic_password_interactively_uses_prompt_mode(self) -> None:
         with patch("aeon_login_config.shutil.which", return_value="/usr/bin/security"):

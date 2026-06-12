@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 import discord
 
+from external_command_limits import OSASCRIPT_TIMEOUT_SECONDS
 from features.common import resolve_referenced_message
 
 
@@ -313,5 +314,6 @@ end tell
             text=True,
             capture_output=True,
             check=True,
+            timeout=OSASCRIPT_TIMEOUT_SECONDS,
         )
         return str(completed.stdout or "").strip()

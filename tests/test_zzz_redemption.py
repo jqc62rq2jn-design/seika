@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -224,7 +225,7 @@ class ZZZKeychainTests(unittest.TestCase):
             )
 
     def test_load_hoyoverse_keychain_credentials_reads_email_and_password(self) -> None:
-        def fake_run(args, capture_output, text, check):
+        def fake_run(args, capture_output, text, check, timeout):
             account = args[args.index("-a") + 1]
             value = {
                 HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT: "mail@example.com\n",
@@ -238,6 +239,14 @@ class ZZZKeychainTests(unittest.TestCase):
                     load_hoyoverse_keychain_credentials(),
                     ("mail@example.com", "secret"),
                 )
+
+    def test_load_hoyoverse_keychain_credentials_returns_empty_on_timeout(self) -> None:
+        with patch("zzz_redemption.shutil.which", return_value="/usr/bin/security"):
+            with patch(
+                "zzz_redemption.subprocess.run",
+                side_effect=subprocess.TimeoutExpired(cmd=["security"], timeout=3),
+            ):
+                self.assertEqual(load_hoyoverse_keychain_credentials(), ("", ""))
 
     def test_monitor_config_uses_keychain_only_for_hoyoverse_credentials(self) -> None:
         env = {

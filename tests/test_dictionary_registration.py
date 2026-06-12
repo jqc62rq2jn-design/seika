@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import subprocess
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from dictionary_registration import (
     DictionaryRegistrationClient,
@@ -119,3 +121,10 @@ class DictionaryRegistrationRunnerTests(unittest.TestCase):
         result = client._register_entry_sync("てすと", "テスト")
 
         self.assertEqual(result.status, "unsupported")
+
+    def test_run_osascript_uses_timeout(self) -> None:
+        completed = subprocess.CompletedProcess(args=["osascript"], returncode=0, stdout="ok\n")
+        with patch("dictionary_registration.subprocess.run", return_value=completed) as run:
+            self.assertEqual(DictionaryRegistrationClient._run_osascript("return \"ok\""), "ok")
+
+        self.assertEqual(run.call_args.kwargs["timeout"], 10.0)

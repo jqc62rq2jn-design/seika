@@ -3,6 +3,8 @@ from __future__ import annotations
 import shutil
 import subprocess
 
+from external_command_limits import KEYCHAIN_READ_TIMEOUT_SECONDS
+
 AEON_LOGIN_KEYCHAIN_SERVICE = "seika-aeon-login"
 AEON_LOGIN_ID_ACCOUNT = "login_id"
 AEON_LOGIN_PASSWORD_ACCOUNT = "login_password"
@@ -31,8 +33,9 @@ def read_keychain_generic_password(*, service: str, account: str) -> str:
             capture_output=True,
             text=True,
             check=True,
+            timeout=KEYCHAIN_READ_TIMEOUT_SECONDS,
         )
-    except (subprocess.CalledProcessError, OSError):
+    except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):
         return ""
     return _clean_secret(completed.stdout)
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+import subprocess
 from unittest.mock import patch
 
 from x_feed_config import (
@@ -39,7 +40,7 @@ class XFeedConfigTests(unittest.TestCase):
         self.assertTrue(config.disable_browser_sandbox)
 
     def test_load_x_keychain_credentials_reads_username_password_and_email(self) -> None:
-        def fake_run(args, capture_output, text, check):
+        def fake_run(args, capture_output, text, check, timeout):
             account = args[args.index("-a") + 1]
             value = {
                 "login_username": "x-user\n",
@@ -54,6 +55,14 @@ class XFeedConfigTests(unittest.TestCase):
                     load_x_keychain_credentials(X_LOGIN_KEYCHAIN_SERVICE),
                     ("x-user", "x-pass", "x@example.com"),
                 )
+
+    def test_load_x_keychain_credentials_returns_empty_on_timeout(self) -> None:
+        with patch("x_feed_config.shutil.which", return_value="/usr/bin/security"):
+            with patch(
+                "x_feed_config.subprocess.run",
+                side_effect=subprocess.TimeoutExpired(cmd=["security"], timeout=3),
+            ):
+                self.assertEqual(load_x_keychain_credentials(X_LOGIN_KEYCHAIN_SERVICE), ("", "", ""))
 
     def test_monitor_config_falls_back_to_x_keychain_credentials(self) -> None:
         env = {
