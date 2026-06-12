@@ -21,6 +21,19 @@ class KeychainPasswordTests(unittest.TestCase):
                 "",
             )
 
+    def test_read_keychain_generic_password_returns_empty_on_timeout(self) -> None:
+        with patch(
+            "email_notifier.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(cmd=["security"], timeout=3),
+        ):
+            self.assertEqual(
+                read_keychain_generic_password(
+                    service="svc",
+                    account="acct",
+                ),
+                "",
+            )
+
     def test_read_keychain_generic_password_returns_stripped_password(self) -> None:
         completed = subprocess.CompletedProcess(
             args=["security"],

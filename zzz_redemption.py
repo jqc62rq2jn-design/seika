@@ -17,6 +17,7 @@ from typing import Any, Protocol
 from urllib.parse import quote
 from urllib.parse import unquote
 
+from external_command_limits import KEYCHAIN_READ_TIMEOUT_SECONDS
 from json_state_backup import load_json_dict_with_backup
 from x_feed_config import build_browser_args
 from x_feed_config import load_x_keychain_credentials
@@ -395,8 +396,9 @@ def read_keychain_generic_password(*, service: str, account: str) -> str:
             capture_output=True,
             text=True,
             check=False,
+            timeout=KEYCHAIN_READ_TIMEOUT_SECONDS,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return ""
     if result.returncode != 0:
         return ""

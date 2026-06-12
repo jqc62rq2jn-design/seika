@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from external_command_limits import OSASCRIPT_TIMEOUT_SECONDS
 from kintai_automation import choose_hhmm
 from kintai_automation import iter_shift_schedule_months
 from kintai_automation import load_shift_schedule
@@ -305,12 +306,16 @@ def sync_shift_month_to_calendar(
         )
 
     script = render_calendar_sync_applescript(events, target_month=resolved_month, calendar_name=calendar_name)
-    completed = subprocess.run(
-        ["osascript", "-e", script],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        completed = subprocess.run(
+            ["osascript", "-e", script],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=OSASCRIPT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ShiftCalendarSyncError("Calendar 連携がタイムアウトしました。") from exc
     if completed.returncode != 0:
         stderr = (completed.stderr or "").strip()
         raise ShiftCalendarSyncError(f"Calendar 連携に失敗しました: {stderr or completed.returncode}")

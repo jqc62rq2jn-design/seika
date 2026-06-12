@@ -1,0 +1,5 @@
+from __future__ import annotations
+
+
+KEYCHAIN_READ_TIMEOUT_SECONDS = 3.0
+OSASCRIPT_TIMEOUT_SECONDS = 10.0

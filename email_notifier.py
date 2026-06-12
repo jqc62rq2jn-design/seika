@@ -8,6 +8,7 @@ import subprocess
 from dataclasses import dataclass
 from email.message import EmailMessage
 
+from external_command_limits import KEYCHAIN_READ_TIMEOUT_SECONDS
 from kintai_automation import describe_kintai_screenshot
 from sensitive_masking import mask_sensitive_ids
 
@@ -54,8 +55,9 @@ def read_keychain_generic_password(*, service: str, account: str) -> str:
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
+            timeout=KEYCHAIN_READ_TIMEOUT_SECONDS,
         )
-    except (FileNotFoundError, subprocess.CalledProcessError):
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
         return ""
     return completed.stdout.strip()
 

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from external_command_limits import KEYCHAIN_READ_TIMEOUT_SECONDS
 from local_text_limits import LocalTextFileTooLargeError, read_local_text
 from x_feed_parsing import parse_accounts
 
@@ -72,8 +73,9 @@ def read_keychain_generic_password(*, service: str, account: str) -> str:
             capture_output=True,
             text=True,
             check=True,
+            timeout=KEYCHAIN_READ_TIMEOUT_SECONDS,
         )
-    except (subprocess.CalledProcessError, OSError):
+    except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):
         return ""
     return clean_env(completed.stdout)
 

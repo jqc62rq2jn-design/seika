@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -135,6 +136,28 @@ class ShiftCalendarSyncTests(unittest.TestCase):
         self.assertEqual(result.calendar_name, "カレンダー")
         self.assertEqual(result.deleted_count, 1)
         self.assertEqual(result.created_count, 2)
+
+    def test_sync_shift_month_to_calendar_raises_on_osascript_timeout(self) -> None:
+        schedule_path = self._write_temp_schedule(
+            {
+                "target_month": "2026-05",
+                "owner": "Shoto",
+                "shift_templates": {
+                    "H": {"label": "20:00-08:00", "start_time": "2000", "end_time": "3200"},
+                },
+                "entries": [{"date": "2026-05-01", "shift": "H"}],
+            }
+        )
+        with patch(
+            "shift_calendar_sync.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(cmd=["osascript"], timeout=10),
+        ):
+            with self.assertRaisesRegex(ShiftCalendarSyncError, "タイムアウト"):
+                sync_shift_month_to_calendar(
+                    schedule_path,
+                    target_month="2026-05",
+                    dry_run=False,
+                )
 
 
 if __name__ == "__main__":
