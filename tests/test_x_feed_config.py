@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from x_feed_config import (
@@ -70,6 +72,24 @@ class XFeedConfigTests(unittest.TestCase):
         self.assertEqual(config.login_username, "x-user")
         self.assertEqual(config.login_password, "x-pass")
         self.assertEqual(config.login_email, "x@example.com")
+
+    def test_monitor_config_ignores_oversized_target_users_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            account_path = Path(tmp_dir) / "accounts.txt"
+            account_path.write_text("x" * (64 * 1024 + 1), encoding="utf-8")
+            env = {
+                "TOKEN": "token",
+                "JOIN_TARGET_CHANNEL_ID": "123",
+                "X_TARGET_USERS": "openai",
+                "X_TARGET_USERS_FILE": str(account_path),
+            }
+
+            with patch.dict("os.environ", env, clear=True):
+                with patch("x_feed_config.load_dotenv", return_value=True):
+                    with patch("x_feed_config.load_x_keychain_credentials", return_value=("", "", "")):
+                        config = MonitorConfig.from_env()
+
+        self.assertEqual(config.target_accounts, ["openai"])
 
 
 if __name__ == "__main__":

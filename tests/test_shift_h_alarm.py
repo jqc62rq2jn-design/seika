@@ -166,6 +166,18 @@ class ShiftHAlarmTests(unittest.TestCase):
             kill_mock.assert_not_called()
             self.assertFalse(pid_path.exists())
 
+    def test_stop_alarm_process_cleans_up_oversized_pid_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            pid_path = Path(tmp_dir) / "alarm.pid"
+            pid_path.write_text("1" * 65, encoding="utf-8")
+
+            with patch("os.kill") as kill_mock:
+                stopped = stop_alarm_process(pid_path)
+
+            self.assertFalse(stopped)
+            kill_mock.assert_not_called()
+            self.assertFalse(pid_path.exists())
+
     def test_argument_parser_requires_command(self) -> None:
         parser = build_argument_parser()
         args = parser.parse_args(["run-once", "--dry-run"])

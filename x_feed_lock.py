@@ -6,6 +6,8 @@ from typing import Optional, TextIO
 
 import fcntl
 
+from local_text_limits import lock_holder_suffix
+
 
 class XFeedLockError(RuntimeError):
     pass
@@ -25,10 +27,8 @@ class XFeedMonitorLock:
         try:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            fh.seek(0)
-            holder = fh.read().strip()
+            holder_text = lock_holder_suffix(fh)
             fh.close()
-            holder_text = f" ({holder})" if holder else ""
             raise XFeedLockError(
                 f"x_feed is already running; lock={self.lock_path}{holder_text}"
             ) from exc
