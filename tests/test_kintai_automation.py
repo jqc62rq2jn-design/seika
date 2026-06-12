@@ -22,6 +22,7 @@ from kintai_automation import (
     is_shift_schedule_current_for_run_date,
     KintaiPreflightDecision,
     KintaiClosingDecision,
+    load_shift_schedule,
     normalize_shift_schedule,
     KintaiAutomationConfig,
     parse_basic_info_period_date_range,
@@ -385,6 +386,17 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
         }
         ok, reason = is_shift_schedule_current_for_run_date(schedule, run_date=dt.date(2026, 3, 1))
         self.assertTrue(ok, reason)
+
+    def test_load_shift_schedule_rejects_oversized_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            schedule_path = Path(tmp_dir) / "shift_schedule.json"
+            schedule_path.write_text('{"months": []}', encoding="utf-8")
+
+            with patch("kintai_automation.JSON_STATE_MAX_BYTES", 8):
+                loaded, reason = load_shift_schedule(str(schedule_path))
+
+        self.assertIsNone(loaded)
+        self.assertIn("シフトJSONが大きすぎます", reason)
 
     def test_select_shift_schedule_for_run_date_resolves_times(self) -> None:
         schedule = {

@@ -8,6 +8,7 @@ import fcntl
 import json
 import logging
 import shlex
+import shutil
 import tempfile
 import uuid
 from contextlib import contextmanager
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from sensitive_masking import mask_sensitive_ids
+from json_state_backup import JSON_STATE_MAX_BYTES
 
 VALID_SANDBOX_MODES = {"read-only", "workspace-write", "danger-full-access"}
 # Keep the handoff path dormant until we need it again for shorter/unstable Codex runtimes.
@@ -217,6 +219,26 @@ def _backup_corrupt_thread_state(path: Path, raw: str) -> Path:
     return backup_path
 
 
+def _backup_thread_state_file(path: Path) -> Path:
+    timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    backup_path = path.with_suffix(f"{path.suffix}.broken.{timestamp}")
+    counter = 1
+    while backup_path.exists():
+        backup_path = path.with_suffix(f"{path.suffix}.broken.{timestamp}.{counter}")
+        counter += 1
+    try:
+        with path.open("rb") as source, backup_path.open("wb") as destination:
+            shutil.copyfileobj(source, destination, length=1024 * 1024)
+    except OSError:
+        backup_path.write_text("", encoding="utf-8")
+    logging.warning(
+        "[codex] oversized thread state moved path=%s backup=%s",
+        path,
+        backup_path,
+    )
+    return backup_path
+
+
 @contextmanager
 def _locked_thread_state_file(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -243,6 +265,12 @@ def _save_thread_state(state_file, state: dict[str, str]) -> None:
 
 
 def _load_thread_state_from_file(path: Path, state_file) -> dict[str, str]:
+    state_file.seek(0, 2)
+    if state_file.tell() > JSON_STATE_MAX_BYTES:
+        _backup_thread_state_file(path)
+        _save_thread_state(state_file, {})
+        return {}
+    state_file.seek(0)
     raw = state_file.read()
     state, corrupted = _parse_thread_state_text(raw)
     if not corrupted:

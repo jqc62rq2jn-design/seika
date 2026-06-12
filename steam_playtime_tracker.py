@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from http_response_limits import ResponseTooLargeError, read_limited_response
+from json_state_backup import JSON_STATE_MAX_BYTES, JsonStateFileTooLargeError, read_json_state_text
 
 try:
     from zoneinfo import ZoneInfo
@@ -31,6 +32,22 @@ MONTH_LENGTH_DAYS = 30.4375
 
 class SteamPlaytimeTrackerError(RuntimeError):
     pass
+
+
+def _read_json_file(path: Path, *, label: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(read_json_state_text(path, max_bytes=JSON_STATE_MAX_BYTES))
+    except FileNotFoundError as exc:
+        raise SteamPlaytimeTrackerError(f"{label} が見つかりません: {path}") from exc
+    except JsonStateFileTooLargeError as exc:
+        raise SteamPlaytimeTrackerError(f"{label} が大きすぎます: {path}") from exc
+    except UnicodeDecodeError as exc:
+        raise SteamPlaytimeTrackerError(f"{label} をUTF-8として読めません: {path}") from exc
+    except json.JSONDecodeError as exc:
+        raise SteamPlaytimeTrackerError(f"{label} のJSON形式が不正です: {path}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise SteamPlaytimeTrackerError(f"{label} が辞書ではありません: {path}")
+    return payload
 
 
 @dataclass(frozen=True)
@@ -493,11 +510,7 @@ def write_daemon_config(
 
 
 def load_daemon_config(path: Path) -> SteamPlaytimeDaemonConfig:
-    if not path.exists():
-        raise SteamPlaytimeTrackerError(f"daemon_config が見つかりません: {path}")
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict):
-        raise SteamPlaytimeTrackerError("daemon_config が辞書ではありません。")
+    payload = _read_json_file(path, label="daemon_config")
     return SteamPlaytimeDaemonConfig.from_json_dict(payload)
 
 
@@ -506,9 +519,7 @@ def load_snapshots(snapshots_dir: Path) -> list[PlaytimeSnapshot]:
         return []
     snapshots: list[PlaytimeSnapshot] = []
     for path in sorted(snapshots_dir.glob("*.json")):
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict):
-            raise SteamPlaytimeTrackerError(f"snapshot が辞書ではありません: {path}")
+        payload = _read_json_file(path, label="snapshot")
         snapshots.append(PlaytimeSnapshot.from_json_dict(payload))
     return snapshots
 
@@ -633,7 +644,7 @@ def run_collection(
         summary_payload: dict[str, Any] | None = None
         summary_path = reports["summary_json"]
         if summary_path.exists():
-            summary_payload = json.loads(summary_path.read_text(encoding="utf-8"))
+            summary_payload = _read_json_file(summary_path, label="summary")
         results.append(
             {
                 "steam_id": snapshot.steam_id,

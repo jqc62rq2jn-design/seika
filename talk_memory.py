@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
-from json_state_backup import backup_corrupt_json_file
+from json_state_backup import JsonStateFileTooLargeError, backup_corrupt_json_file, read_json_state_text
 
 
 _TOKEN_RE = re.compile(r"[0-9A-Za-zぁ-んァ-ヶー一-龠]{2,}")
@@ -395,11 +395,15 @@ class TalkMemoryStore:
 
     def _load_payload(self) -> dict[str, Any]:
         try:
-            raw = self.path.read_text(encoding="utf-8")
+            raw = read_json_state_text(self.path)
         except FileNotFoundError:
             return self._default_payload()
         except OSError:
             self.logger.exception("[talk_memory] failed to read path=%s", self.path)
+            return self._default_payload()
+        except (UnicodeDecodeError, JsonStateFileTooLargeError):
+            backup_corrupt_json_file(self.path)
+            self.logger.warning("[talk_memory] unreadable json moved path=%s", self.path)
             return self._default_payload()
         try:
             loaded = json.loads(raw)

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from json_state_backup import backup_corrupt_json_file
+from json_state_backup import JsonStateFileTooLargeError, backup_corrupt_json_file, read_json_state_text
 from sensitive_masking import mask_sensitive_ids
 
 
@@ -80,8 +80,13 @@ class SeikaRuntimeStore:
 
     def _load_payload(self) -> dict[str, Any]:
         try:
-            raw = self.path.read_text(encoding="utf-8")
+            raw = read_json_state_text(self.path)
         except FileNotFoundError:
+            return self._default_payload()
+        except OSError:
+            return self._default_payload()
+        except (UnicodeDecodeError, JsonStateFileTooLargeError):
+            self._backup_corrupt_file()
             return self._default_payload()
         try:
             loaded = json.loads(raw)

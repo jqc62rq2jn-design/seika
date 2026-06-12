@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from json_state_backup import JSON_STATE_MAX_BYTES, JsonStateFileTooLargeError, read_json_state_text
 from shift_alarm_targets import AnyShiftDateCheckResult
 from shift_alarm_targets import DEFAULT_SHIFT_CODE
 from shift_alarm_targets import ShiftAlarmTargetError
@@ -90,9 +91,13 @@ def write_config(path: Path, config: ShiftHAlarmConfig) -> None:
 
 def load_config(path: Path) -> ShiftHAlarmConfig:
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(read_json_state_text(path, max_bytes=JSON_STATE_MAX_BYTES))
     except FileNotFoundError as exc:
         raise ShiftHAlarmError(f"shift_h_alarm config が見つかりません: {path}") from exc
+    except JsonStateFileTooLargeError as exc:
+        raise ShiftHAlarmError(f"shift_h_alarm config が大きすぎます: {path}") from exc
+    except UnicodeDecodeError as exc:
+        raise ShiftHAlarmError(f"shift_h_alarm config をUTF-8として読めません: {path}") from exc
     except json.JSONDecodeError as exc:
         raise ShiftHAlarmError(f"shift_h_alarm config の形式が不正です: {exc}") from exc
     if not isinstance(raw, dict):

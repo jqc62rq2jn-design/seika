@@ -188,6 +188,23 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(backups[0].read_text(encoding="utf-8"), "{broken")
             self.assertEqual(json.loads(thread_state_path.read_text(encoding="utf-8")), {})
 
+    def test_read_saved_thread_id_backs_up_oversized_thread_state_without_full_parse(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+            thread_state_path.write_text("x" * 16, encoding="utf-8")
+
+            with patch("codex_exec.JSON_STATE_MAX_BYTES", 8):
+                saved = read_saved_thread_id(
+                    thread_state_path=str(thread_state_path),
+                    thread_key="channel:123",
+                )
+
+            self.assertEqual(saved, "")
+            backups = sorted(Path(tmp_dir).glob("threads.json.broken.*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), "x" * 16)
+            self.assertEqual(json.loads(thread_state_path.read_text(encoding="utf-8")), {})
+
     async def test_run_codex_exec_preserves_corrupt_thread_state_in_backup_before_rewrite(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             thread_state_path = Path(tmp_dir) / "threads.json"
