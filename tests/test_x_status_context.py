@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
-from x_status_context import _MAX_X_STATUS_MEDIA_BYTES, extract_x_status_urls, prepare_x_status_context
+from x_status_context import (
+    _MAX_X_STATUS_MEDIA_BYTES,
+    _MAX_X_STATUS_PAYLOAD_BYTES,
+    _sync_fetch_status_payload,
+    extract_x_status_urls,
+    prepare_x_status_context,
+)
 
 
 def _status_payload(
@@ -77,6 +84,56 @@ class ExtractXStatusUrlsTests(unittest.TestCase):
                 "https://fixupx.com/other/status/456",
             ),
         )
+
+
+class _FakeStatusPayloadResponse:
+    def __init__(self, *, body: bytes, content_length: int | None = None) -> None:
+        self._body = body
+        self._content_length = content_length
+        self.headers = self
+        self.read_called = False
+        self.read_size: int | None = None
+
+    def __enter__(self) -> "_FakeStatusPayloadResponse":
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def get(self, name: str, default: object = None) -> object:
+        if name.lower() == "content-length" and self._content_length is not None:
+            return str(self._content_length)
+        return default
+
+    def read(self, size: int = -1) -> bytes:
+        self.read_called = True
+        self.read_size = size
+        return self._body
+
+
+class SyncFetchStatusPayloadTests(unittest.TestCase):
+    def test_declared_oversized_status_payload_is_rejected_before_read(self) -> None:
+        response = _FakeStatusPayloadResponse(
+            body=b'{"tweet": {}}',
+            content_length=_MAX_X_STATUS_PAYLOAD_BYTES + 1,
+        )
+
+        with patch("x_status_context.request.urlopen", return_value=response):
+            with self.assertRaisesRegex(RuntimeError, "too large"):
+                _sync_fetch_status_payload("123")
+
+        self.assertFalse(response.read_called)
+
+    def test_status_payload_uses_bounded_read(self) -> None:
+        response = _FakeStatusPayloadResponse(
+            body=json.dumps(_status_payload(status_id="123", text="本文")).encode("utf-8"),
+        )
+
+        with patch("x_status_context.request.urlopen", return_value=response):
+            payload = _sync_fetch_status_payload("123")
+
+        self.assertEqual(payload["tweet"]["id"], "123")
+        self.assertEqual(response.read_size, _MAX_X_STATUS_PAYLOAD_BYTES + 1)
 
 
 class PrepareXStatusContextTests(unittest.IsolatedAsyncioTestCase):

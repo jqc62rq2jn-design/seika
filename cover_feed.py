@@ -16,8 +16,9 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from json_state_backup import load_json_dict_with_backup
 from feed_sync import split_startup_sync_items
+from http_response_limits import read_limited_response
+from json_state_backup import load_json_dict_with_backup
 
 try:
     import discord
@@ -400,7 +401,7 @@ class CoverClient:
             req = Request(url, headers=headers)
             try:
                 with urlopen(req, timeout=self.timeout_seconds) as resp:
-                    payload = resp.read()
+                    payload = read_limited_response(resp, label="cover feed response")
             except HTTPError as exc:
                 raise RuntimeError(f"HTTP {exc.code} {exc.reason}: {url}") from exc
             except URLError as exc:

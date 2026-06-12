@@ -18,8 +18,9 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from json_state_backup import load_json_dict_with_backup
 from feed_sync import split_startup_sync_items
+from http_response_limits import ResponseTooLargeError, read_limited_response
+from json_state_backup import load_json_dict_with_backup
 
 try:
     import discord
@@ -353,10 +354,16 @@ class WhiteHouseClient:
                 req = Request(url, headers=headers)
                 try:
                     with urlopen(req, timeout=self.timeout_seconds) as resp:
-                        payload = resp.read()
+                        payload = read_limited_response(resp, label="white house feed response")
                     return payload.decode("utf-8", errors="replace")
                 except HTTPError as exc:
-                    body = exc.read().decode("utf-8", errors="replace")
+                    try:
+                        body = read_limited_response(exc, label="white house error response").decode(
+                            "utf-8",
+                            errors="replace",
+                        )
+                    except ResponseTooLargeError:
+                        body = ""
                     # White House occasionally serves a short anti-bot cooldown page.
                     if exc.code == 403 and is_challenge_response(body) and attempt == 0:
                         time.sleep(self.challenge_cooldown_seconds)

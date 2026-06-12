@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import json
 import logging
 import re
 import time
@@ -13,6 +12,7 @@ from urllib import parse, request
 import discord
 
 from features.common import resolve_referenced_message
+from http_response_limits import read_limited_json_response
 
 
 TMDB_API_BASE_URL = "https://api.themoviedb.org/3"
@@ -368,7 +368,7 @@ class TmdbAvailabilityClient:
             },
         )
         with request.urlopen(req, timeout=self.timeout_seconds) as response:
-            payload = json.load(response)
+            payload = read_limited_json_response(response, label="TMDb api response")
         if not isinstance(payload, dict):
             raise RuntimeError("TMDb payload is not an object")
         return payload
