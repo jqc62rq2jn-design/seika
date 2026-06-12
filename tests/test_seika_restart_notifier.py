@@ -62,6 +62,13 @@ class SeikaRestartNotifierTests(unittest.IsolatedAsyncioTestCase):
             style = load_restart_style(style_path)
             self.assertEqual(style.sentence_suffix, "にゃん")
 
+    def test_load_restart_style_ignores_oversized_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            style_path = Path(tmpdir) / "AGENTS.md"
+            style_path.write_text(("x" * 70000) + "文末は原則「にゃん」で統一する。", encoding="utf-8")
+            style = load_restart_style(style_path)
+            self.assertEqual(style.sentence_suffix, "")
+
     def test_build_restart_final_report_uses_suffix(self) -> None:
         class _Style:
             sentence_suffix = "にゃん"
