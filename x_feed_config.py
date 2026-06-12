@@ -9,6 +9,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from local_text_limits import LocalTextFileTooLargeError, read_local_text
 from x_feed_parsing import parse_accounts
 
 DISCORD_MESSAGE_MAX_LENGTH = 2000
@@ -155,7 +156,12 @@ class MonitorConfig:
         if account_file:
             account_path = Path(account_file)
             if account_path.exists():
-                file_accounts = parse_accounts(account_path.read_text(encoding="utf-8"))
+                try:
+                    account_file_text = read_local_text(account_path)
+                except (OSError, UnicodeDecodeError, LocalTextFileTooLargeError):
+                    logging.warning("X_TARGET_USERS_FILE を読めないため環境変数の対象アカウントを使用します。")
+                    account_file_text = ""
+                file_accounts = parse_accounts(account_file_text)
                 if file_accounts:
                     target_accounts = file_accounts
 

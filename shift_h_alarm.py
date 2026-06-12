@@ -16,6 +16,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from json_state_backup import JSON_STATE_MAX_BYTES, JsonStateFileTooLargeError, read_json_state_text
+from local_text_limits import PID_TEXT_MAX_BYTES, LocalTextFileTooLargeError, read_local_text
 from shift_alarm_targets import AnyShiftDateCheckResult
 from shift_alarm_targets import DEFAULT_SHIFT_CODE
 from shift_alarm_targets import ShiftAlarmTargetError
@@ -341,10 +342,19 @@ def _cleanup_pid(pid_path: Path) -> None:
         return
 
 
-def stop_alarm_process(pid_path: Path) -> bool:
+def _read_pid_text(pid_path: Path) -> str | None:
     try:
-        pid_text = pid_path.read_text(encoding="utf-8").strip()
+        return read_local_text(pid_path, max_bytes=PID_TEXT_MAX_BYTES).strip()
     except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError, LocalTextFileTooLargeError):
+        _cleanup_pid(pid_path)
+        return ""
+
+
+def stop_alarm_process(pid_path: Path) -> bool:
+    pid_text = _read_pid_text(pid_path)
+    if pid_text is None:
         return False
     if not pid_text.isdigit():
         _cleanup_pid(pid_path)
@@ -361,7 +371,7 @@ def run_alarm_loop(config: ShiftHAlarmConfig) -> int:
     pid_path = Path(config.pid_path)
     if pid_path.exists():
         try:
-            existing_pid = int(pid_path.read_text(encoding="utf-8").strip())
+            existing_pid = int(_read_pid_text(pid_path) or "")
         except ValueError:
             existing_pid = 0
         if existing_pid and _is_alarm_process(existing_pid):

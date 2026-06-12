@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 
 from http_response_limits import ResponseTooLargeError, read_limited_response
 from json_state_backup import JSON_STATE_MAX_BYTES, JsonStateFileTooLargeError, read_json_state_text
+from local_text_limits import LOCAL_TEXT_MAX_BYTES, LocalTextFileTooLargeError, read_local_text
 
 try:
     from zoneinfo import ZoneInfo
@@ -250,7 +251,11 @@ def build_get_owned_games_url(
 def load_dotenv_value(dotenv_path: Path, key: str) -> str:
     if not dotenv_path.exists():
         return ""
-    for raw_line in dotenv_path.read_text(encoding="utf-8").splitlines():
+    try:
+        dotenv_text = read_local_text(dotenv_path, max_bytes=LOCAL_TEXT_MAX_BYTES)
+    except (OSError, UnicodeDecodeError, LocalTextFileTooLargeError):
+        return ""
+    for raw_line in dotenv_text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue

@@ -293,6 +293,14 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
             self.assertEqual(load_dotenv_value(dotenv_path, "STEAM_WEB_API_KEY"), "secret-key")
             self.assertEqual(load_dotenv_value(dotenv_path, "MISSING"), "")
 
+    def test_load_dotenv_value_returns_empty_for_oversized_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            dotenv_path = Path(tmp_dir) / ".env"
+            dotenv_path.write_text("STEAM_WEB_API_KEY=secret-key\n", encoding="utf-8")
+
+            with patch("steam_playtime_tracker.LOCAL_TEXT_MAX_BYTES", 8):
+                self.assertEqual(load_dotenv_value(dotenv_path, "STEAM_WEB_API_KEY"), "")
+
     def test_write_and_load_daemon_config(self) -> None:
         config = SteamPlaytimeDaemonConfig(
             steam_ids=["76561198000000000"],
