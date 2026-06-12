@@ -45,6 +45,12 @@ class SeikaStatusTests(unittest.TestCase):
             lock_path.write_text(f"pid={os.getpid()}\n", encoding="utf-8")
             self.assertEqual(detect_x_feed_lock_state(lock_path), f"held(pid={os.getpid()})")
 
+    def test_detect_x_feed_lock_state_bounds_lock_file_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lock_path = Path(tmp_dir) / ".x_feed.lock"
+            lock_path.write_text("x" * 1024, encoding="utf-8")
+            self.assertEqual(detect_x_feed_lock_state(lock_path), "exists(too_large)")
+
     def test_detect_pixiv_feed_lock_state_reports_absent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             lock_path = Path(tmp_dir) / ".pixiv_feed.lock"

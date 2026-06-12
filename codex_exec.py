@@ -78,15 +78,19 @@ def _normalize_reply(text: str) -> str:
     return body
 
 
-def _read_text(path: Path) -> str:
+def _read_tail(path: Path, max_chars: int = 1200) -> str:
+    if max_chars < 1:
+        raise ValueError("max_chars must be positive")
+    max_bytes = max_chars * 4
     try:
-        return path.read_text(encoding="utf-8", errors="replace")
+        with path.open("rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - max_bytes))
+            payload = handle.read(max_bytes)
     except OSError:
         return ""
-
-
-def _read_tail(path: Path, max_chars: int = 1200) -> str:
-    text = _read_text(path)
+    text = payload.decode("utf-8", errors="replace")
     if len(text) <= max_chars:
         return text
     return text[-max_chars:]

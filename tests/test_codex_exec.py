@@ -11,6 +11,7 @@ from codex_exec import (
     _build_exec_command,
     _build_resume_command,
     _normalize_reply,
+    _read_tail,
     read_saved_thread_id,
     reset_saved_thread_id,
     run_codex_exec,
@@ -21,6 +22,13 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
     def test_normalize_reply_returns_fallback_for_empty_text(self) -> None:
         text = _normalize_reply("  ")
         self.assertEqual(text, "Codexからの最終メッセージが空でした。")
+
+    def test_read_tail_returns_only_bounded_file_suffix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "stderr.log"
+            path.write_text(("x" * 10000) + "END", encoding="utf-8")
+
+            self.assertEqual(_read_tail(path, max_chars=6), "xxxEND")
 
     def test_build_exec_command_includes_model(self) -> None:
         config = CodexExecConfig(
