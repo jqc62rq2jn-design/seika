@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from external_command_limits import OSASCRIPT_TIMEOUT_SECONDS
 from json_state_backup import JSON_STATE_MAX_BYTES, JsonStateFileTooLargeError, read_json_state_text
 from local_text_limits import PID_TEXT_MAX_BYTES, LocalTextFileTooLargeError, read_local_text
 from shift_alarm_targets import AnyShiftDateCheckResult
@@ -175,16 +176,20 @@ def resolve_shift_status_for_alarm(
 
 
 def _display_notification(title: str, body: str) -> None:
-    subprocess.run(
-        [
-            "/usr/bin/osascript",
-            "-e",
-            f'display notification {json.dumps(body, ensure_ascii=False)} with title {json.dumps(title, ensure_ascii=False)}',
-        ],
-        check=False,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    try:
+        subprocess.run(
+            [
+                "/usr/bin/osascript",
+                "-e",
+                f'display notification {json.dumps(body, ensure_ascii=False)} with title {json.dumps(title, ensure_ascii=False)}',
+            ],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=OSASCRIPT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return
 
 
 def _start_stop_dialog(*, title: str, message: str, button: str) -> subprocess.Popen[bytes] | None:
@@ -248,34 +253,46 @@ def parse_volume_settings(output: str) -> VolumeSettings | None:
 
 
 def get_volume_settings() -> VolumeSettings | None:
-    result = subprocess.run(
-        ["/usr/bin/osascript", "-e", "get volume settings"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        result = subprocess.run(
+            ["/usr/bin/osascript", "-e", "get volume settings"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=OSASCRIPT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     if result.returncode != 0:
         return None
     return parse_volume_settings(result.stdout.strip())
 
 
 def set_output_volume(volume: int) -> None:
-    subprocess.run(
-        ["/usr/bin/osascript", "-e", f"set volume output volume {int(volume)}"],
-        check=False,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    try:
+        subprocess.run(
+            ["/usr/bin/osascript", "-e", f"set volume output volume {int(volume)}"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=OSASCRIPT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return
 
 
 def set_output_muted(muted: bool) -> None:
     command = "set volume with output muted" if muted else "set volume without output muted"
-    subprocess.run(
-        ["/usr/bin/osascript", "-e", command],
-        check=False,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    try:
+        subprocess.run(
+            ["/usr/bin/osascript", "-e", command],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=OSASCRIPT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return
 
 
 def apply_alarm_volume(config: ShiftHAlarmConfig) -> VolumeSettings | None:
@@ -309,12 +326,16 @@ def _alarm_process_script_path() -> str:
 
 
 def _get_process_command(pid: int) -> str | None:
-    result = subprocess.run(
-        ["/bin/ps", "-o", "command=", "-p", str(pid)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        result = subprocess.run(
+            ["/bin/ps", "-o", "command=", "-p", str(pid)],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=OSASCRIPT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     if result.returncode != 0:
         return None
     command = result.stdout.strip()
