@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from json_state_backup import backup_corrupt_json_file
+from json_state_backup import JsonStateFileTooLargeError, backup_corrupt_json_file, read_json_state_text
 
 
 @dataclass(frozen=True)
@@ -207,12 +207,20 @@ class YearProgressService:
 
     def _load_state(self) -> tuple[dict[str, Any], bool]:
         try:
-            raw = self.state_path.read_text(encoding="utf-8")
+            raw = read_json_state_text(self.state_path)
         except FileNotFoundError:
             return {}, False
         except OSError:
             self.logger.exception("[year_progress] failed to read state path=%s", self.state_path)
             return {}, False
+        except (UnicodeDecodeError, JsonStateFileTooLargeError):
+            backup = backup_corrupt_json_file(self.state_path)
+            self.logger.warning(
+                "[year_progress] unreadable state moved path=%s backup=%s",
+                self.state_path,
+                backup,
+            )
+            return {}, True
 
         try:
             data = json.loads(raw)

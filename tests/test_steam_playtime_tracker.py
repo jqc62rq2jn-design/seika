@@ -19,6 +19,7 @@ from steam_playtime_tracker import (
     build_get_owned_games_url,
     default_daemon_config_path,
     load_daemon_config,
+    load_snapshots,
     load_dotenv_value,
     main,
     next_scheduled_run_after,
@@ -307,6 +308,25 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
             write_daemon_config(path=config_path, config=config)
             loaded = load_daemon_config(config_path)
         self.assertEqual(loaded, config)
+
+    def test_load_daemon_config_rejects_oversized_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_path = Path(tmp_dir) / "daemon_config.json"
+            config_path.write_text('{"steam_ids": []}', encoding="utf-8")
+
+            with patch("steam_playtime_tracker.JSON_STATE_MAX_BYTES", 8):
+                with self.assertRaisesRegex(SteamPlaytimeTrackerError, "daemon_config が大きすぎます"):
+                    load_daemon_config(config_path)
+
+    def test_load_snapshots_rejects_oversized_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            snapshots_dir = Path(tmp_dir)
+            snapshot_path = snapshots_dir / "snapshot.json"
+            snapshot_path.write_text('{"steam_id": "76561198000000000"}', encoding="utf-8")
+
+            with patch("steam_playtime_tracker.JSON_STATE_MAX_BYTES", 8):
+                with self.assertRaisesRegex(SteamPlaytimeTrackerError, "snapshot が大きすぎます"):
+                    load_snapshots(snapshots_dir)
 
     def test_default_daemon_config_path(self) -> None:
         repo_root = Path("/tmp/example")

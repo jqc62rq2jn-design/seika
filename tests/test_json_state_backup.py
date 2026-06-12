@@ -6,7 +6,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from json_state_backup import backup_corrupt_json_file, load_json_dict_with_backup
+from json_state_backup import (
+    JsonStateFileTooLargeError,
+    backup_corrupt_json_file,
+    load_json_dict_with_backup,
+    read_json_state_text,
+)
 
 
 class _FrozenDateTime(dt.datetime):
@@ -71,3 +76,48 @@ class JsonStateBackupTests(unittest.TestCase):
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_text(encoding="utf-8"), "[]")
             self.assertIn("state ファイルのJSONルートが不正なため", "\n".join(logs.output))
+
+    def test_read_json_state_text_rejects_oversized_file_without_loading_all(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "state.json"
+            path.write_text("12345", encoding="utf-8")
+
+            with self.assertRaises(JsonStateFileTooLargeError):
+                read_json_state_text(path, max_bytes=4)
+
+    def test_load_json_dict_with_backup_moves_oversized_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "state.json"
+            path.write_text('{"ok": true}', encoding="utf-8")
+
+            with self.assertLogs(level="WARNING") as logs:
+                loaded = load_json_dict_with_backup(
+                    path,
+                    default_factory=lambda: {"fallback": True},
+                    max_bytes=4,
+                )
+
+            self.assertEqual(loaded, {"fallback": True})
+            self.assertFalse(path.exists())
+            backups = list(Path(tmp_dir).glob("state.json.broken.*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), '{"ok": true}')
+            self.assertIn("state ファイルが大きすぎるため", "\n".join(logs.output))
+
+    def test_load_json_dict_with_backup_moves_non_utf8_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "state.json"
+            path.write_bytes(b"\xff\xfe")
+
+            with self.assertLogs(level="WARNING") as logs:
+                loaded = load_json_dict_with_backup(
+                    path,
+                    default_factory=lambda: {"fallback": True},
+                )
+
+            self.assertEqual(loaded, {"fallback": True})
+            self.assertFalse(path.exists())
+            backups = list(Path(tmp_dir).glob("state.json.broken.*"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_bytes(), b"\xff\xfe")
+            self.assertIn("state ファイルをUTF-8として読めないため", "\n".join(logs.output))

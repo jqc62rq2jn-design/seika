@@ -11,6 +11,8 @@ from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
+from json_state_backup import JSON_STATE_MAX_BYTES, JsonStateFileTooLargeError, read_json_state_text
+
 
 _ALLOWED_DIALOG_MESSAGES = {
     "休憩時間が0分、もしくは未入力となっていますが、よろしいでしょうか？",
@@ -491,9 +493,13 @@ def load_shift_schedule(path: str) -> tuple[dict[str, Any] | None, str]:
     if not schedule_path:
         return None, ""
     try:
-        raw = Path(schedule_path).read_text(encoding="utf-8")
+        raw = read_json_state_text(Path(schedule_path), max_bytes=JSON_STATE_MAX_BYTES)
     except FileNotFoundError:
         return None, f"シフトJSONが見つかりません: {schedule_path}"
+    except JsonStateFileTooLargeError:
+        return None, f"シフトJSONが大きすぎます: {schedule_path}"
+    except UnicodeDecodeError:
+        return None, f"シフトJSONをUTF-8として読めません: {schedule_path}"
     except OSError as exc:
         return None, f"シフトJSONの読み込みに失敗しました: {exc}"
 

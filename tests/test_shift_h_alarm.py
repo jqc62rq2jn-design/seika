@@ -74,6 +74,15 @@ class ShiftHAlarmTests(unittest.TestCase):
             loaded = load_config(config_path)
             self.assertEqual(loaded, config)
 
+    def test_load_config_rejects_oversized_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_path = Path(tmp_dir) / "config.json"
+            config_path.write_text('{"schedule_path": "/tmp/shift_schedule.json"}', encoding="utf-8")
+
+            with patch("shift_h_alarm.JSON_STATE_MAX_BYTES", 8):
+                with self.assertRaisesRegex(ShiftHAlarmError, "config が大きすぎます"):
+                    load_config(config_path)
+
     def test_should_trigger_today_rings_for_any_shift(self) -> None:
         schedule_path = self._write_temp_schedule(
             {

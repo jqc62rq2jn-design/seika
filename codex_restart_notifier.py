@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from json_state_backup import backup_corrupt_json_file
+from json_state_backup import JsonStateFileTooLargeError, backup_corrupt_json_file, read_json_state_text
 
 
 class CodexRestartNotifier:
@@ -150,10 +150,13 @@ class CodexRestartNotifier:
     async def _load(self) -> dict[str, dict[str, Any]]:
         def _read() -> dict[str, dict[str, Any]]:
             try:
-                raw = self._path.read_text(encoding="utf-8").strip()
+                raw = read_json_state_text(self._path).strip()
             except FileNotFoundError:
                 return {}
             except OSError:
+                return {}
+            except (UnicodeDecodeError, JsonStateFileTooLargeError):
+                self._recover_invalid_notice_file(reason="unreadable notice moved")
                 return {}
             if not raw:
                 return {}

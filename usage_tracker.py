@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from dataclasses import dataclass
 
-from json_state_backup import backup_corrupt_json_file
+from json_state_backup import JsonStateFileTooLargeError, backup_corrupt_json_file, read_json_state_text
 
 
 def utc_now() -> dt.datetime:
@@ -36,13 +36,13 @@ class UsageTracker:
 
     def _load(self) -> dict[str, Any]:
         try:
-            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+            loaded = json.loads(read_json_state_text(self.path))
             if isinstance(loaded, dict):
                 return loaded
             self._backup_corrupt_file()
         except FileNotFoundError:
             pass
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError, JsonStateFileTooLargeError):
             self._backup_corrupt_file()
         return {}
 

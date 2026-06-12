@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping
 from zoneinfo import ZoneInfo
 
-from json_state_backup import backup_corrupt_json_file
+from json_state_backup import JsonStateFileTooLargeError, backup_corrupt_json_file, read_json_state_text
 from kintai_automation import (
     KintaiAutomationConfig,
     KintaiRunResult,
@@ -512,11 +512,15 @@ class KintaiAutoRunService:
         default_factory: Callable[[], dict[str, Any]],
     ) -> dict[str, Any]:
         try:
-            raw = path.read_text(encoding="utf-8")
+            raw = read_json_state_text(path)
         except FileNotFoundError:
             return default_factory()
         except OSError:
             self.logger.exception("[kintai_auto_run] failed to read path=%s", path)
+            return default_factory()
+        except (UnicodeDecodeError, JsonStateFileTooLargeError):
+            backup_corrupt_json_file(path)
+            self.logger.warning("[kintai_auto_run] unreadable json moved path=%s", path)
             return default_factory()
         try:
             loaded = json.loads(raw)
