@@ -24,6 +24,9 @@ _STATUS_HOSTS = {"x.com", "twitter.com", "fxtwitter.com", "fixupx.com"}
 _MAX_X_STATUS_CONTEXTS = 2
 _MAX_X_STATUS_IMAGES = 4
 _MAX_STATUS_TEXT_CHARS = 1200
+_MAX_X_STATUS_MEDIA_BYTES = 15 * 1024 * 1024
+_MEDIA_HOST_SUFFIX = ".twimg.com"
+_MEDIA_HOSTS = {"pbs.twimg.com", "video.twimg.com"}
 
 
 @dataclass(frozen=True)
@@ -146,6 +149,35 @@ def _guess_suffix(*, url: str, mime_type: str) -> str:
     return ".jpg"
 
 
+def _is_allowed_media_url(url: str) -> bool:
+    parsed = parse.urlparse(url)
+    if parsed.scheme != "https":
+        return False
+    host = _normalize_host(parsed.hostname or "")
+    return host in _MEDIA_HOSTS or host.endswith(_MEDIA_HOST_SUFFIX)
+
+
+def _content_length(headers: Any) -> int:
+    getter = getattr(headers, "get", None)
+    if not callable(getter):
+        return 0
+    try:
+        return int(getter("Content-Length") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _validate_media_payload(payload: Any, mime_type: str) -> tuple[bytes, str]:
+    if not isinstance(payload, (bytes, bytearray)) or not payload:
+        raise RuntimeError("downloaded payload is empty")
+    if len(payload) > _MAX_X_STATUS_MEDIA_BYTES:
+        raise RuntimeError("downloaded payload is too large")
+    normalized_mime = (mime_type or "").split(";", 1)[0].strip().lower()
+    if normalized_mime and not normalized_mime.startswith("image/"):
+        raise RuntimeError("downloaded payload is not an image")
+    return bytes(payload), str(mime_type or "")
+
+
 def _sync_fetch_status_payload(status_id: str) -> dict[str, Any]:
     req = request.Request(
         f"https://api.fxtwitter.com/status/{status_id}",
@@ -159,20 +191,23 @@ def _sync_fetch_status_payload(status_id: str) -> dict[str, Any]:
 
 
 def _sync_download_binary(url: str) -> tuple[bytes, str]:
+    if not _is_allowed_media_url(url):
+        raise RuntimeError("media url is not allowed")
+
     req = request.Request(
         url,
         headers={"User-Agent": "seika-x-status-context/1.0"},
     )
     with request.urlopen(req, timeout=20) as response:
-        payload = response.read()
         headers = getattr(response, "headers", None)
+        if _content_length(headers) > _MAX_X_STATUS_MEDIA_BYTES:
+            raise RuntimeError("downloaded payload is too large")
+        payload = response.read(_MAX_X_STATUS_MEDIA_BYTES + 1)
         if hasattr(headers, "get_content_type"):
             mime_type = str(headers.get_content_type() or "")
         else:
             mime_type = str(getattr(headers, "get", lambda *_args, **_kwargs: "")("Content-Type") or "")
-    if not payload:
-        raise RuntimeError("downloaded payload is empty")
-    return payload, mime_type
+    return _validate_media_payload(payload, mime_type)
 
 
 async def _call_payload_fetcher(
@@ -195,6 +230,9 @@ async def _call_binary_fetcher(
     *,
     binary_fetcher: Any = None,
 ) -> tuple[bytes, str]:
+    if not _is_allowed_media_url(url):
+        raise RuntimeError("media url is not allowed")
+
     if binary_fetcher is None:
         return await asyncio.to_thread(_sync_download_binary, url)
     result = binary_fetcher(url)
@@ -203,9 +241,7 @@ async def _call_binary_fetcher(
     if not isinstance(result, tuple) or len(result) != 2:
         raise RuntimeError("binary_fetcher returned invalid payload")
     payload, mime_type = result
-    if not isinstance(payload, (bytes, bytearray)) or not payload:
-        raise RuntimeError("downloaded payload is empty")
-    return bytes(payload), str(mime_type or "")
+    return _validate_media_payload(payload, str(mime_type or ""))
 
 
 def _coerce_media_items(raw_media: Any) -> list[dict[str, Any]]:
@@ -451,4 +487,3 @@ async def prepare_x_status_context(
         notes=tuple(notes),
         _temp_dir=temp_dir,
     )
-

@@ -14,6 +14,7 @@ TRAILING_PUNCTUATION = ".,!?;:)]}>'\"。、，．！？；：）］｝」』》�
 DEFAULT_FALLBACK_USER_COUNTRY = "US"
 NETWORK_TIMEOUT_RETRY_COUNT = 1
 NETWORK_TIMEOUT_RETRY_DELAY_SECONDS = 0.35
+MAX_SONG_LINK_RESPONSE_BYTES = 512 * 1024
 
 LinkTranslationStatus = Literal[
     "no_supported_link",
@@ -80,6 +81,16 @@ class SongLinkNetworkError(RuntimeError):
 
 class SongLinkInvalidResponseError(RuntimeError):
     pass
+
+
+def _response_content_length(headers: object) -> int:
+    getter = getattr(headers, "get", None)
+    if not callable(getter):
+        return 0
+    try:
+        return int(getter("Content-Length") or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 async def send_translation_message(
@@ -719,7 +730,9 @@ def _fetch_song_link_json_sync(
     try:
         with request.urlopen(req, timeout=timeout_seconds) as resp:
             status_code = int(getattr(resp, "status", 200))
-            body = resp.read()
+            if _response_content_length(getattr(resp, "headers", None)) > MAX_SONG_LINK_RESPONSE_BYTES:
+                raise SongLinkInvalidResponseError("song.link response body is too large")
+            body = resp.read(MAX_SONG_LINK_RESPONSE_BYTES + 1)
     except error.HTTPError as exc:
         status_code = int(exc.code)
         if status_code == 429:
@@ -740,6 +753,8 @@ def _fetch_song_link_json_sync(
 
     if not body:
         raise SongLinkInvalidResponseError("song.link response body is empty")
+    if len(body) > MAX_SONG_LINK_RESPONSE_BYTES:
+        raise SongLinkInvalidResponseError("song.link response body is too large")
 
     try:
         payload = json.loads(body.decode("utf-8"))

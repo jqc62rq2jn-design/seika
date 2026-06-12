@@ -27,6 +27,7 @@ _IMAGE_EXTENSIONS = (
     ".avif",
 )
 _MAX_CONVERSATION_IMAGES = 4
+_MAX_CONVERSATION_IMAGE_BYTES = 15 * 1024 * 1024
 
 
 def _normalize_inline_text(value: str, *, max_chars: int) -> str:
@@ -63,7 +64,17 @@ def _is_image_attachment(attachment: Any) -> bool:
     return filename.endswith(_IMAGE_EXTENSIONS)
 
 
+def _attachment_size(attachment: Any) -> int:
+    try:
+        return int(getattr(attachment, "size", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 async def _read_attachment_bytes(attachment: Any) -> bytes:
+    if _attachment_size(attachment) > _MAX_CONVERSATION_IMAGE_BYTES:
+        raise RuntimeError("attachment payload is too large")
+
     reader = getattr(attachment, "read", None)
     if not callable(reader):
         raise RuntimeError("attachment.read is unavailable")
@@ -73,6 +84,8 @@ async def _read_attachment_bytes(attachment: Any) -> bytes:
         payload = await reader()
     if not isinstance(payload, (bytes, bytearray)) or not payload:
         raise RuntimeError("attachment payload is empty")
+    if len(payload) > _MAX_CONVERSATION_IMAGE_BYTES:
+        raise RuntimeError("attachment payload is too large")
     return bytes(payload)
 
 
