@@ -7,6 +7,7 @@ from pathlib import Path
 from feed_health import FeedHealthSnapshot, summarize_degraded_targets
 from features.common import BOT_REPLY_WINDOW_SECONDS
 from features.common import BotBehaviorMetricsSummary
+from local_text_limits import LocalTextFileTooLargeError, PID_TEXT_MAX_BYTES, read_local_text
 
 
 @dataclass(frozen=True)
@@ -38,8 +39,12 @@ def _detect_lock_state(lock_path: Path) -> str:
     if not lock_path.exists():
         return "absent"
     try:
-        raw = lock_path.read_text(encoding="utf-8", errors="replace").strip()
+        raw = read_local_text(lock_path, max_bytes=PID_TEXT_MAX_BYTES).strip()
+    except LocalTextFileTooLargeError:
+        return "exists(too_large)"
     except OSError:
+        return "exists(unreadable)"
+    except UnicodeDecodeError:
         return "exists(unreadable)"
     if raw.startswith("pid="):
         pid_str = raw.removeprefix("pid=").strip()
