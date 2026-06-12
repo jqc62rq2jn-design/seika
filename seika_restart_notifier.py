@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from json_state_backup import JsonStateFileTooLargeError, backup_corrupt_json_file, read_json_state_text
+from local_text_limits import LocalTextFileTooLargeError, read_local_text
 
 
 _SENTENCE_SUFFIX_PATTERN = re.compile(r"文末は原則[「\"](.+?)[」\"]で統一")
@@ -22,8 +23,8 @@ class RestartStyle:
 
 def load_restart_style(style_path: Path) -> RestartStyle:
     try:
-        text = style_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        text = read_local_text(style_path)
+    except (OSError, UnicodeDecodeError, LocalTextFileTooLargeError):
         return RestartStyle()
 
     matched = _SENTENCE_SUFFIX_PATTERN.search(text)
