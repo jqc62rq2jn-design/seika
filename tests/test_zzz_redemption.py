@@ -520,16 +520,18 @@ class ZZZRedemptionStateTests(unittest.TestCase):
                     store.can_attempt("ZZZFREE100", now=base + timedelta(seconds=UNKNOWN_DELAY_SECONDS))
                 )
 
-    def test_schedule_retry_keeps_code_retryable_after_limit_without_marking_known(self) -> None:
+    def test_schedule_retry_marks_exhausted_after_limit_without_marking_known(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             store = JsonStateStore(Path(tmp_dir) / "zzz_redemption_state.json")
             with patch("zzz_redemption.utc_now") as mock_now:
                 now = datetime(2026, 3, 21, 12, 0, tzinfo=timezone.utc)
                 mock_now.return_value = now
                 self.assertEqual(store.schedule_retry("ZZZFREE100", now=now, retry_limit=1), "scheduled")
-                self.assertEqual(store.schedule_retry("ZZZFREE100", now=now, retry_limit=1), "limited")
+                self.assertEqual(store.schedule_retry("ZZZFREE100", now=now, retry_limit=1), "exhausted")
             self.assertFalse(store.is_known("ZZZFREE100"))
-            self.assertIn("ZZZFREE100", store.state["retry_codes"])
+            self.assertNotIn("ZZZFREE100", store.state["retry_codes"])
+            self.assertEqual(store.state["code_results"]["ZZZFREE100"]["status"], "retry_exhausted")
+            self.assertFalse(store.can_attempt("ZZZFREE100", now=now + timedelta(days=1)))
 
     def test_mark_post_processed_records_metadata_and_prunes_old_posts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -843,7 +845,7 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(state_store.is_known("ZZZFREE100"))
             self.assertIn("ZZZFREE100", state_store.state["retry_codes"])
 
-    async def test_attempt_exception_schedules_retry_without_marking_known_after_limit(self) -> None:
+    async def test_attempt_exception_stops_retrying_after_limit_without_marking_known(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             state_path = Path(tmp_dir) / "zzz_redemption_state.json"
             state_store = JsonStateStore(state_path)
@@ -864,7 +866,10 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             await monitor.check_feed()
 
             self.assertFalse(state_store.is_known("ZZZFREE100"))
-            self.assertIn("ZZZFREE100", state_store.state["retry_codes"])
+            self.assertNotIn("ZZZFREE100", state_store.state["retry_codes"])
+            self.assertEqual(state_store.state["code_results"]["ZZZFREE100"]["status"], "retry_exhausted")
+            self.assertEqual(redeemer.redeem_code.await_count, 4)
+            await monitor.check_feed()
             self.assertEqual(redeemer.redeem_code.await_count, 4)
 
     async def test_legacy_known_code_without_terminal_result_is_rechecked(self) -> None:
