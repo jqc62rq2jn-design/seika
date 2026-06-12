@@ -645,6 +645,13 @@ class JsonStateStore:
         result = self.state.setdefault("code_results", {}).get(code)
         return isinstance(result, dict) and bool(result.get("status"))
 
+    def _code_result_status(self, code: str) -> str:
+        code = normalize_code_token(code)
+        result = self.state.setdefault("code_results", {}).get(code)
+        if not isinstance(result, dict):
+            return ""
+        return clean_env(str(result.get("status", "") or ""))
+
     def should_recheck_legacy_known(self, code: str) -> bool:
         code = normalize_code_token(code)
         return self.is_known(code) and not self.has_terminal_result(code)
@@ -657,6 +664,8 @@ class JsonStateStore:
         include_known: bool = False,
     ) -> bool:
         code = normalize_code_token(code)
+        if self._code_result_status(code) == "retry_exhausted":
+            return False
         if self.is_known(code) and not include_known:
             return False
         retry_codes = self.state.setdefault("retry_codes", {})
@@ -691,8 +700,16 @@ class JsonStateStore:
         attempts += 1
         result = "scheduled"
         if attempts > retry_limit:
-            attempts = retry_limit
-            result = "limited"
+            retry_codes.pop(code, None)
+            self.state["retry_codes"] = retry_codes
+            self.state.setdefault("code_results", {})[code] = {
+                "status": "retry_exhausted",
+                "attempts": attempts,
+                "reason": reason,
+                "updated_at": _isoformat(current),
+            }
+            self.dirty = True
+            return "exhausted"
         delay_seconds = retry_delays_seconds[min(attempts - 1, len(retry_delays_seconds) - 1)]
         retry_codes[code] = {
             "attempts": attempts,
