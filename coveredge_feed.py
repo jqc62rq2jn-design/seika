@@ -20,6 +20,7 @@ from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
 from feed_sync import split_startup_sync_items
+from http_response_limits import read_limited_response
 from json_state_backup import load_json_dict_with_backup
 
 try:
@@ -372,7 +373,7 @@ class CoveredgeClient:
             req = Request(url, headers=headers)
             try:
                 with urlopen(req, timeout=self.timeout_seconds) as resp:
-                    payload = resp.read()
+                    payload = read_limited_response(resp, label="coveredge feed response")
             except HTTPError as exc:
                 raise RuntimeError(f"HTTP {exc.code} {exc.reason}: {url}") from exc
             except URLError as exc:

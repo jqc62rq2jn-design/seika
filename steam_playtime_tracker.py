@@ -13,6 +13,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from http_response_limits import ResponseTooLargeError, read_limited_response
+
 try:
     from zoneinfo import ZoneInfo
 except ImportError:  # pragma: no cover
@@ -305,11 +307,13 @@ class SteamOwnedGamesClient:
         )
         try:
             with urlopen(request, timeout=self.timeout_seconds) as response:
-                body = response.read()
+                body = read_limited_response(response, label="steam api response")
         except HTTPError as exc:
             raise SteamPlaytimeTrackerError(f"Steam API が HTTP {exc.code} を返しました。") from exc
         except URLError as exc:
             raise SteamPlaytimeTrackerError(f"Steam API への接続に失敗しました: {exc.reason}") from exc
+        except ResponseTooLargeError as exc:
+            raise SteamPlaytimeTrackerError("Steam API 応答が大きすぎます。") from exc
 
         try:
             payload = json.loads(body.decode("utf-8"))

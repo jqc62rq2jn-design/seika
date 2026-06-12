@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from typing import Literal
 from urllib import error, parse, request
 
+from http_response_limits import ResponseTooLargeError, read_limited_response
+
 SONG_LINK_API_ENDPOINT = "https://api.song.link/v1-alpha.1/links"
 URL_RE = re.compile(r"https?://[^\s<>()]+", re.IGNORECASE)
 TRAILING_PUNCTUATION = ".,!?;:)]}>'\"。、，．！？；：）］｝」』》〉"
@@ -81,16 +83,6 @@ class SongLinkNetworkError(RuntimeError):
 
 class SongLinkInvalidResponseError(RuntimeError):
     pass
-
-
-def _response_content_length(headers: object) -> int:
-    getter = getattr(headers, "get", None)
-    if not callable(getter):
-        return 0
-    try:
-        return int(getter("Content-Length") or 0)
-    except (TypeError, ValueError):
-        return 0
 
 
 async def send_translation_message(
@@ -730,14 +722,18 @@ def _fetch_song_link_json_sync(
     try:
         with request.urlopen(req, timeout=timeout_seconds) as resp:
             status_code = int(getattr(resp, "status", 200))
-            if _response_content_length(getattr(resp, "headers", None)) > MAX_SONG_LINK_RESPONSE_BYTES:
-                raise SongLinkInvalidResponseError("song.link response body is too large")
-            body = resp.read(MAX_SONG_LINK_RESPONSE_BYTES + 1)
+            body = read_limited_response(
+                resp,
+                max_bytes=MAX_SONG_LINK_RESPONSE_BYTES,
+                label="song.link response",
+            )
     except error.HTTPError as exc:
         status_code = int(exc.code)
         if status_code == 429:
             return status_code, None
         return status_code, None
+    except ResponseTooLargeError as exc:
+        raise SongLinkInvalidResponseError("song.link response body is too large") from exc
     except error.URLError as exc:
         kind = _classify_network_issue(exc.reason)
         raise SongLinkNetworkError(

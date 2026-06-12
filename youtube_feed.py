@@ -18,8 +18,9 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from feed_target_status import TargetHealth, log_target_exception, summarize_degraded_targets
-from json_state_backup import load_json_dict_with_backup
 from feed_sync import split_startup_sync_items
+from http_response_limits import read_limited_response
+from json_state_backup import load_json_dict_with_backup
 
 try:
     import discord
@@ -551,7 +552,7 @@ class YouTubeClient:
             req = Request(url, headers=headers)
             try:
                 with urlopen(req, timeout=self.timeout_seconds) as resp:
-                    payload = resp.read()
+                    payload = read_limited_response(resp, label="youtube feed response")
             except HTTPError as exc:
                 raise RuntimeError(f"HTTP {exc.code} {exc.reason}: {url}") from exc
             except URLError as exc:
