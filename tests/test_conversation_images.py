@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from conversation_images import prepare_conversation_images
+from conversation_images import _MAX_CONVERSATION_IMAGE_BYTES, prepare_conversation_images
 
 
 def _build_attachment(
@@ -12,11 +12,13 @@ def _build_attachment(
     filename: str = "photo.png",
     content_type: str = "image/png",
     payload: bytes = b"image-bytes",
+    size: int | None = None,
     url: str = "https://cdn.example.com/photo.png",
 ):
     return SimpleNamespace(
         filename=filename,
         content_type=content_type,
+        size=len(payload) if size is None else size,
         url=url,
         proxy_url=url,
         read=AsyncMock(return_value=payload),
@@ -87,6 +89,41 @@ class ConversationImagesTests(unittest.IsolatedAsyncioTestCase):
         try:
             self.assertEqual(prepared.image_inputs, ())
             self.assertIn("読み取れませんでした", prepared.notes[0])
+        finally:
+            prepared.cleanup()
+
+    async def test_prepare_conversation_images_rejects_declared_oversized_attachment(self) -> None:
+        oversized = _build_attachment(payload=b"small", size=_MAX_CONVERSATION_IMAGE_BYTES + 1)
+        message = SimpleNamespace(
+            attachments=[oversized],
+            reference=None,
+            channel=SimpleNamespace(fetch_message=AsyncMock()),
+        )
+
+        prepared = await prepare_conversation_images(message)
+        try:
+            self.assertEqual(prepared.image_inputs, ())
+            self.assertIn("読み取れませんでした", prepared.notes[0])
+            oversized.read.assert_not_awaited()
+        finally:
+            prepared.cleanup()
+
+    async def test_prepare_conversation_images_rejects_oversized_payload_after_read(self) -> None:
+        oversized = _build_attachment(
+            payload=b"x" * (_MAX_CONVERSATION_IMAGE_BYTES + 1),
+            size=0,
+        )
+        message = SimpleNamespace(
+            attachments=[oversized],
+            reference=None,
+            channel=SimpleNamespace(fetch_message=AsyncMock()),
+        )
+
+        prepared = await prepare_conversation_images(message)
+        try:
+            self.assertEqual(prepared.image_inputs, ())
+            self.assertIn("読み取れませんでした", prepared.notes[0])
+            oversized.read.assert_awaited_once()
         finally:
             prepared.cleanup()
 

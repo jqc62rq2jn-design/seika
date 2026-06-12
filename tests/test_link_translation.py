@@ -105,6 +105,66 @@ class TranslateMessageTextTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result.spotify_url)
 
 
+class _FakeSongLinkResponse:
+    def __init__(self, *, body: bytes, content_length: int | None = None) -> None:
+        self.status = 200
+        self._body = body
+        self.read_called = False
+        self.read_size: int | None = None
+        self.headers = self
+        self._content_length = content_length
+
+    def __enter__(self) -> "_FakeSongLinkResponse":
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def get(self, name: str, default: object = None) -> object:
+        if name.lower() == "content-length" and self._content_length is not None:
+            return str(self._content_length)
+        return default
+
+    def read(self, size: int = -1) -> bytes:
+        self.read_called = True
+        self.read_size = size
+        return self._body
+
+
+class FetchSongLinkJsonSyncTests(unittest.TestCase):
+    def test_declared_oversized_response_is_rejected_before_read(self) -> None:
+        response = _FakeSongLinkResponse(
+            body=b'{"linksByPlatform": {}}',
+            content_length=link_translation.MAX_SONG_LINK_RESPONSE_BYTES + 1,
+        )
+
+        with patch("link_translation.request.urlopen", return_value=response):
+            with self.assertRaises(link_translation.SongLinkInvalidResponseError):
+                link_translation._fetch_song_link_json_sync(
+                    APPLE_SONG_URL,
+                    timeout_seconds=1.0,
+                    user_country=None,
+                )
+
+        self.assertFalse(response.read_called)
+
+    def test_oversized_response_without_content_length_is_rejected_after_bounded_read(self) -> None:
+        response = _FakeSongLinkResponse(
+            body=b"x" * (link_translation.MAX_SONG_LINK_RESPONSE_BYTES + 1),
+        )
+
+        with patch("link_translation.request.urlopen", return_value=response):
+            with self.assertRaises(link_translation.SongLinkInvalidResponseError):
+                link_translation._fetch_song_link_json_sync(
+                    APPLE_SONG_URL,
+                    timeout_seconds=1.0,
+                    user_country=None,
+                )
+
+        self.assertTrue(response.read_called)
+        self.assertEqual(response.read_size, link_translation.MAX_SONG_LINK_RESPONSE_BYTES + 1)
+
+
 class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
     async def test_country_fallback_when_primary_spotify_missing(self) -> None:
         first_payload = {
