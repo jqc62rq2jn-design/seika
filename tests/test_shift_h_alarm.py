@@ -11,10 +11,14 @@ from unittest.mock import Mock
 from unittest.mock import patch
 
 from shift_h_alarm import _consume_stop_dialog_result
+from shift_h_alarm import _display_notification
 from shift_h_alarm import ShiftHAlarmConfig
 from shift_h_alarm import ShiftHAlarmError
 from shift_h_alarm import VolumeSettings
 from shift_h_alarm import apply_alarm_volume
+from shift_h_alarm import get_volume_settings
+from shift_h_alarm import set_output_muted
+from shift_h_alarm import set_output_volume
 from shift_h_alarm import _terminate_process
 from shift_h_alarm import build_argument_parser
 from shift_h_alarm import build_default_config
@@ -213,6 +217,24 @@ class ShiftHAlarmTests(unittest.TestCase):
     def test_parse_volume_settings(self) -> None:
         settings = parse_volume_settings("output volume:68, input volume:50, alert volume:100, output muted:false")
         self.assertEqual(settings, VolumeSettings(output_volume=68, output_muted=False))
+
+    def test_get_volume_settings_returns_none_on_timeout(self) -> None:
+        with patch(
+            "shift_h_alarm.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(cmd=["osascript"], timeout=10),
+        ):
+            self.assertIsNone(get_volume_settings())
+
+    def test_set_volume_helpers_ignore_timeout(self) -> None:
+        with patch(
+            "shift_h_alarm.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(cmd=["osascript"], timeout=10),
+        ) as run:
+            set_output_volume(42)
+            set_output_muted(False)
+            _display_notification("title", "body")
+
+        self.assertEqual(run.call_count, 3)
 
     def test_apply_alarm_volume_sets_max_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

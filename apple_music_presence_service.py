@@ -10,6 +10,8 @@ from typing import Any, Awaitable, Callable
 
 import discord
 
+from external_command_limits import OSASCRIPT_TIMEOUT_SECONDS
+
 
 APPLE_MUSIC_RETRY_SECONDS = 60
 
@@ -102,7 +104,7 @@ async def run_osascript(lines: list[str]) -> str:
     except FileNotFoundError as exc:
         raise RuntimeError("osascript is not available") from exc
 
-    stdout, stderr = await process.communicate()
+    stdout, stderr = await _communicate_or_kill(process)
     stdout_text = stdout.decode("utf-8", errors="replace").strip()
     stderr_text = stderr.decode("utf-8", errors="replace").strip()
     if process.returncode != 0:
@@ -122,8 +124,27 @@ async def is_music_app_running() -> bool:
         )
     except FileNotFoundError as exc:
         raise RuntimeError("pgrep is not available") from exc
-    await process.communicate()
+    try:
+        await _communicate_or_kill(process)
+    except RuntimeError:
+        return False
     return process.returncode == 0
+
+
+async def _communicate_or_kill(
+    process: asyncio.subprocess.Process,
+    *,
+    timeout_seconds: float | None = None,
+) -> tuple[bytes, bytes]:
+    timeout = OSASCRIPT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+    try:
+        return await asyncio.wait_for(process.communicate(), timeout=timeout)
+    except asyncio.TimeoutError as exc:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        with contextlib.suppress(Exception):
+            await process.wait()
+        raise RuntimeError("external command timed out") from exc
 
 
 async def quit_music_app() -> None:

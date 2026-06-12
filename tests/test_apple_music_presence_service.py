@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -11,6 +12,7 @@ from apple_music_presence_service import (
     AppleMusicTrack,
     build_track_presence_name,
     parse_apple_music_track,
+    run_osascript,
 )
 
 
@@ -18,6 +20,25 @@ class _FakeDiscordClient:
     def __init__(self) -> None:
         self.wait_until_ready = AsyncMock()
         self.change_presence = AsyncMock()
+
+
+class _HangingProcess:
+    def __init__(self) -> None:
+        self.returncode: int | None = None
+        self.killed = False
+        self.waited = False
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        await asyncio.sleep(1)
+        return b"", b""
+
+    def kill(self) -> None:
+        self.killed = True
+        self.returncode = -9
+
+    async def wait(self) -> int:
+        self.waited = True
+        return self.returncode or -9
 
 
 class AppleMusicPresenceServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -160,3 +181,15 @@ class AppleMusicPresenceServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(service.started)
         self.assertEqual(service.disabled_reason, "unsupported platform: Linux")
+
+    async def test_run_osascript_kills_process_on_timeout(self) -> None:
+        process = _HangingProcess()
+        with (
+            patch("apple_music_presence_service.OSASCRIPT_TIMEOUT_SECONDS", 0.01),
+            patch("apple_music_presence_service.asyncio.create_subprocess_exec", return_value=process),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                await run_osascript(["return 1"])
+
+        self.assertTrue(process.killed)
+        self.assertTrue(process.waited)
