@@ -492,6 +492,44 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ok)
         page.goto.assert_not_awaited()
 
+    async def test_try_auto_login_supports_onboarding_login_with_password_visible(self) -> None:
+        page = SimpleNamespace(
+            url="https://x.com/i/jf/onboarding/web?mode=login",
+            goto=AsyncMock(),
+            wait_for_timeout=AsyncMock(),
+            wait_for_load_state=AsyncMock(),
+            keyboard=SimpleNamespace(press=AsyncMock()),
+        )
+
+        async def _wait_for_timeout(ms: int) -> None:
+            if ms >= 1200:
+                page.url = "https://x.com/home"
+
+        page.wait_for_timeout.side_effect = _wait_for_timeout
+
+        scraper = XScraper(
+            SimpleNamespace(),
+            1000,
+            login_username="user@example.com",
+            login_password="password",
+        )
+
+        with patch.object(scraper, "_fill_first_visible", AsyncMock(side_effect=[True, True])) as fill:
+            with patch.object(scraper, "_click_first_visible", AsyncMock(return_value=True)) as click:
+                with patch.object(scraper, "_has_visible", AsyncMock(return_value=True)) as has_visible:
+                    ok = await scraper._try_auto_login(page)
+
+        self.assertTrue(ok)
+        page.goto.assert_not_awaited()
+        self.assertEqual(fill.await_count, 2)
+        self.assertEqual(has_visible.await_count, 2)
+        click.assert_awaited_once()
+
+    def test_is_login_flow_url_detects_onboarding_login(self) -> None:
+        self.assertTrue(
+            XScraper._is_login_flow_url("https://x.com/i/jf/onboarding/web?mode=login")
+        )
+
     async def test_extract_media_kind_detects_video_thumbnail(self) -> None:
         article = _FakeArticle(
             {"video, img[src*='ext_tw_video_thumb/'], img[src*='amplify_video_thumb/']": object()}
