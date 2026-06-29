@@ -31,15 +31,20 @@ class _FakePage:
 
 
 class _FakeTarget:
-    def __init__(self, *, visible: bool) -> None:
+    def __init__(self, *, visible: bool, click_error: Exception | None = None) -> None:
         self.visible = visible
         self.clicked = False
+        self.click_attempts = 0
+        self.click_error = click_error
         self.filled: str | None = None
 
     async def is_visible(self) -> bool:
         return self.visible
 
     async def click(self) -> None:
+        self.click_attempts += 1
+        if self.click_error is not None:
+            raise self.click_error
         self.clicked = True
 
     async def fill(self, value: str) -> None:
@@ -462,6 +467,21 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(target.filled, "hello")
         self.assertGreaterEqual(page.wait_for_timeout.await_count, 2)
 
+    async def test_fill_first_visible_fills_when_click_times_out(self) -> None:
+        selector = "input[name='username_or_email']"
+        target = _FakeTarget(
+            visible=True,
+            click_error=PlaywrightTimeoutError("click intercepted"),
+        )
+        page = _FakeLocatorPage({selector: _FakeLocator([target])})
+        scraper = XScraper(SimpleNamespace(), 1000)
+
+        ok = await scraper._fill_first_visible(page, selector, "hello")
+
+        self.assertTrue(ok)
+        self.assertEqual(target.click_attempts, 1)
+        self.assertEqual(target.filled, "hello")
+
     async def test_try_auto_login_does_not_goto_when_already_in_login_flow(self) -> None:
         page = SimpleNamespace(
             url="https://x.com/i/flow/login",
@@ -524,6 +544,40 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fill.await_count, 2)
         self.assertEqual(has_visible.await_count, 2)
         click.assert_awaited_once()
+
+    async def test_try_auto_login_uses_exact_continue_selector(self) -> None:
+        page = SimpleNamespace(
+            url="https://x.com/i/jf/onboarding/web?mode=login",
+            goto=AsyncMock(),
+            wait_for_timeout=AsyncMock(),
+            wait_for_load_state=AsyncMock(),
+            keyboard=SimpleNamespace(press=AsyncMock()),
+        )
+
+        async def _wait_for_timeout(ms: int) -> None:
+            if ms >= 1200:
+                page.url = "https://x.com/home"
+
+        page.wait_for_timeout.side_effect = _wait_for_timeout
+
+        scraper = XScraper(
+            SimpleNamespace(),
+            1000,
+            login_username="user@example.com",
+            login_password="password",
+        )
+
+        with patch.object(scraper, "_fill_first_visible", AsyncMock(side_effect=[True, True])) as fill:
+            with patch.object(scraper, "_click_first_visible", AsyncMock(return_value=True)) as click:
+                with patch.object(scraper, "_has_visible", AsyncMock(side_effect=[False, True])):
+                    ok = await scraper._try_auto_login(page)
+
+        self.assertTrue(ok)
+        self.assertEqual(fill.await_count, 2)
+        self.assertEqual(click.await_count, 2)
+        next_selector = click.await_args_list[0].args[1]
+        self.assertIn("button:text-is('Continue')", next_selector)
+        self.assertNotIn("button:has-text('Continue')", next_selector)
 
     def test_is_login_flow_url_detects_onboarding_login(self) -> None:
         self.assertTrue(

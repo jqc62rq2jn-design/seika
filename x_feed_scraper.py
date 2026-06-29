@@ -347,16 +347,21 @@ class XScraper:
                 logging.warning("X 自動ログイン: ユーザー名入力欄を検出できませんでした。")
                 return False
 
+            password_selector = (
+                "input[name='password'], input[type='password'], "
+                "input[autocomplete='current-password']"
+            )
             if not await self._has_visible(
                 page,
-                "input[name='password'], input[type='password'], input[autocomplete='current-password']",
+                password_selector,
+                timeout_ms=min(self.timeout_ms, 6000),
             ):
                 if not await self._click_first_visible(
                     page,
-                    "button[data-testid='LoginForm_Login_Button'], button:has-text('次へ'), button:has-text('Next'), "
-                    "div[role='button']:has-text('次へ'), div[role='button']:has-text('Next'), "
-                    "button:has-text('Continue'), div[role='button']:has-text('Continue'), "
-                    "button:has-text('Sign in'), div[role='button']:has-text('Sign in')",
+                    "button[data-testid='LoginForm_Login_Button'], button:text-is('次へ'), button:text-is('Next'), "
+                    "div[role='button']:text-is('次へ'), div[role='button']:text-is('Next'), "
+                    "button:text-is('Continue'), div[role='button']:text-is('Continue'), "
+                    "button:text-is('Sign in'), div[role='button']:text-is('Sign in')",
                 ):
                     logging.warning("X 自動ログイン: 次へボタンを検出できませんでした。")
                     return False
@@ -364,7 +369,8 @@ class XScraper:
 
             if not await self._has_visible(
                 page,
-                "input[name='password'], input[type='password'], input[autocomplete='current-password']",
+                password_selector,
+                timeout_ms=min(self.timeout_ms, 6000),
             ):
                 challenge_value = self.login_email or self.login_username
                 if await self._fill_first_visible(
@@ -376,15 +382,15 @@ class XScraper:
                 ):
                     await self._click_first_visible(
                         page,
-                        "button:has-text('次へ'), button:has-text('Next'), "
-                        "div[role='button']:has-text('次へ'), div[role='button']:has-text('Next'), "
-                        "button:has-text('Continue'), div[role='button']:has-text('Continue')",
+                        "button:text-is('次へ'), button:text-is('Next'), "
+                        "div[role='button']:text-is('次へ'), div[role='button']:text-is('Next'), "
+                        "button:text-is('Continue'), div[role='button']:text-is('Continue')",
                     )
                     await page.wait_for_timeout(800)
 
             if not await self._fill_first_visible(
                 page,
-                "input[name='password'], input[type='password'], input[autocomplete='current-password']",
+                password_selector,
                 self.login_password,
             ):
                 logging.warning("X 自動ログイン: パスワード入力欄を検出できませんでした。")
@@ -392,9 +398,9 @@ class XScraper:
 
             clicked = await self._click_first_visible(
                 page,
-                "button[data-testid='LoginForm_Login_Button'], button:has-text('ログイン'), button:has-text('Log in'), "
-                "div[role='button']:has-text('ログイン'), div[role='button']:has-text('Log in'), "
-                "button:has-text('Continue'), div[role='button']:has-text('Continue')",
+                "button[data-testid='LoginForm_Login_Button'], button:text-is('ログイン'), button:text-is('Log in'), "
+                "div[role='button']:text-is('ログイン'), div[role='button']:text-is('Log in'), "
+                "button:text-is('Continue'), div[role='button']:text-is('Continue')",
             )
             if not clicked:
                 await page.keyboard.press("Enter")
@@ -447,8 +453,9 @@ class XScraper:
         )
         if target is None:
             return False
-        try:
+        with suppress(PlaywrightTimeoutError, PlaywrightError):
             await target.click()
+        try:
             await target.fill(value)
             return True
         except (PlaywrightTimeoutError, PlaywrightError):
