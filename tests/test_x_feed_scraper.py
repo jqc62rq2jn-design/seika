@@ -613,6 +613,35 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
             time.monotonic() + 1500,
         )
 
+    async def test_try_auto_login_cools_down_long_when_login_screen_remains(self) -> None:
+        page = SimpleNamespace(
+            url="https://x.com/i/jf/onboarding/web?mode=login",
+            goto=AsyncMock(),
+            wait_for_timeout=AsyncMock(),
+            wait_for_load_state=AsyncMock(),
+            keyboard=SimpleNamespace(press=AsyncMock()),
+            evaluate=AsyncMock(return_value="Still on login"),
+            query_selector=AsyncMock(return_value=None),
+        )
+
+        scraper = XScraper(
+            SimpleNamespace(),
+            1000,
+            login_username="user@example.com",
+            login_password="password",
+        )
+
+        with patch.object(scraper, "_fill_first_visible", AsyncMock(side_effect=[True, True])):
+            with patch.object(scraper, "_click_first_visible", AsyncMock(return_value=True)):
+                with patch.object(scraper, "_has_visible", AsyncMock(return_value=True)):
+                    ok = await scraper._try_auto_login(page)
+
+        self.assertFalse(ok)
+        self.assertGreater(
+            scraper._auto_login_retry_after_monotonic,
+            time.monotonic() + 1500,
+        )
+
     async def test_try_auto_login_skips_while_cooling_down(self) -> None:
         page = SimpleNamespace(
             url="https://x.com/i/jf/onboarding/web?mode=login",
