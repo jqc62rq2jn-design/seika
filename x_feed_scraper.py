@@ -12,6 +12,13 @@ _PLAYWRIGHT_INSTALL_MESSAGE = (
     "`pip install playwright && playwright install chromium` を実行してください。"
 )
 
+_AUTO_LOGIN_FAILURE_COOLDOWN_SECONDS = 120
+_AUTO_LOGIN_TEMP_LIMIT_COOLDOWN_SECONDS = 1800
+_AUTO_LOGIN_TEMP_LIMIT_MARKERS = (
+    "temporarily limited your login",
+    "please try again later",
+)
+
 PLAYWRIGHT_AVAILABLE = True
 _PLAYWRIGHT_IMPORT_ERROR: ModuleNotFoundError | None = None
 
@@ -66,6 +73,7 @@ class XScraper:
         self.login_username = clean_env(login_username)
         self.login_password = clean_env(login_password)
         self.login_email = clean_env(login_email)
+        self._auto_login_retry_after_monotonic = 0.0
 
     async def fetch_recent_tweets(self, handle: str, limit: int) -> list[Tweet]:
         url = f"https://x.com/{handle}"
@@ -322,6 +330,13 @@ class XScraper:
         )
 
     async def _try_auto_login(self, page) -> bool:
+        remaining_cooldown = self._auto_login_retry_after_monotonic - time.monotonic()
+        if remaining_cooldown > 0:
+            logging.warning(
+                "X 自動ログインは直近の失敗により一時停止中です。残り約%d秒。",
+                int(remaining_cooldown),
+            )
+            return False
         if not self.login_username or not self.login_password:
             logging.warning(
                 "X ログイン画面を検知しましたが、X_LOGIN_USERNAME / X_LOGIN_PASSWORD が未設定のため自動ログインできません。"
@@ -345,6 +360,7 @@ class XScraper:
                 self.login_username,
             ):
                 logging.warning("X 自動ログイン: ユーザー名入力欄を検出できませんでした。")
+                self._cool_down_auto_login(_AUTO_LOGIN_FAILURE_COOLDOWN_SECONDS)
                 return False
 
             password_selector = (
@@ -364,6 +380,7 @@ class XScraper:
                     "button:text-is('Sign in'), div[role='button']:text-is('Sign in')",
                 ):
                     logging.warning("X 自動ログイン: 次へボタンを検出できませんでした。")
+                    self._cool_down_auto_login(_AUTO_LOGIN_FAILURE_COOLDOWN_SECONDS)
                     return False
                 await page.wait_for_timeout(800)
 
@@ -394,6 +411,7 @@ class XScraper:
                 self.login_password,
             ):
                 logging.warning("X 自動ログイン: パスワード入力欄を検出できませんでした。")
+                self._cool_down_auto_login(_AUTO_LOGIN_FAILURE_COOLDOWN_SECONDS)
                 return False
 
             clicked = await self._click_first_visible(
@@ -410,14 +428,35 @@ class XScraper:
                 await page.wait_for_load_state("domcontentloaded", timeout=self.timeout_ms)
         except (PlaywrightTimeoutError, PlaywrightError) as exc:
             logging.warning("X 自動ログインに失敗しました: %s", exc)
+            self._cool_down_auto_login(_AUTO_LOGIN_FAILURE_COOLDOWN_SECONDS)
             return False
 
         if self._is_login_flow_url(page.url):
+            text = await self._get_body_inner_text(page)
+            if self._is_temporarily_limited_login_text(text):
+                logging.warning(
+                    "X 自動ログインに失敗しました: X側でログイン試行が一時制限されています。"
+                )
+                self._cool_down_auto_login(_AUTO_LOGIN_TEMP_LIMIT_COOLDOWN_SECONDS)
+                return False
             logging.warning("X 自動ログインに失敗しました: ログイン画面から遷移できませんでした。")
+            self._cool_down_auto_login(_AUTO_LOGIN_FAILURE_COOLDOWN_SECONDS)
             return False
 
+        self._auto_login_retry_after_monotonic = 0.0
         logging.info("X 自動ログインに成功しました。")
         return True
+
+    def _cool_down_auto_login(self, seconds: int) -> None:
+        self._auto_login_retry_after_monotonic = max(
+            self._auto_login_retry_after_monotonic,
+            time.monotonic() + max(1, seconds),
+        )
+
+    @staticmethod
+    def _is_temporarily_limited_login_text(text: str) -> bool:
+        normalized = " ".join((text or "").split()).lower()
+        return all(marker in normalized for marker in _AUTO_LOGIN_TEMP_LIMIT_MARKERS)
 
     async def _find_visible_target(self, page, selector: str, *, timeout_ms: int):
         locator = page.locator(selector)
