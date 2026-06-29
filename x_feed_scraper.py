@@ -440,7 +440,7 @@ class XScraper:
                 self._cool_down_auto_login(_AUTO_LOGIN_TEMP_LIMIT_COOLDOWN_SECONDS)
                 return False
             logging.warning("X 自動ログインに失敗しました: ログイン画面から遷移できませんでした。")
-            self._cool_down_auto_login(_AUTO_LOGIN_FAILURE_COOLDOWN_SECONDS)
+            self._cool_down_auto_login(_AUTO_LOGIN_TEMP_LIMIT_COOLDOWN_SECONDS)
             return False
 
         self._auto_login_retry_after_monotonic = 0.0
