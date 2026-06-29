@@ -401,13 +401,14 @@ class XScraper:
 
     async def _find_visible_target(self, page, selector: str, *, timeout_ms: int):
         locator = page.locator(selector)
-        count = await locator.count()
-        if count <= 0:
-            return None
-        max_candidates = min(count, 12)
         timeout = max(200, timeout_ms)
         deadline = time.monotonic() + (timeout / 1000.0)
         while time.monotonic() < deadline:
+            try:
+                count = await locator.count()
+            except PlaywrightError:
+                count = 0
+            max_candidates = min(count, 12)
             for index in range(max_candidates):
                 target = locator.nth(index)
                 try:

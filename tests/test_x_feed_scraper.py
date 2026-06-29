@@ -57,6 +57,18 @@ class _FakeLocator:
         return self._targets[index]
 
 
+class _DelayedLocator(_FakeLocator):
+    def __init__(self, targets: list[_FakeTarget], *, empty_counts: int) -> None:
+        super().__init__(targets)
+        self._empty_counts = empty_counts
+
+    async def count(self) -> int:
+        if self._empty_counts > 0:
+            self._empty_counts -= 1
+            return 0
+        return await super().count()
+
+
 class _FakeLocatorPage:
     def __init__(self, mapping: dict[str, _FakeLocator]) -> None:
         self._mapping = mapping
@@ -436,6 +448,19 @@ class XFeedScraperTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(first.clicked)
         self.assertTrue(second.clicked)
         self.assertEqual(second.filled, "hello")
+
+    async def test_fill_first_visible_waits_for_delayed_candidates(self) -> None:
+        selector = "input[name='text']"
+        target = _FakeTarget(visible=True)
+        page = _FakeLocatorPage({selector: _DelayedLocator([target], empty_counts=2)})
+        scraper = XScraper(SimpleNamespace(), 1000)
+
+        ok = await scraper._fill_first_visible(page, selector, "hello")
+
+        self.assertTrue(ok)
+        self.assertTrue(target.clicked)
+        self.assertEqual(target.filled, "hello")
+        self.assertGreaterEqual(page.wait_for_timeout.await_count, 2)
 
     async def test_try_auto_login_does_not_goto_when_already_in_login_flow(self) -> None:
         page = SimpleNamespace(
