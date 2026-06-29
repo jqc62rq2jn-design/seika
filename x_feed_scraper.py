@@ -315,7 +315,11 @@ class XScraper:
     @staticmethod
     def _is_login_flow_url(url: str) -> bool:
         normalized = (url or "").lower()
-        return "/i/flow/login" in normalized or normalized.rstrip("/").endswith("/login")
+        return (
+            "/i/flow/login" in normalized
+            or ("/i/jf/onboarding/web" in normalized and "mode=login" in normalized)
+            or normalized.rstrip("/").endswith("/login")
+        )
 
     async def _try_auto_login(self, page) -> bool:
         if not self.login_username or not self.login_password:
@@ -336,20 +340,27 @@ class XScraper:
             if not await self._fill_first_visible(
                 page,
                 "input[name='text'], input[autocomplete='username'], input[autocomplete='email'], "
-                "input[data-testid='ocfEnterTextTextInput'], input[inputmode='text']",
+                "input[name='username_or_email'], input[data-testid='ocfEnterTextTextInput'], "
+                "input[inputmode='text'], input[type='text']",
                 self.login_username,
             ):
                 logging.warning("X 自動ログイン: ユーザー名入力欄を検出できませんでした。")
                 return False
-            if not await self._click_first_visible(
+
+            if not await self._has_visible(
                 page,
-                "button[data-testid='LoginForm_Login_Button'], button:has-text('次へ'), button:has-text('Next'), "
-                "div[role='button']:has-text('次へ'), div[role='button']:has-text('Next'), "
-                "button:has-text('Sign in'), div[role='button']:has-text('Sign in')",
+                "input[name='password'], input[type='password'], input[autocomplete='current-password']",
             ):
-                logging.warning("X 自動ログイン: 次へボタンを検出できませんでした。")
-                return False
-            await page.wait_for_timeout(800)
+                if not await self._click_first_visible(
+                    page,
+                    "button[data-testid='LoginForm_Login_Button'], button:has-text('次へ'), button:has-text('Next'), "
+                    "div[role='button']:has-text('次へ'), div[role='button']:has-text('Next'), "
+                    "button:has-text('Continue'), div[role='button']:has-text('Continue'), "
+                    "button:has-text('Sign in'), div[role='button']:has-text('Sign in')",
+                ):
+                    logging.warning("X 自動ログイン: 次へボタンを検出できませんでした。")
+                    return False
+                await page.wait_for_timeout(800)
 
             if not await self._has_visible(
                 page,
@@ -359,13 +370,15 @@ class XScraper:
                 if await self._fill_first_visible(
                     page,
                     "input[name='text'], input[autocomplete='username'], input[autocomplete='email'], "
-                    "input[data-testid='ocfEnterTextTextInput'], input[inputmode='text']",
+                    "input[name='username_or_email'], input[data-testid='ocfEnterTextTextInput'], "
+                    "input[inputmode='text'], input[type='text']",
                     challenge_value,
                 ):
                     await self._click_first_visible(
                         page,
                         "button:has-text('次へ'), button:has-text('Next'), "
-                        "div[role='button']:has-text('次へ'), div[role='button']:has-text('Next')",
+                        "div[role='button']:has-text('次へ'), div[role='button']:has-text('Next'), "
+                        "button:has-text('Continue'), div[role='button']:has-text('Continue')",
                     )
                     await page.wait_for_timeout(800)
 
@@ -380,7 +393,8 @@ class XScraper:
             clicked = await self._click_first_visible(
                 page,
                 "button[data-testid='LoginForm_Login_Button'], button:has-text('ログイン'), button:has-text('Log in'), "
-                "div[role='button']:has-text('ログイン'), div[role='button']:has-text('Log in')",
+                "div[role='button']:has-text('ログイン'), div[role='button']:has-text('Log in'), "
+                "button:has-text('Continue'), div[role='button']:has-text('Continue')",
             )
             if not clicked:
                 await page.keyboard.press("Enter")
