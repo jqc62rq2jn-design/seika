@@ -609,6 +609,11 @@ def _build_kintai_config() -> KintaiAutomationConfig:
             "SEIKA_KINTAI_NIGHT_BREAK_MINUTES",
             default="120",
         ),
+        workplace=first_env(
+            "KINTAI_WORKPLACE",
+            "SEIKA_KINTAI_WORKPLACE",
+            default="office",
+        ),
         shift_schedule_path=first_env(
             "KINTAI_SHIFT_SCHEDULE_PATH",
             "SEIKA_KINTAI_SHIFT_SCHEDULE_PATH",
@@ -623,11 +628,13 @@ async def _execute_kintai_run(
     kintai_config: KintaiAutomationConfig,
     request_send_mail: bool,
     source: str,
+    workplace: str | None = None,
 ) -> KintaiRunResult:
     return await run_kintai_automation(
         kintai_config,
         source=source,
         request_send_mail=request_send_mail,
+        workplace=workplace,
         logger=logger,
     )
 
@@ -1054,6 +1061,7 @@ async def _run_kintai_slash(
     request_send_mail: bool,
     source: str,
     result_tag: str,
+    workplace: str | None = None,
 ) -> None:
     if not await _ensure_operator(interaction):
         return
@@ -1073,6 +1081,7 @@ async def _run_kintai_slash(
             kintai_config,
             request_send_mail,
             source,
+            workplace,
         )
         kintai_auto_run_service.record_manual_claim(
             source=source,
@@ -1084,6 +1093,7 @@ async def _run_kintai_slash(
     mode_line = "モード: テスト（メール送信直前で停止）" if not request_send_mail else None
     lines = [
         f"結果: ok={result.ok} skipped={result.skipped}",
+        f"勤務場所指定: {'自宅' if workplace == 'home' else 'オフィス' if workplace == 'office' else '自動（未指定時はオフィス）'}",
         f"メール送信: {'実行' if result.sent_mail else '未実行'}",
         f"理由: {mask_sensitive_ids(result.reason)}",
         f"スクリーンショット: {describe_kintai_screenshot(result.screenshot_path)}",

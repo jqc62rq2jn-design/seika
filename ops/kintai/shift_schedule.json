@@ -12,7 +12,7 @@
     ]
   },
   "defaults": {
-    "work_place": "office",
+    "workplace": "office",
     "request_daily_approval_mail": true,
     "request_closing_approval_mail": true,
     "overtime_plus_minutes": 10
@@ -107,7 +107,7 @@
         ]
       },
       "defaults": {
-        "work_place": "office",
+        "workplace": "office",
         "request_daily_approval_mail": true,
         "request_closing_approval_mail": true,
         "overtime_plus_minutes": 10
@@ -202,7 +202,7 @@
         ]
       },
       "defaults": {
-        "work_place": "office",
+        "workplace": "office",
         "request_daily_approval_mail": true,
         "request_closing_approval_mail": true,
         "overtime_plus_minutes": 10
@@ -297,7 +297,7 @@
         ]
       },
       "defaults": {
-        "work_place": "office",
+        "workplace": "office",
         "request_daily_approval_mail": true,
         "request_closing_approval_mail": true,
         "overtime_plus_minutes": 10

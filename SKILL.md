@@ -53,6 +53,8 @@
 - `end_time` は加算前の値（例: `3200`）を保存する。
 - 残業分は `overtime_plus_minutes` で保持し、実入力時に加算する。
 - `apply_offset_days` は任意項目とし、未指定時は夜勤判定から自動算出する。
+- 勤務場所は `workplace` に `office` または `home` を保存する。日別、シフトテンプレート、月の `defaults` の順で上位設定を優先し、すべて未指定なら `office` とする。
+- 既存データの `work_place` は互換入力として読み取れるが、新規・更新時は `workplace` を使う。
 - 日別データは `entries` に `date` または `work_date` と `shift` を持たせる。
 - `updated_at`、`version` などのメタ情報を月ごとに持たせてよい。
 - 同じ `target_month` を再生成した場合は、その月の要素だけを置き換える。

@@ -608,6 +608,7 @@ class KintaiAutoRunService:
             "default_end_time": kintai_config.end_time,
             "default_break_minutes": kintai_config.break_minutes,
             "default_night_break_minutes": kintai_config.night_break_minutes,
+            "default_workplace": kintai_config.workplace,
         }
         return json.dumps(payload, ensure_ascii=False, sort_keys=True)
 
