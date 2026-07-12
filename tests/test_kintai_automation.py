@@ -11,6 +11,7 @@ from unittest.mock import patch
 from kintai_automation import (
     _ALLOWED_DIALOG_MESSAGES,
     add_minutes_to_hhmm,
+    apply_kintai_workplace_override,
     basic_info_period_contains_date,
     contains_kintai_trigger,
     detect_stale_basic_info_period,
@@ -20,9 +21,12 @@ from kintai_automation import (
     is_allowed_kintai_url,
     is_execution_context_destroyed_error,
     is_shift_schedule_current_for_run_date,
+    kintai_workplace_selectors,
+    KintaiWorkAssignment,
     KintaiPreflightDecision,
     KintaiClosingDecision,
     load_shift_schedule,
+    normalize_kintai_workplace,
     normalize_shift_schedule,
     KintaiAutomationConfig,
     parse_basic_info_period_date_range,
@@ -83,6 +87,40 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
     def test_add_minutes_to_hhmm_handles_24plus_time(self) -> None:
         self.assertEqual(add_minutes_to_hhmm("3200", 10), "3210")
         self.assertEqual(add_minutes_to_hhmm("0815", 45), "0900")
+
+    def test_normalize_kintai_workplace_accepts_supported_labels(self) -> None:
+        self.assertEqual(normalize_kintai_workplace(None, default="office"), "office")
+        self.assertEqual(normalize_kintai_workplace("Office"), "office")
+        self.assertEqual(normalize_kintai_workplace("オフィス"), "office")
+        self.assertEqual(normalize_kintai_workplace("Home"), "home")
+        self.assertEqual(normalize_kintai_workplace("自宅"), "home")
+        self.assertEqual(normalize_kintai_workplace("在宅"), "home")
+        with self.assertRaises(ValueError):
+            normalize_kintai_workplace("remote")
+
+    def test_kintai_workplace_selectors_map_to_verified_ids(self) -> None:
+        self.assertEqual(
+            kintai_workplace_selectors("office", row_index=3),
+            ("#workPlaceKbnOffice3", "#workPlaceKbnHome3"),
+        )
+        self.assertEqual(
+            kintai_workplace_selectors("home", row_index=3),
+            ("#workPlaceKbnHome3", "#workPlaceKbnOffice3"),
+        )
+
+    def test_apply_kintai_workplace_override_replaces_all_assignments(self) -> None:
+        assignment = KintaiWorkAssignment(
+            work_date=dt.date(2026, 7, 11),
+            apply_run_date=dt.date(2026, 7, 12),
+            start_time="2000",
+            end_time="3210",
+            break_minutes="0",
+            night_break_minutes="120",
+            workplace="office",
+        )
+        overridden = apply_kintai_workplace_override((assignment,), "自宅")
+        self.assertEqual(overridden[0].workplace, "home")
+        self.assertEqual(apply_kintai_workplace_override((assignment,), None), (assignment,))
 
     def test_derive_effective_apply_offset_days_prefers_explicit(self) -> None:
         template = {"start_time": "0900", "end_time": "1700", "apply_offset_days": "2"}
@@ -427,6 +465,71 @@ class KintaiAutomationHelpersTests(unittest.TestCase):
         self.assertEqual(selected.start_time, "2000")
         self.assertEqual(selected.end_time, "3210")
         self.assertEqual(selected.target_work_dates, ("2026-02-01",))
+        self.assertEqual(selected.work_assignments[0].workplace, "office")
+
+    def test_select_shift_schedule_for_run_date_resolves_workplace_precedence(self) -> None:
+        schedule = {
+            "version": 1,
+            "target_month": "2026-02",
+            "defaults": {"work_place": "home"},
+            "shift_templates": {
+                "H": {
+                    "start_time": "2000",
+                    "end_time": "3200",
+                    "workplace": "office",
+                }
+            },
+            "entries": [
+                {"work_date": "2026-02-01", "shift": "H", "workplace": "自宅"}
+            ],
+        }
+        selected = select_shift_schedule_for_run_date(
+            schedule,
+            run_date=dt.date(2026, 2, 2),
+            default_start_time="2000",
+            default_end_time="3210",
+            default_break_minutes="0",
+            default_night_break_minutes="120",
+            default_workplace="office",
+        )
+        self.assertFalse(selected.skipped)
+        self.assertEqual(selected.work_assignments[0].workplace, "home")
+
+        del schedule["entries"][0]["workplace"]
+        selected = select_shift_schedule_for_run_date(
+            schedule,
+            run_date=dt.date(2026, 2, 2),
+            default_start_time="2000",
+            default_end_time="3210",
+            default_break_minutes="0",
+            default_night_break_minutes="120",
+            default_workplace="home",
+        )
+        self.assertEqual(selected.work_assignments[0].workplace, "office")
+
+        del schedule["shift_templates"]["H"]["workplace"]
+        selected = select_shift_schedule_for_run_date(
+            schedule,
+            run_date=dt.date(2026, 2, 2),
+            default_start_time="2000",
+            default_end_time="3210",
+            default_break_minutes="0",
+            default_night_break_minutes="120",
+            default_workplace="office",
+        )
+        self.assertEqual(selected.work_assignments[0].workplace, "home")
+
+        schedule["defaults"] = {}
+        selected = select_shift_schedule_for_run_date(
+            schedule,
+            run_date=dt.date(2026, 2, 2),
+            default_start_time="2000",
+            default_end_time="3210",
+            default_break_minutes="0",
+            default_night_break_minutes="120",
+            default_workplace="home",
+        )
+        self.assertEqual(selected.work_assignments[0].workplace, "home")
 
     def test_select_shift_schedule_for_run_date_reads_months_array(self) -> None:
         schedule = {

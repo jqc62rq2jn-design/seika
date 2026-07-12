@@ -507,6 +507,7 @@ python3 -m unittest \
 
 - 資格情報は `.env` から読みます（`KINTAI_*` または後方互換の `SEIKA_KINTAI_*`）。
 - 既定で headful/slow-mo/画面保持が有効です。不要なら `--headless` / `--slow-mo-ms 0` / `--hold-seconds 0` を指定します。
+- 勤務場所は `--workplace office` / `--workplace home` で上書きできます。未指定時はシフトJSON、環境変数 `KINTAI_WORKPLACE`、最終既定値 `office` の順で解決します。
 - `--send-mail` は実送信を行います（さらに環境側で `KINTAI_FINAL_MAIL_SEND_ENABLED=true` が必要です）。
 - `kintai_auto_run` は月中（1-15日）と月末（16日-月末）の締め申請を別期間として扱い、状態ファイル上で申請済み/申請中/承認済みになった締め期間は future plan から再実行対象として外します。
 
@@ -549,8 +550,8 @@ security add-generic-password -a smtp_password -s seika-icloud-smtp -w
 - `/seika link <x|pixiv|youtube|cover|coveredge|apple_newsroom|white_house|openai_release|zzz>`: 指定した feed が監視しているリンク一覧を表示
 - `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（`agent_message` を都度リアルタイム送信、返信内の機密情報は自動マスク）
 - `@seika <prompt>`: 上記 `/seika codex` と同等の実行仕様で起動（後方互換として `@seika codex <prompt>` も可）
-- `/kintai`: 勤怠申請を実行（メール送信まで実施）
-- `/kintai_test`: 勤怠テスト実行（メール送信画面で承認者1チェックまで行い、最終メール送信はしない）
+- `/kintai [workplace]`: 勤怠申請を実行（勤務場所は「オフィス」/「自宅」から任意選択、省略時はオフィス。メール送信まで実施）
+- `/kintai_test [workplace]`: 勤怠テスト実行（勤務場所の指定方法は同じ。メール送信画面で承認者1チェックまで行い、最終メール送信はしない）
   - 例: Discord Snowflake ID、メールアドレス、IPアドレス、APIキー/トークン、password/secret、秘密鍵ブロック
 
 ## Main Files

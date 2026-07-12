@@ -300,21 +300,43 @@ class SeikaCommandHandlers:
             await self.link(interaction, feed=feed)
 
         @self.deps.tree.command(name="kintai", description="勤怠を申請（メール送信まで実行）")
-        async def kintai(interaction: discord.Interaction) -> None:
+        @app_commands.describe(workplace="勤務場所（未指定時はオフィス）")
+        @app_commands.choices(
+            workplace=[
+                app_commands.Choice(name="オフィス", value="office"),
+                app_commands.Choice(name="自宅", value="home"),
+            ]
+        )
+        async def kintai(
+            interaction: discord.Interaction,
+            workplace: app_commands.Choice[str] | None = None,
+        ) -> None:
             await self.deps.run_kintai_slash(
                 interaction,
                 request_send_mail=True,
                 source="slash",
                 result_tag="[kintai結果]",
+                workplace=workplace.value if workplace is not None else None,
             )
 
         @self.deps.tree.command(name="kintai_test", description="勤怠をテスト実行（メール送信直前で停止）")
-        async def kintai_test(interaction: discord.Interaction) -> None:
+        @app_commands.describe(workplace="勤務場所（未指定時はオフィス）")
+        @app_commands.choices(
+            workplace=[
+                app_commands.Choice(name="オフィス", value="office"),
+                app_commands.Choice(name="自宅", value="home"),
+            ]
+        )
+        async def kintai_test(
+            interaction: discord.Interaction,
+            workplace: app_commands.Choice[str] | None = None,
+        ) -> None:
             await self.deps.run_kintai_slash(
                 interaction,
                 request_send_mail=False,
                 source="slash_test",
                 result_tag="[kintaiテスト結果]",
+                workplace=workplace.value if workplace is not None else None,
             )
 
         seika_group.add_command(policy_group)

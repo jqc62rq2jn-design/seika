@@ -5,9 +5,9 @@ import datetime as dt
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Literal, Mapping
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
@@ -53,6 +53,77 @@ class KintaiAutomationError(RuntimeError):
     pass
 
 
+KintaiWorkplace = Literal["office", "home"]
+DEFAULT_KINTAI_WORKPLACE: KintaiWorkplace = "office"
+_KINTAI_WORKPLACE_ALIASES: dict[str, KintaiWorkplace] = {
+    "office": "office",
+    "オフィス": "office",
+    "home": "home",
+    "自宅": "home",
+    "在宅": "home",
+}
+
+
+def normalize_kintai_workplace(
+    value: object,
+    *,
+    default: object | None = None,
+) -> KintaiWorkplace:
+    candidate = "" if value is None else str(value).strip()
+    if not candidate:
+        candidate = "" if default is None else str(default).strip()
+    normalized = candidate.casefold()
+    workplace = _KINTAI_WORKPLACE_ALIASES.get(normalized)
+    if workplace is None:
+        raise ValueError(
+            "勤務場所は office/オフィス または home/自宅 のいずれかで指定してください。"
+            f" value={candidate!r}"
+        )
+    return workplace
+
+
+def kintai_workplace_selectors(
+    workplace: object,
+    *,
+    row_index: int,
+) -> tuple[str, str]:
+    normalized = normalize_kintai_workplace(workplace)
+    if normalized == "office":
+        return f"#workPlaceKbnOffice{row_index}", f"#workPlaceKbnHome{row_index}"
+    return f"#workPlaceKbnHome{row_index}", f"#workPlaceKbnOffice{row_index}"
+
+
+def apply_kintai_workplace_override(
+    assignments: tuple[KintaiWorkAssignment, ...],
+    workplace: object | None,
+) -> tuple[KintaiWorkAssignment, ...]:
+    if workplace is None or not str(workplace).strip():
+        return assignments
+    normalized = normalize_kintai_workplace(workplace)
+    return tuple(replace(assignment, workplace=normalized) for assignment in assignments)
+
+
+def _mapping_workplace_value(mapping: Mapping[str, object]) -> object | None:
+    for key in ("workplace", "work_place"):
+        if key in mapping and str(mapping.get(key, "")).strip():
+            return mapping.get(key)
+    return None
+
+
+def _resolve_assignment_workplace(
+    *,
+    entry: Mapping[str, object],
+    template: Mapping[str, object],
+    month_defaults: Mapping[str, object],
+    default_workplace: object,
+) -> KintaiWorkplace:
+    for mapping in (entry, template, month_defaults):
+        value = _mapping_workplace_value(mapping)
+        if value is not None:
+            return normalize_kintai_workplace(value)
+    return normalize_kintai_workplace(default_workplace, default=DEFAULT_KINTAI_WORKPLACE)
+
+
 @dataclass(frozen=True)
 class KintaiAutomationConfig:
     login_url: str
@@ -68,6 +139,7 @@ class KintaiAutomationConfig:
     end_time: str = "3210"
     break_minutes: str = "0"
     night_break_minutes: str = "120"
+    workplace: KintaiWorkplace | str = DEFAULT_KINTAI_WORKPLACE
     shift_schedule_path: str = ""
     final_mail_send_enabled: bool = False
     debug_hold_seconds: int = 0
@@ -93,6 +165,7 @@ class KintaiWorkAssignment:
     end_time: str
     break_minutes: str
     night_break_minutes: str
+    workplace: KintaiWorkplace
 
 
 @dataclass(frozen=True)
@@ -594,6 +667,14 @@ def _validate_shift_schedule_month(month: Mapping[str, object], *, target_month:
     if not isinstance(shift_templates, dict) or not shift_templates:
         return f"target_month={target_month} の shift_templates が未設定です。"
 
+    workplace_mappings: list[tuple[str, Mapping[str, object]]] = []
+    month_defaults = month.get("defaults")
+    if isinstance(month_defaults, Mapping):
+        workplace_mappings.append(("defaults", month_defaults))
+    for shift_code, template in shift_templates.items():
+        if isinstance(template, Mapping):
+            workplace_mappings.append((f"shift_templates.{shift_code}", template))
+
     entries = month.get("entries")
     if not isinstance(entries, list) or not entries:
         return f"target_month={target_month} の entries が未設定です。"
@@ -602,12 +683,20 @@ def _validate_shift_schedule_month(month: Mapping[str, object], *, target_month:
     for entry in entries:
         if not isinstance(entry, Mapping):
             continue
+        workplace_mappings.append(("entries[]", entry))
         work_date = parse_schedule_date(entry.get("work_date") or entry.get("date"))
         if work_date and work_date.strftime("%Y-%m") == target_month:
             has_target_month_entry = True
-            break
     if not has_target_month_entry:
         return f"entries に target_month={target_month} の勤務日がありません。"
+    for location, mapping in workplace_mappings:
+        workplace_value = _mapping_workplace_value(mapping)
+        if workplace_value is None:
+            continue
+        try:
+            normalize_kintai_workplace(workplace_value)
+        except ValueError as exc:
+            return f"target_month={target_month} の {location} に不正な勤務場所があります: {exc}"
     return ""
 
 
@@ -649,6 +738,7 @@ def select_shift_schedule_for_run_date(
     default_end_time: str,
     default_break_minutes: str,
     default_night_break_minutes: str,
+    default_workplace: object = DEFAULT_KINTAI_WORKPLACE,
 ) -> KintaiScheduleSelection:
     matches, match_error = _collect_matching_work_assignments(
         schedule,
@@ -656,6 +746,7 @@ def select_shift_schedule_for_run_date(
         default_end_time=default_end_time,
         default_break_minutes=default_break_minutes,
         default_night_break_minutes=default_night_break_minutes,
+        default_workplace=default_workplace,
         predicate=lambda work_date, _entry, template, _month_defaults: (
             work_date + dt.timedelta(days=derive_effective_apply_offset_days(template)) == run_date
         ),
@@ -827,6 +918,7 @@ def resolve_kintai_preflight(
         default_end_time=config.end_time,
         default_break_minutes=config.break_minutes,
         default_night_break_minutes=config.night_break_minutes,
+        default_workplace=config.workplace,
     )
     due_assignments, due_assignment_error = collect_shift_schedule_due_assignments(
         schedule,
@@ -835,6 +927,7 @@ def resolve_kintai_preflight(
         default_end_time=config.end_time,
         default_break_minutes=config.break_minutes,
         default_night_break_minutes=config.night_break_minutes,
+        default_workplace=config.workplace,
     )
     if due_assignment_error:
         return KintaiPreflightDecision(
@@ -858,6 +951,7 @@ def resolve_kintai_preflight(
             default_end_time=config.end_time,
             default_break_minutes=config.break_minutes,
             default_night_break_minutes=config.night_break_minutes,
+            default_workplace=config.workplace,
         )
         if closing_error:
             return KintaiPreflightDecision(
@@ -995,6 +1089,7 @@ def _build_work_assignment(
     default_end_time: str,
     default_break_minutes: str,
     default_night_break_minutes: str,
+    default_workplace: object,
 ) -> KintaiWorkAssignment:
     apply_offset = derive_effective_apply_offset_days(template)
     overtime_plus_minutes = parse_optional_int(
@@ -1017,6 +1112,12 @@ def _build_work_assignment(
     ).strip()
     if not night_break_minutes:
         night_break_minutes = default_night_break_minutes
+    workplace = _resolve_assignment_workplace(
+        entry=entry,
+        template=template,
+        month_defaults=month_defaults,
+        default_workplace=default_workplace,
+    )
 
     return KintaiWorkAssignment(
         work_date=work_date,
@@ -1025,6 +1126,7 @@ def _build_work_assignment(
         end_time=end_time,
         break_minutes=break_minutes,
         night_break_minutes=night_break_minutes,
+        workplace=workplace,
     )
 
 
@@ -1035,6 +1137,7 @@ def _collect_matching_work_assignments(
     default_end_time: str,
     default_break_minutes: str,
     default_night_break_minutes: str,
+    default_workplace: object,
     predicate: Callable[[dt.date, Mapping[str, object], Mapping[str, object], Mapping[str, object]], bool],
 ) -> tuple[tuple[KintaiWorkAssignment, ...], str]:
     months = iter_shift_schedule_months(schedule)
@@ -1074,9 +1177,10 @@ def _collect_matching_work_assignments(
                     default_end_time=default_end_time,
                     default_break_minutes=default_break_minutes,
                     default_night_break_minutes=default_night_break_minutes,
+                    default_workplace=default_workplace,
                 )
             except ValueError as exc:
-                return (), f"シフトJSONの時刻が不正です: {exc}"
+                return (), f"シフトJSONの入力値が不正です: {exc}"
             if work_date in assignments_by_date:
                 return (
                     (),
@@ -1098,6 +1202,7 @@ def collect_shift_schedule_period_assignments(
     default_end_time: str,
     default_break_minutes: str,
     default_night_break_minutes: str,
+    default_workplace: object = DEFAULT_KINTAI_WORKPLACE,
 ) -> tuple[tuple[KintaiWorkAssignment, ...], str]:
     return _collect_matching_work_assignments(
         schedule,
@@ -1105,6 +1210,7 @@ def collect_shift_schedule_period_assignments(
         default_end_time=default_end_time,
         default_break_minutes=default_break_minutes,
         default_night_break_minutes=default_night_break_minutes,
+        default_workplace=default_workplace,
         predicate=lambda work_date, _entry, _template, _month_defaults: period_start <= work_date <= period_end,
     )
 
@@ -1117,6 +1223,7 @@ def collect_shift_schedule_due_assignments(
     default_end_time: str,
     default_break_minutes: str,
     default_night_break_minutes: str,
+    default_workplace: object = DEFAULT_KINTAI_WORKPLACE,
 ) -> tuple[tuple[KintaiWorkAssignment, ...], str]:
     current_month_start = run_date.replace(day=1)
     previous_month_end = current_month_start - dt.timedelta(days=1)
@@ -1127,6 +1234,7 @@ def collect_shift_schedule_due_assignments(
         default_end_time=default_end_time,
         default_break_minutes=default_break_minutes,
         default_night_break_minutes=default_night_break_minutes,
+        default_workplace=default_workplace,
         predicate=lambda work_date, _entry, template, _month_defaults: (
             oldest_relevant_work_date <= work_date
             and work_date + dt.timedelta(days=derive_effective_apply_offset_days(template)) <= run_date
@@ -1175,6 +1283,7 @@ def resolve_auto_run_closing_decision(
     default_end_time: str,
     default_break_minutes: str,
     default_night_break_minutes: str,
+    default_workplace: object = DEFAULT_KINTAI_WORKPLACE,
 ) -> tuple[KintaiClosingDecision | None, str]:
     current_month_start = run_date.replace(day=1)
     previous_month_end = current_month_start - dt.timedelta(days=1)
@@ -1194,6 +1303,7 @@ def resolve_auto_run_closing_decision(
             default_end_time=default_end_time,
             default_break_minutes=default_break_minutes,
             default_night_break_minutes=default_night_break_minutes,
+            default_workplace=default_workplace,
         )
         if assignment_error:
             return None, assignment_error
@@ -1227,6 +1337,7 @@ async def run_kintai_automation(
     *,
     source: str,
     request_send_mail: bool,
+    workplace: object | None = None,
     logger: logging.Logger | None = None,
 ) -> KintaiRunResult:
     active_logger = logger or logging.getLogger(__name__)
@@ -1236,6 +1347,27 @@ async def run_kintai_automation(
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     screenshot_path = artifacts_dir / f"kintai-{stamp}.png"
+    try:
+        config_workplace = normalize_kintai_workplace(
+            config.workplace,
+            default=DEFAULT_KINTAI_WORKPLACE,
+        )
+        workplace_override = (
+            normalize_kintai_workplace(workplace)
+            if workplace is not None and str(workplace).strip()
+            else None
+        )
+    except ValueError as exc:
+        return KintaiRunResult(
+            ok=False,
+            skipped=False,
+            sent_mail=False,
+            reason=str(exc),
+            final_url="",
+            screenshot_path=str(screenshot_path),
+            dialogs=(),
+            source=source,
+        )
     tz = ZoneInfo(config.timezone)
     now_local = dt.datetime.now(tz)
     run_date = now_local.date()
@@ -2119,11 +2251,16 @@ async def run_kintai_automation(
                                 end_time=input_end_time,
                                 break_minutes=input_break_minutes,
                                 night_break_minutes=input_night_break_minutes,
+                                workplace=config_workplace,
                             ),
                         )
                         if preflight.daily_target_date is not None
                         else ()
                     )
+                )
+                daily_due_assignments = apply_kintai_workplace_override(
+                    daily_due_assignments,
+                    workplace_override,
                 )
                 closing_work_dates = (
                     {assignment.work_date for assignment in closing_decision.work_assignments}
@@ -2213,23 +2350,35 @@ async def run_kintai_automation(
                     row_index: int,
                     row_apply,
                 ) -> None:
-                    office_selector = f"#workPlaceKbnOffice{row_index}"
-                    office_locator = page.locator(office_selector)
-                    if await office_locator.count() == 0:
+                    selected_selector, counterpart_selector = kintai_workplace_selectors(
+                        assignment.workplace,
+                        row_index=row_index,
+                    )
+                    selected_locator = page.locator(selected_selector)
+                    workplace_label = "オフィス" if assignment.workplace == "office" else "自宅"
+                    if await selected_locator.count() == 0:
                         raise KintaiAutomationError(
-                            "対象日の就業場所（オフィス）チェックボックスが見つかりませんでした。"
+                            f"対象日の就業場所（{workplace_label}）チェックボックスが見つかりませんでした。"
                         )
 
-                    if not await office_locator.is_checked():
-                        await office_locator.check(force=True)
-                    if not await office_locator.is_checked():
+                    if not await selected_locator.is_checked():
+                        await selected_locator.check(force=True)
+                    if not await selected_locator.is_checked():
                         raise KintaiAutomationError(
-                            "対象日の就業場所（オフィス）をチェック状態にできませんでした。"
+                            f"対象日の就業場所（{workplace_label}）をチェック状態にできませんでした。"
                         )
 
-                    home_locator = page.locator(f"#workPlaceKbnHome{row_index}")
-                    if await home_locator.count() > 0 and await home_locator.is_checked():
-                        await home_locator.uncheck()
+                    counterpart_locator = page.locator(counterpart_selector)
+                    if await counterpart_locator.count() > 0 and await counterpart_locator.is_checked():
+                        await counterpart_locator.uncheck()
+                    if await counterpart_locator.count() > 0 and await counterpart_locator.is_checked():
+                        raise KintaiAutomationError(
+                            "対象日の就業場所チェックを一つに絞れませんでした。"
+                        )
+                    if not await selected_locator.is_checked():
+                        raise KintaiAutomationError(
+                            f"対象日の就業場所（{workplace_label}）チェックが解除されました。"
+                        )
 
                     await page.locator(f"#startTimeInput{row_index}").fill(assignment.start_time)
                     await page.locator(f"#endTimeInput{row_index}").fill(assignment.end_time)

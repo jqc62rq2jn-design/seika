@@ -87,6 +87,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="local-cli",
         help="Execution source label for logs/result (default: local-cli).",
     )
+    parser.add_argument(
+        "--workplace",
+        choices=("office", "home"),
+        default=None,
+        help="Workplace override. If omitted, schedule/config is used and ultimately defaults to office.",
+    )
 
     return parser
 
@@ -164,6 +170,11 @@ async def _main_async(argv: list[str]) -> int:
             "SEIKA_KINTAI_NIGHT_BREAK_MINUTES",
             default="120",
         ),
+        workplace=first_env(
+            "KINTAI_WORKPLACE",
+            "SEIKA_KINTAI_WORKPLACE",
+            default="office",
+        ),
         shift_schedule_path=first_env(
             "KINTAI_SHIFT_SCHEDULE_PATH",
             "SEIKA_KINTAI_SHIFT_SCHEDULE_PATH",
@@ -177,6 +188,7 @@ async def _main_async(argv: list[str]) -> int:
         cfg,
         source=args.source,
         request_send_mail=bool(args.send_mail),
+        workplace=args.workplace,
     )
 
     print("\\n".join(
