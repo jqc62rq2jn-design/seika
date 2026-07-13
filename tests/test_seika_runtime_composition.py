@@ -245,6 +245,13 @@ class SeikaRuntimeCompositionTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(self.runtime._is_operator(101))
             self.assertTrue(self.runtime._is_operator(202))
 
+    def test_command_authorization_fails_closed_without_operator_ids(self) -> None:
+        with (
+            patch.object(self.runtime, "config", SimpleNamespace(operator_user_ids=set())),
+            patch.dict(os.environ, {"SEIKA_COMMAND_ALLOWED_USER_IDS": ""}),
+        ):
+            self.assertFalse(self.runtime._is_operator(101))
+
 
 if __name__ == "__main__":
     unittest.main()

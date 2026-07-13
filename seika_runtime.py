@@ -1465,8 +1465,12 @@ def _log_boot_configuration() -> None:
     logger.info("[boot] logged in user=%s user_id=%s", client.user, client.user.id)
     logger.info(
         "[join] config guild=%s channels=%s automatic_limits=disabled",
-        config.target_guild_id or "ALL",
-        sorted(config.target_channel_ids) if config.target_channel_ids else "ALL",
+        config.target_guild_id or "DISABLED",
+        (
+            sorted(config.target_channel_ids)
+            if config.target_channel_ids
+            else ("ALL_EXPLICIT" if config.allow_all_talk_channels else "DISABLED")
+        ),
     )
     logger.info(
         (
@@ -1499,7 +1503,7 @@ def _log_boot_configuration() -> None:
         config.kintai_auto_run_state_path,
         config.kintai_auto_run_plan_path,
     )
-    logger.info("[command] operators=%s", sorted(config.operator_user_ids))
+    logger.info("[command] operator_count=%s", len(config.operator_user_ids))
     logger.info(
         "[command] codex enabled=%s workspace=%s sandbox=%s timeout=%ss thread_state_path=%s",
         config.codex_exec_enabled,

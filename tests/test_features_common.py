@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from features.common import (
+    in_target_scope,
+    is_explicit_talk_channel,
     record_bot_message_activity,
     record_human_message_activity,
     send_chat_response,
@@ -27,6 +29,68 @@ class _TypingContext:
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
         self.exit_count += 1
+
+
+class TalkScopeTests(unittest.TestCase):
+    @staticmethod
+    def _message(*, guild_id: int = 123, channel_id: int = 456) -> SimpleNamespace:
+        return SimpleNamespace(
+            guild=SimpleNamespace(id=guild_id),
+            channel=SimpleNamespace(id=channel_id),
+        )
+
+    def test_target_scope_requires_both_guild_and_channel(self) -> None:
+        message = self._message()
+
+        self.assertFalse(
+            in_target_scope(
+                make_config(target_guild_id=0, target_channel_ids=set()),
+                message,
+            )
+        )
+        self.assertFalse(
+            in_target_scope(
+                make_config(target_guild_id=123, target_channel_ids=set()),
+                message,
+            )
+        )
+        self.assertFalse(
+            in_target_scope(
+                make_config(target_guild_id=0, target_channel_ids={456}),
+                message,
+            )
+        )
+        self.assertTrue(in_target_scope(make_config(), message))
+
+    def test_all_channels_opt_in_stays_within_explicit_guild(self) -> None:
+        config = make_config(
+            target_guild_id=123,
+            target_channel_ids=set(),
+            allow_all_talk_channels=True,
+        )
+
+        self.assertTrue(in_target_scope(config, self._message(channel_id=999)))
+        self.assertFalse(in_target_scope(config, self._message(guild_id=999, channel_id=999)))
+
+    def test_all_channels_opt_in_without_guild_stays_disabled(self) -> None:
+        config = make_config(
+            target_guild_id=0,
+            target_channel_ids=set(),
+            allow_all_talk_channels=True,
+        )
+
+        self.assertFalse(in_target_scope(config, self._message(channel_id=999)))
+        self.assertFalse(is_explicit_talk_channel(config, 999))
+
+    def test_invalid_runtime_scope_values_fail_closed(self) -> None:
+        config = SimpleNamespace(
+            target_guild_id="invalid",
+            target_channel_ids={"invalid"},
+            allow_all_talk_channels=True,
+        )
+
+        self.assertFalse(in_target_scope(config, self._message()))
+        self.assertFalse(is_explicit_talk_channel(config, 456))
 
 
 class SplitChatResponseTests(unittest.TestCase):

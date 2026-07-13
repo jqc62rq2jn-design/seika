@@ -95,11 +95,33 @@ def utc_now() -> dt.datetime:
 def in_target_scope(config: SeikaConfig, message: discord.Message) -> bool:
     if message.guild is None:
         return False
-    if config.target_guild_id and message.guild.id != config.target_guild_id:
+    try:
+        target_guild_id = int(getattr(config, "target_guild_id", 0) or 0)
+    except (TypeError, ValueError):
         return False
-    if config.target_channel_ids and message.channel.id not in config.target_channel_ids:
+    if target_guild_id <= 0 or message.guild.id != target_guild_id:
         return False
-    return True
+    if bool(getattr(config, "allow_all_talk_channels", False)):
+        return True
+    return is_explicit_talk_channel(config, message.channel.id)
+
+
+def is_explicit_talk_channel(config: SeikaConfig, channel_id: int) -> bool:
+    try:
+        target_guild_id = int(getattr(config, "target_guild_id", 0) or 0)
+        requested_channel_id = int(channel_id)
+    except (TypeError, ValueError):
+        return False
+    if target_guild_id <= 0:
+        return False
+    for value in getattr(config, "target_channel_ids", None) or ():
+        try:
+            configured_channel_id = int(value)
+        except (TypeError, ValueError):
+            continue
+        if configured_channel_id > 0 and configured_channel_id == requested_channel_id:
+            return True
+    return False
 
 
 async def resolve_reply_author_id(message: discord.Message) -> int | None:

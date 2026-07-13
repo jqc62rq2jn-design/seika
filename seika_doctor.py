@@ -121,14 +121,51 @@ def generate_doctor_checks(
         )
     )
 
-    if config.target_channel_ids:
-        checks.append(DoctorCheck("OK", "config.target_channels", "target channel ids configured"))
+    target_guild_id = int(getattr(config, "target_guild_id", 0) or 0)
+    target_channel_ids = {
+        int(value)
+        for value in (getattr(config, "target_channel_ids", None) or ())
+        if int(value) > 0
+    }
+    allow_all_talk_channels = bool(getattr(config, "allow_all_talk_channels", False))
+    if target_guild_id > 0:
+        checks.append(DoctorCheck("OK", "config.target_guild", "target guild id configured"))
     else:
+        checks.append(
+            DoctorCheck(
+                "ERROR",
+                "config.target_guild",
+                "JOIN_TARGET_GUILD_ID is missing or invalid; guild talk is disabled",
+            )
+        )
+
+    if target_channel_ids:
+        checks.append(DoctorCheck("OK", "config.target_channels", "target channel ids configured"))
+    elif allow_all_talk_channels and target_guild_id > 0:
         checks.append(
             DoctorCheck(
                 "WARN",
                 "config.target_channels",
-                "JOIN_TARGET_CHANNEL_ID(S) is empty",
+                "all channels in the target guild are explicitly enabled",
+            )
+        )
+    else:
+        checks.append(
+            DoctorCheck(
+                "ERROR",
+                "config.target_channels",
+                "JOIN_TARGET_CHANNEL_ID(S) is empty or invalid; guild talk is disabled",
+            )
+        )
+
+    if getattr(config, "operator_user_ids", None):
+        checks.append(DoctorCheck("OK", "config.operators", "operator ids configured"))
+    else:
+        checks.append(
+            DoctorCheck(
+                "ERROR",
+                "config.operators",
+                "SEIKA_OPERATOR_USER_IDS is empty or invalid; operator-only features are disabled",
             )
         )
 

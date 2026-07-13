@@ -15,7 +15,7 @@ from sensitive_masking import (
 class SensitiveMaskingTests(unittest.TestCase):
     def test_masks_keyed_ids(self) -> None:
         text = (
-            "user_id=743527170604924939 "
+            "user_id=111111111111111111 "
             "channel_id: 969628492314574918 "
             "operator_id = 123456789012345678"
         )
@@ -26,12 +26,12 @@ class SensitiveMaskingTests(unittest.TestCase):
         self.assertIn("operator_id =", masked)
 
     def test_masks_scoped_ids(self) -> None:
-        text = "channel:969628492314574918 user:743527170604924939"
+        text = "channel:969628492314574918 user:111111111111111111"
         masked = mask_sensitive_ids(text)
         self.assertEqual(masked, f"channel:{MASK_TOKEN} user:{MASK_TOKEN}")
 
     def test_masks_discord_mentions(self) -> None:
-        text = "<@743527170604924939> <@!743527170604924939> <#969628492314574918> <@&123456789012345678>"
+        text = "<@111111111111111111> <@!111111111111111111> <#969628492314574918> <@&123456789012345678>"
         masked = mask_sensitive_ids(text)
         self.assertEqual(
             masked,
@@ -39,7 +39,7 @@ class SensitiveMaskingTests(unittest.TestCase):
         )
 
     def test_masks_bare_snowflake_ids(self) -> None:
-        text = "owner=743527170604924939 and channel 969628492314574918"
+        text = "owner=111111111111111111 and channel 969628492314574918"
         masked = mask_sensitive_ids(text)
         self.assertEqual(masked.count(MASK_TOKEN), 2)
 

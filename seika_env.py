@@ -169,9 +169,9 @@ def _load_runtime_control_config() -> dict[str, object]:
 
 
 def _load_codex_config() -> dict[str, object]:
-    operator_user_ids = env_csv_ints("SEIKA_OPERATOR_USER_IDS")
-    if not operator_user_ids:
-        operator_user_ids = {743527170604924939}
+    operator_user_ids = {
+        user_id for user_id in env_csv_ints("SEIKA_OPERATOR_USER_IDS") if user_id > 0
+    }
     codex_exec_sandbox = env_choice(
         "SEIKA_CODEX_EXEC_SANDBOX",
         "read-only",
@@ -221,18 +221,21 @@ def _load_codex_config() -> dict[str, object]:
 
 
 def _load_targeting_config() -> dict[str, object]:
-    target_guild_id = env_int("JOIN_TARGET_GUILD_ID", 0)
+    target_guild_id = max(0, env_int("JOIN_TARGET_GUILD_ID", 0))
     common_channel_id = env_int("JOIN_TARGET_CHANNEL_ID", 0)
     fallback_channel_id = env_int("JOIN_STARTER_FALLBACK_CHANNEL_ID", common_channel_id)
     target_channel_ids = set()
-    if common_channel_id:
+    if common_channel_id > 0:
         target_channel_ids.add(common_channel_id)
-    target_channel_ids.update(env_csv_ints("JOIN_TARGET_CHANNEL_IDS"))
-    if not target_channel_ids and fallback_channel_id:
+    target_channel_ids.update(
+        channel_id for channel_id in env_csv_ints("JOIN_TARGET_CHANNEL_IDS") if channel_id > 0
+    )
+    if not target_channel_ids and fallback_channel_id > 0:
         target_channel_ids.add(fallback_channel_id)
     return {
         "target_guild_id": target_guild_id,
         "target_channel_ids": target_channel_ids,
+        "allow_all_talk_channels": env_bool("JOIN_ALLOW_ALL_TALK_CHANNELS", False),
     }
 
 
@@ -565,6 +568,7 @@ class SeikaConfig:
     bot_token: str
     target_guild_id: int
     target_channel_ids: set[int]
+    allow_all_talk_channels: bool
     join_probability: float
     join_mention_boost: float
     join_cooldown_seconds: int
@@ -690,6 +694,7 @@ def load_config() -> SeikaConfig:
         bot_token=bot_token,
         target_guild_id=targeting_config["target_guild_id"],  # type: ignore[arg-type]
         target_channel_ids=targeting_config["target_channel_ids"],  # type: ignore[arg-type]
+        allow_all_talk_channels=targeting_config["allow_all_talk_channels"],  # type: ignore[arg-type]
         join_probability=join_config["join_probability"],  # type: ignore[arg-type]
         join_mention_boost=join_config["join_mention_boost"],  # type: ignore[arg-type]
         join_cooldown_seconds=join_config["join_cooldown_seconds"],  # type: ignore[arg-type]
