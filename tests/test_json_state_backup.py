@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,9 +10,12 @@ from unittest.mock import patch
 from json_state_backup import (
     BROKEN_BACKUP_MAX_PER_PATH,
     JsonStateFileTooLargeError,
+    JsonStateFutureVersionError,
+    JsonStateSchemaError,
     backup_corrupt_json_file,
     collect_broken_backup_usage,
     load_json_dict_with_backup,
+    load_versioned_json_dict_with_backup,
     prune_broken_backups,
     read_json_state_text,
 )
@@ -294,3 +298,75 @@ class JsonStateBackupTests(unittest.TestCase):
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_bytes(), b"\xff\xfe")
             self.assertIn("state ファイルをUTF-8として読めないため", "\n".join(logs.output))
+
+    def test_versioned_loader_migrates_and_validates_nested_state(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "state.json"
+            path.write_text(
+                json.dumps({"schema_version": 1, "items": ["a"]}),
+                encoding="utf-8",
+            )
+
+            def migrate(state: dict, _version: int) -> dict:
+                state["items"].append("b")
+                return state
+
+            def validate(state: dict) -> None:
+                if not isinstance(state.get("items"), list):
+                    raise JsonStateSchemaError("items must be an array")
+
+            loaded = load_versioned_json_dict_with_backup(
+                path,
+                default_factory=lambda: {"schema_version": 2, "items": []},
+                current_version=2,
+                migrator=migrate,
+                validator=validate,
+            )
+
+            self.assertEqual(loaded, {"schema_version": 2, "items": ["a", "b"]})
+            self.assertEqual(
+                json.loads(path.read_text(encoding="utf-8")),
+                {"schema_version": 1, "items": ["a"]},
+            )
+
+    def test_versioned_loader_backs_up_invalid_nested_state(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "state.json"
+            path.write_text(
+                json.dumps({"schema_version": 1, "items": {}}),
+                encoding="utf-8",
+            )
+
+            def validate(state: dict) -> None:
+                if not isinstance(state.get("items"), list):
+                    raise JsonStateSchemaError("items must be an array")
+
+            with self.assertLogs(level="WARNING"):
+                loaded = load_versioned_json_dict_with_backup(
+                    path,
+                    default_factory=lambda: {"schema_version": 1, "items": []},
+                    current_version=1,
+                    validator=validate,
+                )
+
+            self.assertEqual(loaded, {"schema_version": 1, "items": []})
+            self.assertFalse(path.exists())
+            backups = list(Path(tmp_dir).glob("state.json.broken.*"))
+            self.assertEqual(len(backups), 1)
+
+    def test_versioned_loader_rejects_future_version_without_moving_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "state.json"
+            payload = {"schema_version": 3, "items": []}
+            path.write_text(json.dumps(payload), encoding="utf-8")
+
+            with self.assertRaises(JsonStateFutureVersionError):
+                load_versioned_json_dict_with_backup(
+                    path,
+                    default_factory=lambda: {"schema_version": 2, "items": []},
+                    current_version=2,
+                    validator=lambda _state: None,
+                )
+
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), payload)
+            self.assertEqual(list(Path(tmp_dir).glob("state.json.broken.*")), [])

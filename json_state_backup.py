@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import json
 import logging
@@ -26,6 +27,14 @@ _BROKEN_TIMESTAMP_RE = re.compile(
 
 
 class JsonStateFileTooLargeError(RuntimeError):
+    pass
+
+
+class JsonStateSchemaError(ValueError):
+    pass
+
+
+class JsonStateFutureVersionError(JsonStateSchemaError):
     pass
 
 
@@ -388,3 +397,58 @@ def load_json_dict_with_backup(
         return default_factory()
 
     return loaded
+
+
+def load_versioned_json_dict_with_backup(
+    path: Path,
+    *,
+    default_factory: Callable[[], dict[str, Any]],
+    current_version: int,
+    validator: Callable[[dict[str, Any]], None],
+    migrator: Callable[[dict[str, Any], int], dict[str, Any]] | None = None,
+    file_label: str = "state ファイル",
+    max_bytes: int = JSON_STATE_MAX_BYTES,
+) -> dict[str, Any]:
+    if current_version < 1:
+        raise ValueError("current_version must be positive")
+    loaded = load_json_dict_with_backup(
+        path,
+        default_factory=default_factory,
+        file_label=file_label,
+        max_bytes=max_bytes,
+    )
+    try:
+        raw_version = loaded.get("schema_version", 0)
+        if type(raw_version) is not int or raw_version < 0:
+            raise JsonStateSchemaError("schema_version must be a non-negative integer")
+        if raw_version > current_version:
+            raise JsonStateFutureVersionError(
+                f"unsupported future schema_version={raw_version}; current={current_version}"
+            )
+        migrated = copy.deepcopy(loaded)
+        if migrator is not None and raw_version < current_version:
+            migrated = migrator(migrated, raw_version)
+            if not isinstance(migrated, dict):
+                raise JsonStateSchemaError("state migrator must return an object")
+        migrated["schema_version"] = current_version
+        validator(migrated)
+        return migrated
+    except JsonStateFutureVersionError:
+        logging.error(
+            "%sのschema versionが実装より新しいため読み込みを停止します path=%s",
+            file_label,
+            path,
+        )
+        raise
+    except JsonStateSchemaError as exc:
+        backup = backup_corrupt_json_file(path)
+        logging.warning(
+            "%sのnested schemaが不正なため %s に退避しました reason=%s",
+            file_label,
+            backup,
+            exc,
+        )
+        fallback = default_factory()
+        fallback["schema_version"] = current_version
+        validator(fallback)
+        return fallback
