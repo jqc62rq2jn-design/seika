@@ -128,7 +128,7 @@ python3 scripts/smoke_public_feeds.py
 
 - 実行スクリプト: [record_steam_friend_playtime.py](/Users/tamakuwa/seika/scripts/record_steam_friend_playtime.py)
 - 本体モジュール: [steam_playtime_tracker.py](/Users/tamakuwa/seika/steam_playtime_tracker.py)
-- API キー: `STEAM_WEB_API_KEY` または `--api-key`
+- API キー: `STEAM_WEB_API_KEY`（shell history / process list に残るためCLI引数では渡さない）
 - 前提: 対象アカウントの `game details` が自分から見えること
 
 ```bash
