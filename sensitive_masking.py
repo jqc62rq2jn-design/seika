@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Mapping
 
 MASK_TOKEN = "[id_masked]"
 SECRET_MASK_TOKEN = "[secret_masked]"
@@ -28,6 +30,7 @@ _SECRET_KEY_NAME = (
     r"(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|"
     r"client[_-]?secret|token|secret|password|passwd|key)"
 )
+_SECRET_ENV_NAME_PATTERN = re.compile(rf"(?i)^{_SECRET_KEY_NAME}$")
 _QUOTED_KEY_VALUE_SECRET_PATTERN = re.compile(
     rf"""(?isx)
     (?P<prefix>
@@ -98,4 +101,23 @@ def mask_sensitive_ids(text: str) -> str:
     masked = _SCOPED_ID_PATTERN.sub(rf"\1{MASK_TOKEN}", masked)
     masked = _DISCORD_MENTION_PATTERN.sub(rf"<\1{MASK_TOKEN}>", masked)
     masked = _BARE_ID_PATTERN.sub(MASK_TOKEN, masked)
+    return masked
+
+
+def mask_sensitive_output(
+    text: str,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    """Mask structured secrets plus exact secret values known to the runtime."""
+    masked = mask_sensitive_ids(text)
+    source = os.environ if environ is None else environ
+    secret_values = {
+        str(value).strip()
+        for key, value in source.items()
+        if _SECRET_ENV_NAME_PATTERN.fullmatch(str(key or ""))
+        and len(str(value).strip()) >= 8
+    }
+    for secret_value in sorted(secret_values, key=len, reverse=True):
+        masked = masked.replace(secret_value, SECRET_MASK_TOKEN)
     return masked

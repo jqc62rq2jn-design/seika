@@ -2,17 +2,21 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from codex_exec import (
+    PUBLIC_CONVERSATION_DISABLED_FEATURES,
+    PUBLIC_CONVERSATION_PERMISSION_CONFIG,
     CodexExecConfig,
     _build_exec_command,
     _build_resume_command,
     _normalize_reply,
     _read_tail,
+    isolate_public_conversation_config,
     read_saved_thread_id,
     reset_saved_thread_id,
     run_codex_exec,
@@ -69,6 +73,55 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("thread-123", command)
         self.assertEqual(command[-1], "-")
         self.assertNotIn("hello", command)
+
+    def test_public_conversation_commands_use_deny_profile_and_disable_tools(self) -> None:
+        config = CodexExecConfig(
+            workspace="/tmp/public-conversation",
+            sandbox="danger-full-access",
+            model="gpt-5.4",
+            timeout_seconds=30,
+            max_reply_chars=1800,
+            thread_state_path="/tmp/public-threads.json",
+            public_conversation=True,
+        )
+
+        commands = (
+            _build_exec_command("private prompt", config=config),
+            _build_resume_command("private prompt", "thread-123", config=config),
+        )
+
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertNotIn("--sandbox", command)
+                self.assertIn("--strict-config", command)
+                self.assertIn("--ignore-user-config", command)
+                self.assertIn("--ignore-rules", command)
+                self.assertIn(PUBLIC_CONVERSATION_PERMISSION_CONFIG, command)
+                self.assertIn('web_search="disabled"', command)
+                self.assertIn('approval_policy="never"', command)
+                self.assertIn('shell_environment_policy.inherit="none"', command)
+                self.assertIn("mcp_servers={}", command)
+                self.assertIn("plugins={}", command)
+                self.assertNotIn("private prompt", command)
+                for feature in PUBLIC_CONVERSATION_DISABLED_FEATURES:
+                    self.assertIn(feature, command)
+
+    def test_public_conversation_config_isolation_is_idempotent(self) -> None:
+        config = CodexExecConfig(
+            workspace="/tmp/operator-workspace",
+            sandbox="danger-full-access",
+            model=None,
+            timeout_seconds=30,
+            max_reply_chars=1800,
+            thread_state_path="/tmp/operator-threads.json",
+        )
+
+        isolated = isolate_public_conversation_config(config)
+        isolated_again = isolate_public_conversation_config(isolated)
+
+        self.assertEqual(isolated_again, isolated)
+        self.assertNotEqual(isolated.workspace, config.workspace)
+        self.assertNotEqual(isolated.thread_state_path, config.thread_state_path)
 
     def test_build_exec_command_includes_images_when_present(self) -> None:
         config = CodexExecConfig(
@@ -476,6 +529,56 @@ sys.exit(2)
         combined_logs = "\n".join(captured_logs.output)
         self.assertNotIn(secret_prompt, combined_logs)
         self.assertIn("[codex prompt redacted]", combined_logs)
+
+    async def test_public_conversation_process_does_not_inherit_service_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            workspace = Path(tmp_dir) / "public-workspace"
+            config = CodexExecConfig(
+                workspace=str(workspace),
+                sandbox="read-only",
+                model="",
+                timeout_seconds=30,
+                max_reply_chars=1800,
+                thread_state_path=str(Path(tmp_dir) / "threads.json"),
+                public_conversation=True,
+            )
+            code = """
+import json
+import os
+
+value = os.environ.get("JOIN_TOKEN", "missing")
+print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": value}}))
+"""
+
+            with (
+                patch.dict(os.environ, {"JOIN_TOKEN": "discord-secret-sentinel"}, clear=False),
+                patch(
+                    "codex_exec._build_exec_command",
+                    return_value=["python3", "-c", code, "-"],
+                ),
+            ):
+                result = await run_codex_exec(prompt="hello", config=config)
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.final_message, "missing")
+
+    async def test_public_conversation_rejects_nonempty_workspace(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            workspace = Path(tmp_dir) / "public-workspace"
+            workspace.mkdir()
+            (workspace / "AGENTS.md").write_text("untrusted instructions", encoding="utf-8")
+            config = CodexExecConfig(
+                workspace=str(workspace),
+                sandbox="read-only",
+                model="",
+                timeout_seconds=30,
+                max_reply_chars=1800,
+                thread_state_path=str(Path(tmp_dir) / "threads.json"),
+                public_conversation=True,
+            )
+
+            with self.assertRaisesRegex(RuntimeError, "must remain empty"):
+                await run_codex_exec(prompt="hello", config=config)
 
     async def test_run_codex_exec_progress_includes_started_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

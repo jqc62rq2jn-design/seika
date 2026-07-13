@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import logging
 
-from codex_exec import CodexExecConfig, read_saved_thread_id, run_codex_exec
+from codex_exec import (
+    CodexExecConfig,
+    isolate_public_conversation_config,
+    read_saved_thread_id,
+    run_codex_exec,
+)
 from conversation_agent import (
     ConversationAgentPort,
     ConversationAgentReply,
@@ -11,6 +16,26 @@ from conversation_agent import (
     render_image_sections,
     render_memory_sections,
 )
+from features.common import prompt_injection_risk_reason
+from sensitive_masking import mask_sensitive_output
+
+
+def _request_risk_reason(request: ConversationAgentRequest) -> str | None:
+    untrusted_texts = [
+        request.direct_user_input_text,
+        request.reply_target_context_text,
+        request.conversation_transcript,
+        request.working_memory_summary,
+        *request.retrieved_memories,
+        *request.image_notes,
+    ]
+    for image in request.image_inputs:
+        untrusted_texts.extend((image.source_label, image.filename))
+    for text in untrusted_texts:
+        reason = prompt_injection_risk_reason(str(text or ""))
+        if reason is not None:
+            return reason
+    return None
 
 
 def _build_codex_prompt(request: ConversationAgentRequest) -> str:
@@ -59,7 +84,7 @@ class CodexConversationAgent(ConversationAgentPort):
         logger: logging.Logger | None = None,
         enabled: bool = True,
     ) -> None:
-        self.exec_config = exec_config
+        self.exec_config = isolate_public_conversation_config(exec_config)
         self.logger = logger or logging.getLogger(__name__)
         self.enabled = enabled
 
@@ -73,6 +98,20 @@ class CodexConversationAgent(ConversationAgentPort):
                 backend="codex_exec_disabled",
                 thread_id=None,
                 usage_note="codex_disabled",
+            )
+
+        risk_reason = _request_risk_reason(request)
+        if risk_reason is not None:
+            self.logger.warning(
+                "[codex_conversation] blocked untrusted input purpose=%s reason=%s",
+                request.purpose,
+                risk_reason,
+            )
+            return ConversationAgentReply(
+                text="",
+                backend="codex_exec_blocked",
+                thread_id=None,
+                usage_note=f"prompt_blocked:{risk_reason}",
             )
 
         result = await run_codex_exec(
@@ -108,7 +147,7 @@ class CodexConversationAgent(ConversationAgentPort):
             )
 
         return ConversationAgentReply(
-            text=(result.final_message or "").strip(),
+            text=mask_sensitive_output(result.final_message or "").strip(),
             backend=f"codex_exec:{self.exec_config.model or 'default'}",
             thread_id=thread_id,
             usage_note=usage_note,
