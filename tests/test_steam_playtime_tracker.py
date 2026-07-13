@@ -6,6 +6,7 @@ import io
 import json
 import os
 import tempfile
+import unicodedata
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
@@ -145,6 +146,118 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
                 history_rows = list(csv.DictReader(handle))
             self.assertEqual(len(history_rows), 1)
             self.assertEqual(history_rows[0]["captured_at"], "2026-04-07T00:00:00Z")
+
+    def test_spreadsheet_safe_text_blocks_formula_and_leading_control_bypasses(self) -> None:
+        dangerous_values = (
+            "=1+1",
+            "+1+1",
+            "-1+1",
+            "@SUM(A1:A2)",
+            " =HYPERLINK(\"https://example.com\")",
+            "\t=1+1",
+            "\r+1+1",
+            "\n-1+1",
+            "\x00@SUM(A1:A2)",
+            "\ufeff=1+1",
+            "\u200b=1+1",
+        )
+
+        for value in dangerous_values:
+            with self.subTest(value=repr(value)):
+                safe_value = steam_playtime_tracker._spreadsheet_safe_text(value)
+                self.assertTrue(safe_value.startswith("'"))
+                self.assertEqual(
+                    safe_value[1:],
+                    "".join(
+                        "\ufffd"
+                        if unicodedata.category(character) == "Cc"
+                        else character
+                        for character in value
+                    ),
+                )
+
+        for value in ("", "Counter-Strike", "  normal title", "'=already text"):
+            with self.subTest(safe_value=repr(value)):
+                self.assertEqual(
+                    steam_playtime_tracker._spreadsheet_safe_text(value),
+                    value,
+                )
+
+    def test_csv_outputs_neutralize_external_text_but_json_preserves_original(self) -> None:
+        dangerous_name = " \t\ufeff=HYPERLINK(\"https://example.com\")"
+        dangerous_icon = "\x00@SUM(A1:A2)"
+        safe_name = steam_playtime_tracker._spreadsheet_safe_text(dangerous_name)
+        safe_icon = steam_playtime_tracker._spreadsheet_safe_text(dangerous_icon)
+        snapshots = [
+            PlaytimeSnapshot(
+                steam_id="76561198000000000",
+                captured_at=captured_at,
+                game_count=1,
+                include_played_free_games=False,
+                games=[
+                    OwnedGamePlaytime(
+                        appid=10,
+                        name=dangerous_name,
+                        playtime_forever=playtime,
+                        playtime_windows_forever=playtime,
+                        playtime_mac_forever=0,
+                        playtime_linux_forever=0,
+                        img_icon_url=dangerous_icon,
+                    )
+                ],
+            )
+            for captured_at, playtime in (
+                ("2026-04-07T00:00:00Z", 120),
+                ("2026-04-08T00:00:00Z", 180),
+            )
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            base = Path(tmp_dir)
+            for snapshot in snapshots:
+                written = record_snapshot(snapshot=snapshot, output_dir=base)
+
+            latest_json = json.loads(written["latest"].read_text(encoding="utf-8"))
+            with written["latest_csv"].open(encoding="utf-8", newline="") as handle:
+                latest_rows = list(csv.DictReader(handle))
+
+            history_path = written["history_csv"]
+            with history_path.open(encoding="utf-8", newline="") as handle:
+                history_rows = list(csv.DictReader(handle))
+            for row in history_rows:
+                row["name"] = dangerous_name
+                row["img_icon_url"] = dangerous_icon
+            with history_path.open("w", encoding="utf-8", newline="") as handle:
+                writer = csv.DictWriter(
+                    handle,
+                    fieldnames=steam_playtime_tracker._csv_fieldnames(),
+                )
+                writer.writeheader()
+                writer.writerows(history_rows)
+
+            report_paths = update_reports_for_steam_id(
+                steam_id="76561198000000000",
+                output_dir=base,
+            )
+            with history_path.open(encoding="utf-8", newline="") as handle:
+                migrated_history_rows = list(csv.DictReader(handle))
+            with report_paths["latest_delta_csv"].open(
+                encoding="utf-8",
+                newline="",
+            ) as handle:
+                delta_rows = list(csv.DictReader(handle))
+
+        self.assertEqual(latest_json["games"][0]["name"], dangerous_name)
+        self.assertEqual(latest_json["games"][0]["img_icon_url"], dangerous_icon)
+        self.assertEqual(latest_rows[0]["name"], safe_name)
+        self.assertEqual(latest_rows[0]["img_icon_url"], safe_icon)
+        self.assertTrue(
+            all(row["name"] == safe_name for row in migrated_history_rows)
+        )
+        self.assertTrue(
+            all(row["img_icon_url"] == safe_icon for row in migrated_history_rows)
+        )
+        self.assertEqual(delta_rows[0]["name"], safe_name)
 
     def test_build_derived_reports_computes_daily_and_summary(self) -> None:
         snapshots = [
