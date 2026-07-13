@@ -20,6 +20,14 @@ from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
 from feed_sync import split_startup_sync_items
+from feed_delivery import (
+    FeedDeliveryReceipt,
+    checkpoint_feed_delivery,
+    delivered_feed_receipt,
+    has_pending_feed_delivery,
+    prepare_feed_delivery,
+    suppressed_feed_receipt,
+)
 from http_response_limits import read_limited_response
 from json_state_backup import load_json_dict_with_backup
 
@@ -451,6 +459,12 @@ class CoveredgeFeedMonitor:
         if not self.state_store.is_bootstrapped():
             if self.config.bootstrap_silent:
                 for article in articles:
+                    if has_pending_feed_delivery(
+                        self.state_store,
+                        feed_name="coveredge_feed",
+                        item_key=article.article_id,
+                    ):
+                        continue
                     self.state_store.add_notified(article.article_id)
                 self.state_store.set_bootstrapped(True)
                 self.startup_synced = True
@@ -469,6 +483,12 @@ class CoveredgeFeedMonitor:
                 id_getter=lambda article: article.article_id,
             )
             for article in known_articles:
+                if has_pending_feed_delivery(
+                    self.state_store,
+                    feed_name="coveredge_feed",
+                    item_key=article.article_id,
+                ):
+                    continue
                 self.state_store.add_notified(article.article_id)
             self.startup_synced = True
             logging.info(
@@ -490,8 +510,17 @@ class CoveredgeFeedMonitor:
             return
 
         for article in new_articles:
-            await self._notify_article(article)
-            self.state_store.add_notified(article.article_id)
+            receipt = await self._notify_article(article)
+            checkpoint_feed_delivery(
+                self.state_store,
+                feed_name="coveredge_feed",
+                item_key=article.article_id,
+                mark_notified=lambda article_id=article.article_id: self.state_store.add_notified(
+                    article_id
+                ),
+                receipt=receipt,
+                max_receipts=self.config.max_notified_ids,
+            )
 
         logging.info(
             "coveredge_feed 新着 %d 件を通知 feed=%s",
@@ -523,7 +552,7 @@ class CoveredgeFeedMonitor:
                 await asyncio.sleep(backoff)
         return []
 
-    async def _notify_article(self, article: CoveredgeArticle) -> None:
+    async def _notify_article(self, article: CoveredgeArticle) -> FeedDeliveryReceipt:
         if self.notify_allowed_resolver is not None and not self.notify_allowed_resolver(
             self.config.notify_channel_id
         ):
@@ -532,13 +561,22 @@ class CoveredgeFeedMonitor:
                 self.config.notify_channel_id,
                 article.article_id,
             )
-            return
+            return suppressed_feed_receipt(
+                feed_name="coveredge_feed",
+                item_key=article.article_id,
+            )
         channel = self.client.get_channel(self.config.notify_channel_id)
         if channel is None:
             channel = await self.client.fetch_channel(self.config.notify_channel_id)
 
         message = self._build_notify_message(article)
-        await channel.send(message)
+        nonce = prepare_feed_delivery(
+            self.state_store,
+            feed_name="coveredge_feed",
+            item_key=article.article_id,
+        )
+        sent_message = await channel.send(message, nonce=nonce)
+        return delivered_feed_receipt(nonce=nonce, message=sent_message)
 
     def _build_notify_message(self, article: CoveredgeArticle) -> str:
         header = "COVERedge 技術ブログ"

@@ -299,6 +299,16 @@ daemon はその設定を読みながらバックグラウンドで待機しま�
 
 ## x_feed Env Vars
 
+各 feed 通知は item ID から決定した Discord nonce を使い、送信前に
+`delivery_outbox` を state へ保存します。Discord 送信成功後は item 単位で
+`notified_ids` と `delivery_receipts`（nonce / message ID）を同時保存します。
+送信後の state 保存失敗や process 終了で再試行しても、同じ nonce が
+`enforce_nonce` 付きで送られるため Discord 側で重複作成されません。
+
+非X feed の monitor task が retry 枯渇などで終了した場合、service supervisor は
+10 / 30 / 60 / 120 / 300秒（上限）の circuit-breaker backoff で task を再生成します。
+5分間安定すると circuit を閉じます。operator pause と shutdown では再生成しません。
+
 - `X_FEED_ENABLED` (`true`/`false`, default: `true`)
 - `X_TARGET_USERS` / `TWITTER_TARGET_USERS`
 - `TWITTER_FEED_CHANNEL_ID` または `X_FEED_CHANNEL_ID`

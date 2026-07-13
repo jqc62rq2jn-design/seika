@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 from youtube_feed import JsonStateStore, MonitorConfig, YouTubeFeedMonitor, YouTubeVideo
 
@@ -178,7 +178,10 @@ class YouTubeFeedMonitorStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(state_store.has_notified(channel_id, video.video_id))
 
             await monitor._check_channel(source)
-            discord_channel.send.assert_awaited_once_with(monitor._build_notify_message(video))
+            discord_channel.send.assert_awaited_once_with(
+                monitor._build_notify_message(video),
+                nonce=ANY,
+            )
             self.assertTrue(state_store.has_notified(channel_id, video.video_id))
 
     async def test_notify_video_skips_when_channel_policy_disables_notifications(self) -> None:
@@ -251,7 +254,10 @@ class YouTubeFeedMonitorStreamTests(unittest.IsolatedAsyncioTestCase):
 
             await monitor._check_channel(source)
 
-            discord_channel.send.assert_awaited_once_with(monitor._build_notify_message(new_video))
+            discord_channel.send.assert_awaited_once_with(
+                monitor._build_notify_message(new_video),
+                nonce=ANY,
+            )
             self.assertTrue(state_store.has_notified(channel_id, "new"))
 
     async def test_check_all_channels_tracks_target_health_for_partial_failures(self) -> None:
@@ -330,5 +336,8 @@ class YouTubeFeedMonitorStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(state_store.has_notified(channel_id, video.video_id))
 
             await monitor._check_channel(source)
-            discord_channel.send.assert_awaited_once_with(monitor._build_notify_message(video))
+            discord_channel.send.assert_awaited_once_with(
+                monitor._build_notify_message(video),
+                nonce=ANY,
+            )
             self.assertTrue(state_store.has_notified(channel_id, video.video_id))
