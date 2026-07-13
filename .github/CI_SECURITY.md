@@ -1,0 +1,11 @@
+# GitHub Actions supply-chain policy
+
+- Remote actions and reusable workflows must use a full 40-character commit SHA. Keep the
+  reviewed release as an inline version comment, for example `# v4.3.1`.
+- Docker actions must use a `sha256` digest. Repository-local actions under `./` are allowed.
+- `scripts/check_github_action_pins.py` enforces these rules in CI.
+- Dependabot checks GitHub Actions weekly. Its PRs must be reviewed by the CODEOWNER; do not
+  auto-merge them. Confirm the new SHA matches the named release in the action's official
+  repository and review the release notes before approval.
+- Keep workflow token permissions read-only unless a narrowly scoped job documents why a write
+  permission is required. Checkout credentials must not persist when no later step pushes.

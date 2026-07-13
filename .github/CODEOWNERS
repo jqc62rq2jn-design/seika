@@ -1,0 +1,5 @@
+# CI configuration changes alter code executed with the GitHub Actions runner context.
+/.github/workflows/ @jqc62rq2jn-design
+/.github/dependabot.yml @jqc62rq2jn-design
+/.github/CI_SECURITY.md @jqc62rq2jn-design
+/scripts/check_github_action_pins.py @jqc62rq2jn-design
