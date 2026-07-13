@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import os
 import sys
+import unicodedata
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -43,6 +44,9 @@ DEFAULT_RAW_RETENTION_DAYS = 90
 DEFAULT_AGGREGATE_RETENTION_DAYS = 365
 REPORT_INDEX_SCHEMA_VERSION = 1
 MONTH_LENGTH_DAYS = 30.4375
+_SPREADSHEET_FORMULA_PREFIXES = frozenset({"=", "+", "-", "@"})
+_SPREADSHEET_CONTROL_PREFIXES = frozenset({"\t", "\r", "\n"})
+_CSV_NUL_READ_SENTINEL = "\x01"
 
 
 class SteamPlaytimeTrackerError(RuntimeError):
@@ -940,7 +944,12 @@ def _prune_history_csv(
             path.open(encoding="utf-8", newline="") as source,
             temp_path.open("w", encoding="utf-8", newline="") as destination,
         ):
-            reader = csv.DictReader(source)
+            # Python 3.9's csv reader rejects NUL before a legacy row can be
+            # neutralized. Preserve its position as another control character;
+            # _spreadsheet_safe_text replaces it before the row is rewritten.
+            reader = csv.DictReader(
+                line.replace("\x00", _CSV_NUL_READ_SENTINEL) for line in source
+            )
             if reader.fieldnames != _csv_fieldnames():
                 raise SteamPlaytimeTrackerError(
                     f"history.csv のheaderが不正です: {path}"
@@ -956,10 +965,10 @@ def _prune_history_csv(
                     )
                 except (KeyError, TypeError, ValueError):
                     # 自動生成外の行は、誤削除を避けるため保持する。
-                    writer.writerow(row)
+                    writer.writerow(_sanitize_game_csv_row(row))
                     continue
                 if captured_date >= cutoff:
-                    writer.writerow(row)
+                    writer.writerow(_sanitize_game_csv_row(row))
         temp_path.replace(path)
     finally:
         try:
@@ -1144,7 +1153,7 @@ def _write_latest_delta_csv(path: Path, deltas: list[GamePlaytimeDelta]) -> None
             writer.writerow(
                 {
                     "appid": delta.appid,
-                    "name": delta.name,
+                    "name": _spreadsheet_safe_text(delta.name),
                     "previous_minutes": delta.previous_minutes,
                     "current_minutes": delta.current_minutes,
                     "delta_minutes": delta.delta_minutes,
@@ -1184,19 +1193,59 @@ def _csv_fieldnames() -> list[str]:
     ]
 
 
+def _spreadsheet_safe_text(value: str) -> str:
+    text = str(value or "")
+    if not text:
+        return text
+
+    first_effective_index = 0
+    while first_effective_index < len(text):
+        character = text[first_effective_index]
+        if not character.isspace() and not unicodedata.category(character).startswith("C"):
+            break
+        first_effective_index += 1
+
+    first_effective = (
+        text[first_effective_index] if first_effective_index < len(text) else ""
+    )
+    display_text = "".join(
+        "\ufffd" if unicodedata.category(character) == "Cc" else character
+        for character in text
+    )
+    if (
+        text[0] in _SPREADSHEET_FORMULA_PREFIXES
+        or text[0] in _SPREADSHEET_CONTROL_PREFIXES
+        or first_effective in _SPREADSHEET_FORMULA_PREFIXES
+    ):
+        return f"'{display_text}"
+    return display_text
+
+
+def _sanitize_game_csv_row(row: dict[str, Any]) -> dict[str, Any]:
+    sanitized = dict(row)
+    for field_name in ("name", "img_icon_url"):
+        if field_name in sanitized:
+            sanitized[field_name] = _spreadsheet_safe_text(
+                str(sanitized[field_name] or "")
+            )
+    return sanitized
+
+
 def _game_row(snapshot: PlaytimeSnapshot, game: OwnedGamePlaytime) -> dict[str, Any]:
-    return {
-        "captured_at": snapshot.captured_at,
-        "steam_id": snapshot.steam_id,
-        "appid": game.appid,
-        "name": game.name,
-        "playtime_forever": game.playtime_forever,
-        "playtime_windows_forever": game.playtime_windows_forever,
-        "playtime_mac_forever": game.playtime_mac_forever,
-        "playtime_linux_forever": game.playtime_linux_forever,
-        "img_icon_url": game.img_icon_url,
-        "has_community_visible_stats": game.has_community_visible_stats,
-    }
+    return _sanitize_game_csv_row(
+        {
+            "captured_at": snapshot.captured_at,
+            "steam_id": snapshot.steam_id,
+            "appid": game.appid,
+            "name": game.name,
+            "playtime_forever": game.playtime_forever,
+            "playtime_windows_forever": game.playtime_windows_forever,
+            "playtime_mac_forever": game.playtime_mac_forever,
+            "playtime_linux_forever": game.playtime_linux_forever,
+            "img_icon_url": game.img_icon_url,
+            "has_community_visible_stats": game.has_community_visible_stats,
+        }
+    )
 
 
 def parse_steam_ids(raw: str) -> list[str]:

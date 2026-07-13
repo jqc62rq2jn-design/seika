@@ -154,6 +154,9 @@ python3 scripts/record_steam_friend_playtime.py \
 - `summary.json`: 記録開始時点の総プレイ時間、記録開始以降の累計、1日平均、月平均
 - `report_index.json`: 全snapshotの再読込を避けるための累積集計index
 
+JSONはSteam APIの原値を保持します。CSVは表計算ソフトで安全に開けるよう、外部由来の
+ゲーム名・画像識別子にformula prefixや先頭control文字がある場合だけ表示値をneutralizeします。
+
 `snapshots/*.json` と `history.csv` は既定で90日、`daily_totals.csv` の明細は
 既定で365日保持します。`summary.json` の記録開始以降の累計・平均は明細削除後も
 `report_index.json` で維持されます。保持期間は次で変更できます。
