@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import tempfile
 import unittest
@@ -47,6 +48,14 @@ class GitHubActionsSecurityTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("version comment", errors[0])
 
+    def test_reviewed_version_update_remains_allowed(self) -> None:
+        errors = self._validate_text(
+            "steps:\n"
+            "  - uses: actions/checkout@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # v7.0.0\n"
+        )
+
+        self.assertEqual(errors, [])
+
     def test_flow_style_uses_key_cannot_bypass_policy(self) -> None:
         errors = self._validate_text(
             "steps:\n  - { uses: actions/checkout@v4, name: checkout }\n"
@@ -71,18 +80,18 @@ class GitHubActionsSecurityTests(unittest.TestCase):
 
         self.assertNotIn("actions/checkout@v4", workflow)
         self.assertNotIn("actions/setup-python@v5", workflow)
-        self.assertEqual(
-            workflow.count(
-                "actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1"
-            ),
-            3,
+        checkout_refs = re.findall(
+            r"uses: actions/checkout@([0-9a-f]{40}) # (v[0-9]+(?:\.[0-9]+){0,2})",
+            workflow,
         )
-        self.assertEqual(
-            workflow.count(
-                "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0"
-            ),
-            3,
+        setup_python_refs = re.findall(
+            r"uses: actions/setup-python@([0-9a-f]{40}) # (v[0-9]+(?:\.[0-9]+){0,2})",
+            workflow,
         )
+        self.assertEqual(len(checkout_refs), 3)
+        self.assertEqual(len(set(checkout_refs)), 1)
+        self.assertEqual(len(setup_python_refs), 3)
+        self.assertEqual(len(set(setup_python_refs)), 1)
         self.assertEqual(workflow.count("persist-credentials: false"), 3)
         self.assertIn("permissions:\n  contents: read", workflow)
 
