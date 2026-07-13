@@ -8,8 +8,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import steam_playtime_tracker
 from steam_playtime_tracker import (
+    DEFAULT_AGGREGATE_RETENTION_DAYS,
     DEFAULT_DAEMON_CONFIG_PATH,
+    DEFAULT_RAW_RETENTION_DAYS,
     OwnedGamePlaytime,
     PlaytimeSnapshot,
     SteamPlaytimeDaemonConfig,
@@ -30,6 +33,25 @@ from steam_playtime_tracker import (
 )
 
 
+def make_snapshot(*, captured_at: str, playtime_minutes: int) -> PlaytimeSnapshot:
+    return PlaytimeSnapshot(
+        steam_id="76561198000000000",
+        captured_at=captured_at,
+        game_count=1,
+        include_played_free_games=False,
+        games=[
+            OwnedGamePlaytime(
+                appid=10,
+                name="Counter-Strike",
+                playtime_forever=playtime_minutes,
+                playtime_windows_forever=playtime_minutes,
+                playtime_mac_forever=0,
+                playtime_linux_forever=0,
+            )
+        ],
+    )
+
+
 class SteamPlaytimeTrackerTests(unittest.TestCase):
     def test_build_get_owned_games_url_includes_expected_params(self) -> None:
         url = build_get_owned_games_url(
@@ -38,7 +60,9 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
             include_played_free_games=True,
         )
 
-        self.assertIn("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/", url)
+        self.assertIn(
+            "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/", url
+        )
         self.assertIn("key=secret", url)
         self.assertIn("steamid=76561198000000000", url)
         self.assertIn("include_appinfo=true", url)
@@ -50,7 +74,11 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
             "response": {
                 "game_count": 2,
                 "games": [
-                    {"appid": 20, "name": "Team Fortress Classic", "playtime_forever": 10},
+                    {
+                        "appid": 20,
+                        "name": "Team Fortress Classic",
+                        "playtime_forever": 10,
+                    },
                     {
                         "appid": 10,
                         "name": "Counter-Strike",
@@ -177,8 +205,12 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
 
         reports = build_derived_reports(snapshots=snapshots, timezone_name="Asia/Tokyo")
 
-        self.assertEqual([item.date for item in reports.daily_totals], ["2026-04-08", "2026-04-09"])
-        self.assertEqual([item.delta_minutes for item in reports.daily_totals], [60, 75])
+        self.assertEqual(
+            [item.date for item in reports.daily_totals], ["2026-04-08", "2026-04-09"]
+        )
+        self.assertEqual(
+            [item.delta_minutes for item in reports.daily_totals], [60, 75]
+        )
         self.assertIsNotNone(reports.summary)
         assert reports.summary is not None
         self.assertEqual(reports.summary.cumulative_minutes, 135)
@@ -249,6 +281,165 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
                 delta_rows = list(csv.DictReader(handle))
             self.assertEqual(delta_rows[0]["delta_minutes"], "60")
 
+    def test_update_reports_reads_only_new_snapshots_after_index_creation(self) -> None:
+        snapshots = [
+            make_snapshot(captured_at="2026-04-07T00:00:00Z", playtime_minutes=120),
+            make_snapshot(captured_at="2026-04-08T00:00:00Z", playtime_minutes=180),
+            make_snapshot(captured_at="2026-04-09T00:00:00Z", playtime_minutes=240),
+        ]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            base = Path(tmp_dir)
+            for snapshot in snapshots[:2]:
+                record_snapshot(snapshot=snapshot, output_dir=base)
+            update_reports_for_steam_id(
+                steam_id="76561198000000000",
+                output_dir=base,
+            )
+            third_path = record_snapshot(snapshot=snapshots[2], output_dir=base)[
+                "snapshot"
+            ]
+
+            with patch(
+                "steam_playtime_tracker._read_json_file",
+                wraps=steam_playtime_tracker._read_json_file,
+            ) as read_json:
+                paths = update_reports_for_steam_id(
+                    steam_id="76561198000000000",
+                    output_dir=base,
+                )
+
+            snapshot_reads = [
+                call.args[0]
+                for call in read_json.call_args_list
+                if call.kwargs.get("label") == "snapshot"
+            ]
+            self.assertEqual(snapshot_reads, [third_path])
+            self.assertTrue(paths["report_index_json"].exists())
+            summary = json.loads(paths["summary_json"].read_text(encoding="utf-8"))
+            self.assertEqual(summary["cumulative_minutes"], 120)
+
+    def test_retention_prunes_raw_and_daily_detail_without_changing_lifetime_summary(
+        self,
+    ) -> None:
+        snapshots = [
+            make_snapshot(
+                captured_at=f"2026-04-{day:02d}T00:00:00Z", playtime_minutes=minutes
+            )
+            for day, minutes in ((7, 120), (8, 180), (9, 240), (10, 300))
+        ]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            base = Path(tmp_dir)
+            for snapshot in snapshots:
+                record_snapshot(snapshot=snapshot, output_dir=base)
+
+            before_paths = update_reports_for_steam_id(
+                steam_id="76561198000000000",
+                output_dir=base,
+                raw_retention_days=10,
+                aggregate_retention_days=10,
+            )
+            summary_before = json.loads(
+                before_paths["summary_json"].read_text(encoding="utf-8")
+            )
+
+            after_paths = update_reports_for_steam_id(
+                steam_id="76561198000000000",
+                output_dir=base,
+                raw_retention_days=2,
+                aggregate_retention_days=2,
+            )
+            summary_after = json.loads(
+                after_paths["summary_json"].read_text(encoding="utf-8")
+            )
+
+            self.assertEqual(summary_after, summary_before)
+            snapshot_names = sorted(
+                path.name
+                for path in (base / "76561198000000000" / "snapshots").glob("*.json")
+            )
+            self.assertEqual(
+                snapshot_names,
+                ["20260409T000000Z.json", "20260410T000000Z.json"],
+            )
+            with (base / "76561198000000000" / "history.csv").open(
+                encoding="utf-8", newline=""
+            ) as handle:
+                history_rows = list(csv.DictReader(handle))
+            self.assertEqual(
+                [row["captured_at"] for row in history_rows],
+                ["2026-04-09T00:00:00Z", "2026-04-10T00:00:00Z"],
+            )
+            with after_paths["daily_totals_csv"].open(
+                encoding="utf-8", newline=""
+            ) as handle:
+                daily_rows = list(csv.DictReader(handle))
+            self.assertEqual(
+                [row["date"] for row in daily_rows], ["2026-04-09", "2026-04-10"]
+            )
+            with after_paths["latest_delta_csv"].open(
+                encoding="utf-8", newline=""
+            ) as handle:
+                latest_delta_rows = list(csv.DictReader(handle))
+            self.assertEqual(latest_delta_rows[0]["previous_minutes"], "240")
+            self.assertEqual(latest_delta_rows[0]["current_minutes"], "300")
+
+            final_snapshot = make_snapshot(
+                captured_at="2026-04-11T00:00:00Z",
+                playtime_minutes=360,
+            )
+            record_snapshot(snapshot=final_snapshot, output_dir=base)
+            final_paths = update_reports_for_steam_id(
+                steam_id="76561198000000000",
+                output_dir=base,
+                raw_retention_days=2,
+                aggregate_retention_days=2,
+            )
+            final_summary = json.loads(
+                final_paths["summary_json"].read_text(encoding="utf-8")
+            )
+            expected = build_derived_reports(
+                snapshots=[*snapshots, final_snapshot],
+                timezone_name="Asia/Tokyo",
+            )
+            assert expected.summary is not None
+            self.assertEqual(final_summary, expected.summary.to_json_dict())
+
+    def test_update_reports_rejects_timezone_change_after_index_creation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            base = Path(tmp_dir)
+            record_snapshot(
+                snapshot=make_snapshot(
+                    captured_at="2026-04-07T00:00:00Z",
+                    playtime_minutes=120,
+                ),
+                output_dir=base,
+            )
+            update_reports_for_steam_id(
+                steam_id="76561198000000000",
+                output_dir=base,
+                timezone_name="Asia/Tokyo",
+            )
+
+            with self.assertRaisesRegex(
+                SteamPlaytimeTrackerError, "timezone を変更できません"
+            ):
+                update_reports_for_steam_id(
+                    steam_id="76561198000000000",
+                    output_dir=base,
+                    timezone_name="UTC",
+                )
+
+    def test_update_reports_rejects_non_positive_retention(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with self.assertRaisesRegex(
+                SteamPlaytimeTrackerError, "raw_retention_days"
+            ):
+                update_reports_for_steam_id(
+                    steam_id="76561198000000000",
+                    output_dir=Path(tmp_dir),
+                    raw_retention_days=0,
+                )
+
     def test_main_uses_env_api_key(self) -> None:
         snapshot = PlaytimeSnapshot(
             steam_id="76561198000000000",
@@ -258,7 +449,10 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
             games=[],
         )
         with tempfile.TemporaryDirectory() as tmp_dir:
-            with patch("steam_playtime_tracker.SteamOwnedGamesClient.fetch_snapshot", return_value=snapshot) as fetch:
+            with patch(
+                "steam_playtime_tracker.SteamOwnedGamesClient.fetch_snapshot",
+                return_value=snapshot,
+            ) as fetch:
                 exit_code = main(
                     [
                         "76561198000000000",
@@ -273,7 +467,9 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
         fetch.assert_called_once()
 
     def test_parse_steam_ids(self) -> None:
-        steam_ids = parse_steam_ids("76561198000000000, 76561198000000001\n76561198000000000")
+        steam_ids = parse_steam_ids(
+            "76561198000000000, 76561198000000001\n76561198000000000"
+        )
         self.assertEqual(steam_ids, ["76561198000000000", "76561198000000001"])
 
     def test_next_scheduled_run_after(self) -> None:
@@ -289,8 +485,12 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
     def test_load_dotenv_value(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             dotenv_path = Path(tmp_dir) / ".env"
-            dotenv_path.write_text("FOO=bar\nSTEAM_WEB_API_KEY=secret-key\n", encoding="utf-8")
-            self.assertEqual(load_dotenv_value(dotenv_path, "STEAM_WEB_API_KEY"), "secret-key")
+            dotenv_path.write_text(
+                "FOO=bar\nSTEAM_WEB_API_KEY=secret-key\n", encoding="utf-8"
+            )
+            self.assertEqual(
+                load_dotenv_value(dotenv_path, "STEAM_WEB_API_KEY"), "secret-key"
+            )
             self.assertEqual(load_dotenv_value(dotenv_path, "MISSING"), "")
 
     def test_load_dotenv_value_returns_empty_for_oversized_file(self) -> None:
@@ -299,7 +499,9 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
             dotenv_path.write_text("STEAM_WEB_API_KEY=secret-key\n", encoding="utf-8")
 
             with patch("steam_playtime_tracker.LOCAL_TEXT_MAX_BYTES", 8):
-                self.assertEqual(load_dotenv_value(dotenv_path, "STEAM_WEB_API_KEY"), "")
+                self.assertEqual(
+                    load_dotenv_value(dotenv_path, "STEAM_WEB_API_KEY"), ""
+                )
 
     def test_write_and_load_daemon_config(self) -> None:
         config = SteamPlaytimeDaemonConfig(
@@ -316,6 +518,28 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
             write_daemon_config(path=config_path, config=config)
             loaded = load_daemon_config(config_path)
         self.assertEqual(loaded, config)
+        self.assertEqual(loaded.raw_retention_days, DEFAULT_RAW_RETENTION_DAYS)
+        self.assertEqual(
+            loaded.aggregate_retention_days, DEFAULT_AGGREGATE_RETENTION_DAYS
+        )
+
+    def test_load_daemon_config_defaults_retention_for_legacy_config(self) -> None:
+        payload = {
+            "steam_ids": ["76561198000000000"],
+            "output_dir": "data/steam_friend_playtime",
+            "timezone": "Asia/Tokyo",
+            "daily_hour": 3,
+            "daily_minute": 0,
+        }
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_path = Path(tmp_dir) / "daemon_config.json"
+            config_path.write_text(json.dumps(payload), encoding="utf-8")
+            loaded = load_daemon_config(config_path)
+
+        self.assertEqual(loaded.raw_retention_days, DEFAULT_RAW_RETENTION_DAYS)
+        self.assertEqual(
+            loaded.aggregate_retention_days, DEFAULT_AGGREGATE_RETENTION_DAYS
+        )
 
     def test_load_daemon_config_rejects_oversized_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -323,17 +547,23 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
             config_path.write_text('{"steam_ids": []}', encoding="utf-8")
 
             with patch("steam_playtime_tracker.JSON_STATE_MAX_BYTES", 8):
-                with self.assertRaisesRegex(SteamPlaytimeTrackerError, "daemon_config が大きすぎます"):
+                with self.assertRaisesRegex(
+                    SteamPlaytimeTrackerError, "daemon_config が大きすぎます"
+                ):
                     load_daemon_config(config_path)
 
     def test_load_snapshots_rejects_oversized_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             snapshots_dir = Path(tmp_dir)
             snapshot_path = snapshots_dir / "snapshot.json"
-            snapshot_path.write_text('{"steam_id": "76561198000000000"}', encoding="utf-8")
+            snapshot_path.write_text(
+                '{"steam_id": "76561198000000000"}', encoding="utf-8"
+            )
 
             with patch("steam_playtime_tracker.JSON_STATE_MAX_BYTES", 8):
-                with self.assertRaisesRegex(SteamPlaytimeTrackerError, "snapshot が大きすぎます"):
+                with self.assertRaisesRegex(
+                    SteamPlaytimeTrackerError, "snapshot が大きすぎます"
+                ):
                     load_snapshots(snapshots_dir)
 
     def test_default_daemon_config_path(self) -> None:

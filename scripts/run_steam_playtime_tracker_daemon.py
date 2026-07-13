@@ -25,9 +25,13 @@ RETRY_SECONDS = 300
 def main() -> int:
     repo_root = Path(__file__).resolve().parents[1]
     config_path = Path(
-        os.getenv("STEAM_PLAYTIME_TRACKER_CONFIG_PATH", default_daemon_config_path(repo_root))
+        os.getenv(
+            "STEAM_PLAYTIME_TRACKER_CONFIG_PATH", default_daemon_config_path(repo_root)
+        )
     )
-    dotenv_path = Path(os.getenv("STEAM_PLAYTIME_TRACKER_DOTENV_PATH", repo_root / ".env"))
+    dotenv_path = Path(
+        os.getenv("STEAM_PLAYTIME_TRACKER_DOTENV_PATH", repo_root / ".env")
+    )
 
     next_run_at: dt.datetime | None = None
     while True:
@@ -40,16 +44,27 @@ def main() -> int:
                 hour=config.daily_hour,
                 minute=config.daily_minute,
             )
-            print(f"[steam-playtime-daemon] next_run_at={next_run_at.isoformat()}", flush=True)
+            print(
+                f"[steam-playtime-daemon] next_run_at={next_run_at.isoformat()}",
+                flush=True,
+            )
 
-        wait_seconds = (next_run_at - now_utc.astimezone(next_run_at.tzinfo)).total_seconds()
+        wait_seconds = (
+            next_run_at - now_utc.astimezone(next_run_at.tzinfo)
+        ).total_seconds()
         if wait_seconds > 0:
             time.sleep(min(wait_seconds, RETRY_SECONDS))
             continue
 
-        api_key = (os.getenv("STEAM_WEB_API_KEY") or load_dotenv_value(dotenv_path, "STEAM_WEB_API_KEY")).strip()
+        api_key = (
+            os.getenv("STEAM_WEB_API_KEY")
+            or load_dotenv_value(dotenv_path, "STEAM_WEB_API_KEY")
+        ).strip()
         if not api_key:
-            print("[steam-playtime-daemon] STEAM_WEB_API_KEY が未設定のため待機します。", flush=True)
+            print(
+                "[steam-playtime-daemon] STEAM_WEB_API_KEY が未設定のため待機します。",
+                flush=True,
+            )
             time.sleep(RETRY_SECONDS)
             continue
 
@@ -61,9 +76,14 @@ def main() -> int:
                 include_played_free_games=config.include_played_free_games,
                 timeout_seconds=config.timeout_seconds,
                 timezone_name=config.timezone,
+                raw_retention_days=config.raw_retention_days,
+                aggregate_retention_days=config.aggregate_retention_days,
             )
         except Exception as exc:
-            print(f"[steam-playtime-daemon] collect failed: {type(exc).__name__}: {exc}", flush=True)
+            print(
+                f"[steam-playtime-daemon] collect failed: {type(exc).__name__}: {exc}",
+                flush=True,
+            )
             time.sleep(RETRY_SECONDS)
             continue
 
@@ -83,12 +103,18 @@ def main() -> int:
             hour=config.daily_hour,
             minute=config.daily_minute,
         )
-        print(f"[steam-playtime-daemon] next_run_at={next_run_at.isoformat()}", flush=True)
+        print(
+            f"[steam-playtime-daemon] next_run_at={next_run_at.isoformat()}", flush=True
+        )
 
 
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except SteamPlaytimeTrackerError as exc:
-        print(f"[steam-playtime-daemon] configuration error: {exc}", file=sys.stderr, flush=True)
+        print(
+            f"[steam-playtime-daemon] configuration error: {exc}",
+            file=sys.stderr,
+            flush=True,
+        )
         raise SystemExit(1)

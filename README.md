@@ -152,6 +152,17 @@ python3 scripts/record_steam_friend_playtime.py \
 - `latest_delta.csv`: 前回取得との差分
 - `daily_totals.csv`: 日ごとのプレイ時間差分合計
 - `summary.json`: 記録開始時点の総プレイ時間、記録開始以降の累計、1日平均、月平均
+- `report_index.json`: 全snapshotの再読込を避けるための累積集計index
+
+`snapshots/*.json` と `history.csv` は既定で90日、`daily_totals.csv` の明細は
+既定で365日保持します。`summary.json` の記録開始以降の累計・平均は明細削除後も
+`report_index.json` で維持されます。保持期間は次で変更できます。
+
+- `STEAM_PLAYTIME_TRACKER_RAW_RETENTION_DAYS` / `--raw-retention-days`
+- `STEAM_PLAYTIME_TRACKER_AGGREGATE_RETENTION_DAYS` / `--aggregate-retention-days`
+
+いずれも1以上の日数を指定してください。index作成後のtimezone変更は、保持済みの
+全snapshotからindexを再構築できない限り誤集計になるため拒否されます。
 
 #### 毎日自動記録（macOS launchd / 常駐 daemon）
 
@@ -169,6 +180,8 @@ launch agent を入れられます。
 - `STEAM_PLAYTIME_TRACKER_TIMEZONE` (default: `Asia/Tokyo`)
 - `STEAM_PLAYTIME_TRACKER_DAILY_HOUR` (default: `3`)
 - `STEAM_PLAYTIME_TRACKER_DAILY_MINUTE` (default: `0`)
+- `STEAM_PLAYTIME_TRACKER_RAW_RETENTION_DAYS` (default: `90`)
+- `STEAM_PLAYTIME_TRACKER_AGGREGATE_RETENTION_DAYS` (default: `365`)
 - `STEAM_WEB_API_KEY` は daemon 実行時に `.env` または環境変数から読みます
 
 例:
