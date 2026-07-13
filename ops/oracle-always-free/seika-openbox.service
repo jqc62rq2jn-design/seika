@@ -2,15 +2,37 @@
 Description=seika Playwright debug window manager (openbox)
 After=seika-xvfb.service
 Requires=seika-xvfb.service
+BindsTo=seika-xvfb.service
 
 [Service]
 Type=simple
 User=__USER__
+Environment=HOME=__HOME__
 Environment=DISPLAY=__DISPLAY__
+Environment=XAUTHORITY=__XAUTHORITY__
+RuntimeDirectory=seika-gui-debug
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/bin/test -s __XAUTHORITY__
 ExecStart=/usr/bin/openbox
-Restart=always
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
-
+Restart=no
+RuntimeMaxSec=__MAX_RUNTIME_SECONDS__
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+KeyringMode=private

@@ -229,6 +229,27 @@ cd /home/ubuntu/seika
 ./ops/oracle-always-free/install_playwright_gui_debug.sh
 ```
 
+初回はVNCパスワードの入力を求められます。パスワードはコマンドラインへ渡さず、
+実行ユーザーだけが読める `~/.vnc/seika-debug.passwd`（mode `600`）へ保存されます。
+インストール直後のサービスは停止・無効のままです。
+
+パスワードをローテーションする場合:
+
+```bash
+SEIKA_VNC_ROTATE_PASSWORD=1 ./ops/oracle-always-free/install_playwright_gui_debug.sh
+```
+
+デバッグ直前に、短時間セッションを明示的に開始します。
+
+```bash
+sudo systemctl start seika-vnc.service seika-openbox.service
+```
+
+Xauthority cookieは開始ごとに `/run/seika-gui-debug/Xauthority` へ生成され、Xvfbは
+そのcookieを持つ同一ユーザーのプロセスだけを許可します。VNCはlocalhost限定・パスワード必須・
+1接続で終了し、全unitは既定で30分後に停止します。最大時間を変更する場合も、インストール時に
+`SEIKA_GUI_DEBUG_MAX_RUNTIME_SECONDS=900` のように60〜7200秒の範囲で指定してください。
+
 ### 5-2. ローカルからVNCへ接続（SSHトンネル）
 
 ローカルから次を実行します（鍵やホストは環境に合わせてください）。
@@ -243,6 +264,8 @@ ssh -L 5900:localhost:5900 ubuntu@<PUBLIC_IP>
 open vnc://localhost:5900
 ```
 
+VNCクライアントでは、インストール時に設定したパスワードを入力してください。
+
 ### 5-3. seika側をheadfulで起動
 
 `.env` に以下を追加し、Discord の運用者アカウントから `/seika restart` を実行してください。
@@ -253,6 +276,12 @@ open vnc://localhost:5900
 - `KINTAI_DEBUG_HOLD_SECONDS=600`（任意: 実行後しばらく画面を保持）
 
 ※ `KINTAI_*` の代わりに `SEIKA_KINTAI_*` を使っている環境でも動くように互換対応しています。
+
+デバッグ終了後は `.env` の一時設定を戻し、残り時間を待たずに次でGUIセッションを停止します。
+
+```bash
+sudo systemctl stop seika-vnc.service seika-openbox.service seika-xvfb.service
+```
 
 ---
 

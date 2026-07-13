@@ -28,7 +28,9 @@ jobs:
         run: |
           shellcheck \
             ops/oracle-always-free/bootstrap_vm.sh \
-            ops/oracle-always-free/acceptance_tests.sh
+            ops/oracle-always-free/acceptance_tests.sh \
+            ops/oracle-always-free/create_xauthority.sh \
+            ops/oracle-always-free/install_playwright_gui_debug.sh
 
   test-core:
     runs-on: ubuntu-latest
