@@ -51,6 +51,7 @@ jobs:
         run: |
           coverage run --branch --source=. --omit='tests/*' -m unittest discover -s tests -p 'test_*.py'
           coverage report --include='seika.py,seika_runtime.py' --show-missing
+          coverage report --include='kintai_automation.py' --fail-under=58 --show-missing
 
   test-x-feed:
     runs-on: ubuntu-latest
