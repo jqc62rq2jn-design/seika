@@ -14,7 +14,7 @@ from features.join_feature import JoinFeature
 from higuchi_seika_voice import HIGUCHI_SEIKA_PERSONA_NAME
 from seika_state import create_runtime_state
 from talk_memory import RetrievedMemory, TalkMemoryContext, WorkingMemorySnapshot
-from tests.test_support import make_config
+from tests.test_support import MINIMAL_PNG_BYTES, make_config
 from tmdb_availability import PreparedTmdbAvailabilityContext, TmdbAvailabilityCandidate
 from x_status_context import PreparedXStatusContext, XStatus, XStatusContextEntry
 
@@ -183,7 +183,7 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         *,
         filename: str = "photo.png",
         content_type: str = "image/png",
-        payload: bytes = b"image-bytes",
+        payload: bytes = MINIMAL_PNG_BYTES,
         url: str = "https://cdn.example.com/photo.png",
     ) -> SimpleNamespace:
         return SimpleNamespace(

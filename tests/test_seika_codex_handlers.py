@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 from codex_job_queue import CodexJobEnqueueResult
 from seika_codex_handlers import SeikaCodexHandlerDeps, SeikaCodexHandlers
+from tests.test_support import MINIMAL_PNG_BYTES
 
 
 class _TypingContext:
@@ -426,7 +427,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
             SimpleNamespace(
                 filename="photo.png",
                 content_type="image/png",
-                read=AsyncMock(return_value=b"image"),
+                read=AsyncMock(return_value=MINIMAL_PNG_BYTES),
                 url="https://cdn.example.com/photo.png",
                 proxy_url="https://cdn.example.com/photo.png",
             )
@@ -456,7 +457,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
             SimpleNamespace(
                 filename="photo.png",
                 content_type="image/png",
-                read=AsyncMock(return_value=b"image"),
+                read=AsyncMock(return_value=MINIMAL_PNG_BYTES),
                 url="https://cdn.example.com/photo.png",
                 proxy_url="https://cdn.example.com/photo.png",
             )

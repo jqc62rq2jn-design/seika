@@ -1,7 +1,14 @@
 from __future__ import annotations
 
+import base64
+
 from email_notifier import FailureEmailConfig
 from seika_env import SeikaConfig
+
+
+MINIMAL_PNG_BYTES = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPgEpEDAABoAD1UCKP3AAAAAElFTkSuQmCC"
+)
 
 
 def make_config(**overrides) -> SeikaConfig:
