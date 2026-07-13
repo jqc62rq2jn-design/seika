@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import errno
 import json
 import tempfile
 import unittest
@@ -140,6 +141,28 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
         ).isoformat()
         service._save_plan_payload(plan)
 
+    def _patch_state_io_failure(
+        self,
+        service: KintaiAutoRunService,
+        *,
+        method_name: str,
+        failure_from: int,
+        error_factory,
+    ):
+        original = getattr(Path, method_name)
+        state_tmp_path = service.state_path.with_suffix(f"{service.state_path.suffix}.tmp")
+        attempts = 0
+
+        def fail_state_io(path: Path, *args, **kwargs):
+            nonlocal attempts
+            if Path(path) == state_tmp_path:
+                attempts += 1
+                if attempts >= failure_from:
+                    raise error_factory()
+            return original(path, *args, **kwargs)
+
+        return patch.object(Path, method_name, new=fail_state_io)
+
     def test_choose_random_run_datetime_stays_within_window(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         run_date = dt.date(2026, 3, 3)
@@ -168,6 +191,161 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
             execute_run.assert_awaited_once()
             snapshot = service.status_snapshot(now=dt.datetime(2026, 3, 14, 8, 41, tzinfo=tz))
             self.assertEqual(snapshot.today_status, "success")
+
+    async def test_execution_claim_io_failures_do_not_start_auto_run(self) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        failures = (
+            (
+                "permission_denied",
+                "write_text",
+                lambda: PermissionError(errno.EACCES, "denied"),
+            ),
+            ("disk_full", "write_text", lambda: OSError(errno.ENOSPC, "disk full")),
+            (
+                "replace_failure",
+                "replace",
+                lambda: OSError(errno.EIO, "replace failed"),
+            ),
+        )
+
+        for name, method_name, error_factory in failures:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp_dir:
+                service, execute_run, _channel, _email_sender = self._build_service(tmp_dir=tmp_dir)
+                now = dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz)
+                self._pin_today_schedule(service, now=now)
+
+                with (
+                    self._patch_state_io_failure(
+                        service,
+                        method_name=method_name,
+                        failure_from=1,
+                        error_factory=error_factory,
+                    ),
+                    self.assertLogs("kintai_auto_run_service", level="ERROR"),
+                ):
+                    first = await service.maybe_tick(now=now)
+                    second = await service.maybe_tick(now=now)
+
+                self.assertFalse(first)
+                self.assertFalse(second)
+                execute_run.assert_not_awaited()
+                self.assertFalse(service.state_path.exists())
+                self.assertFalse(service.state_path.with_suffix(f"{service.state_path.suffix}.tmp").exists())
+
+                third = await service.maybe_tick(now=now)
+                fourth = await service.maybe_tick(now=now)
+
+                self.assertTrue(third)
+                self.assertFalse(fourth)
+                execute_run.assert_awaited_once()
+                saved = json.loads(service.state_path.read_text(encoding="utf-8"))
+                self.assertEqual(saved["days"]["2026-03-03"]["status"], "success")
+
+    async def test_result_state_io_failures_do_not_repeat_auto_run(self) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        failures = (
+            (
+                "permission_denied",
+                "write_text",
+                lambda: PermissionError(errno.EACCES, "denied"),
+            ),
+            ("disk_full", "write_text", lambda: OSError(errno.ENOSPC, "disk full")),
+            (
+                "replace_failure",
+                "replace",
+                lambda: OSError(errno.EIO, "replace failed"),
+            ),
+        )
+
+        for name, method_name, error_factory in failures:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp_dir:
+                service, execute_run, _channel, _email_sender = self._build_service(tmp_dir=tmp_dir)
+                now = dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz)
+                self._pin_today_schedule(service, now=now)
+
+                with (
+                    self._patch_state_io_failure(
+                        service,
+                        method_name=method_name,
+                        failure_from=2,
+                        error_factory=error_factory,
+                    ),
+                    self.assertLogs("kintai_auto_run_service", level="ERROR"),
+                ):
+                    first = await service.maybe_tick(now=now)
+                    second = await service.maybe_tick(now=now)
+                    (
+                        restarted,
+                        restarted_execute,
+                        _restarted_channel,
+                        _restarted_email,
+                    ) = self._build_service(tmp_dir=tmp_dir)
+                    after_restart = await restarted.maybe_tick(now=now)
+
+                self.assertTrue(first)
+                self.assertFalse(second)
+                self.assertFalse(after_restart)
+                execute_run.assert_awaited_once()
+                restarted_execute.assert_not_awaited()
+                self.assertEqual(service.status_snapshot(now=now).today_status, "success")
+                on_disk = json.loads(service.state_path.read_text(encoding="utf-8"))
+                self.assertEqual(on_disk["days"]["2026-03-03"]["status"], "started")
+                self.assertFalse(service.state_path.with_suffix(f"{service.state_path.suffix}.tmp").exists())
+
+                after_recovery = await service.maybe_tick(now=now)
+
+                self.assertFalse(after_recovery)
+                execute_run.assert_awaited_once()
+                saved = json.loads(service.state_path.read_text(encoding="utf-8"))
+                self.assertEqual(saved["days"]["2026-03-03"]["status"], "success")
+
+    async def test_result_state_failure_does_not_repeat_failure_notifications(
+        self,
+    ) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            service, execute_run, channel, email_sender = self._build_service(
+                tmp_dir=tmp_dir,
+                execute_result=KintaiRunResult(
+                    ok=False,
+                    skipped=False,
+                    sent_mail=False,
+                    reason="login failed",
+                    final_url="",
+                    screenshot_path="",
+                    dialogs=(),
+                    source="auto_run",
+                ),
+            )
+            now = dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz)
+            self._pin_today_schedule(service, now=now)
+
+            with (
+                self._patch_state_io_failure(
+                    service,
+                    method_name="write_text",
+                    failure_from=2,
+                    error_factory=lambda: OSError(errno.ENOSPC, "disk full"),
+                ),
+                self.assertLogs("kintai_auto_run_service", level="ERROR"),
+            ):
+                first = await service.maybe_tick(now=now)
+                second = await service.maybe_tick(now=now)
+
+            self.assertTrue(first)
+            self.assertFalse(second)
+            execute_run.assert_awaited_once()
+            self.assertEqual(len(channel.messages), 1)
+            email_sender.assert_awaited_once()
+
+            after_recovery = await service.maybe_tick(now=now)
+
+            self.assertFalse(after_recovery)
+            execute_run.assert_awaited_once()
+            self.assertEqual(len(channel.messages), 1)
+            email_sender.assert_awaited_once()
+            saved = json.loads(service.state_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["days"]["2026-03-03"]["status"], "failure")
 
     async def test_maybe_tick_records_skip_without_running_when_plan_is_skip(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")

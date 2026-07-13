@@ -30,6 +30,9 @@ _CLOSING_COMPLETE_MARKERS = (
     "締め状況が申請中",
     "締め状況が承認済",
 )
+_AUTO_RUN_STARTED_REASON = (
+    "勤怠自動実行を開始しました。完了結果を保存できない場合も、重複防止のため同日は自動再実行しません。"
+)
 
 
 @dataclass(frozen=True)
@@ -142,6 +145,7 @@ class KintaiAutoRunService:
         self.task: asyncio.Task | None = None
         self.started = False
         self._last_status_error = ""
+        self._pending_state_payload: dict[str, Any] | None = None
 
     def last_status_error(self) -> str:
         return self._last_status_error
@@ -297,6 +301,7 @@ class KintaiAutoRunService:
             return False
         now_local = self._coerce_now(now)
 
+        self._flush_pending_state_payload()
         state = self._load_state_payload()
         today = now_local.date()
         today_key = today.isoformat()
@@ -400,17 +405,36 @@ class KintaiAutoRunService:
                 return False
 
             kintai_config = self.build_kintai_config()
-            auth_error = self._missing_credentials_reason(kintai_config)
-            if auth_error:
+            try:
                 self._record_auto_state(
                     run_date=today,
-                    status="failure",
+                    status="started",
                     source="auto_run",
-                    reason=auth_error,
+                    reason=_AUTO_RUN_STARTED_REASON,
                     scheduled_for=scheduled_for,
                     target_date=target_date,
                     target_work_dates=target_work_dates,
                     send_mail=self.config.send_mail,
+                    sent_mail=False,
+                    record_audit=False,
+                )
+            except OSError as exc:
+                self._last_status_error = str(exc)
+                self.logger.exception(
+                    "[kintai_auto_run] execution claim save failed; auto-run was not started run_date=%s",
+                    today_key,
+                )
+                return False
+
+            auth_error = self._missing_credentials_reason(kintai_config)
+            if auth_error:
+                self._record_execution_result(
+                    run_date=today,
+                    status="failure",
+                    reason=auth_error,
+                    scheduled_for=scheduled_for,
+                    target_date=target_date,
+                    target_work_dates=target_work_dates,
                     sent_mail=False,
                 )
                 await self._notify_failure(
@@ -431,15 +455,13 @@ class KintaiAutoRunService:
             )
 
         status = self._result_status(ok=result.ok, skipped=result.skipped)
-        self._record_auto_state(
+        self._record_execution_result(
             run_date=today,
             status=status,
-            source="auto_run",
             reason=result.reason,
             scheduled_for=scheduled_for,
             target_date=target_date,
             target_work_dates=target_work_dates,
-            send_mail=self.config.send_mail,
             sent_mail=result.sent_mail,
             screenshot_path=result.screenshot_path,
         )
@@ -496,6 +518,15 @@ class KintaiAutoRunService:
         payload = self._load_json_payload(self.state_path, self._default_state_payload)
         payload["days"] = self._normalize_entry_map(payload.get("days"))
         payload["manual_claims"] = self._normalize_entry_map(payload.get("manual_claims"))
+        pending = self._pending_state_payload
+        if pending is not None:
+            days = dict(payload["days"])
+            days.update(self._normalize_entry_map(pending.get("days")))
+            manual_claims = dict(payload["manual_claims"])
+            manual_claims.update(self._normalize_entry_map(pending.get("manual_claims")))
+            payload["days"] = days
+            payload["manual_claims"] = manual_claims
+            payload["updated_at"] = str(pending.get("updated_at", "") or "")
         return payload
 
     def _load_plan_payload(self) -> dict[str, Any]:
@@ -548,17 +579,35 @@ class KintaiAutoRunService:
 
     def _save_state_payload(self, payload: Mapping[str, Any]) -> None:
         self._save_json_payload(self.state_path, payload)
+        self._pending_state_payload = None
 
     def _save_plan_payload(self, payload: Mapping[str, Any]) -> None:
         self._save_json_payload(self.plan_path, payload)
 
     def _save_json_payload(self, path: Path, payload: Mapping[str, Any]) -> None:
         tmp_path = path.with_suffix(f"{path.suffix}.tmp")
-        tmp_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-        tmp_path.replace(path)
+        try:
+            tmp_path.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            tmp_path.replace(path)
+        except OSError:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+            raise
+
+    def _flush_pending_state_payload(self) -> bool:
+        if self._pending_state_payload is None:
+            return True
+        payload = self._load_state_payload()
+        try:
+            self._save_state_payload(payload)
+        except OSError as exc:
+            self._last_status_error = str(exc)
+            self.logger.exception("[kintai_auto_run] pending result state save failed; execution claim retained")
+            return False
+        return True
 
     def _prune_state_payload(self, payload: dict[str, Any], *, today: dt.date) -> None:
         cutoff = today - dt.timedelta(days=max(1, self.config.history_retention_days))
@@ -929,6 +978,8 @@ class KintaiAutoRunService:
         send_mail: bool,
         sent_mail: bool,
         screenshot_path: str = "",
+        record_audit: bool = True,
+        retain_on_failure: bool = False,
     ) -> None:
         state = self._load_state_payload()
         days = dict(state["days"])
@@ -947,7 +998,14 @@ class KintaiAutoRunService:
         }
         state["days"] = days
         self._prune_state_payload(state, today=run_date)
-        self._save_state_payload(state)
+        try:
+            self._save_state_payload(state)
+        except OSError:
+            if retain_on_failure:
+                self._pending_state_payload = state
+            raise
+        if not record_audit:
+            return
         self._record_audit(
             result=status,
             detail=(
@@ -956,6 +1014,42 @@ class KintaiAutoRunService:
                 f"reason={_compact_reason(reason, max_chars=140)}"
             ),
         )
+
+    def _record_execution_result(
+        self,
+        *,
+        run_date: dt.date,
+        status: str,
+        reason: str,
+        scheduled_for: str,
+        target_date: str,
+        target_work_dates: tuple[str, ...],
+        sent_mail: bool,
+        screenshot_path: str = "",
+    ) -> bool:
+        try:
+            self._record_auto_state(
+                run_date=run_date,
+                status=status,
+                source="auto_run",
+                reason=reason,
+                scheduled_for=scheduled_for,
+                target_date=target_date,
+                target_work_dates=target_work_dates,
+                send_mail=self.config.send_mail,
+                sent_mail=sent_mail,
+                screenshot_path=screenshot_path,
+                retain_on_failure=True,
+            )
+        except OSError as exc:
+            self._last_status_error = str(exc)
+            self.logger.exception(
+                "[kintai_auto_run] result state save failed; execution claim retained run_date=%s status=%s",
+                run_date.isoformat(),
+                status,
+            )
+            return False
+        return True
 
     def _record_audit(self, *, result: str, detail: str) -> None:
         if self.audit_recorder is None:
