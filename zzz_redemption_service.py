@@ -75,6 +75,8 @@ class ZZZRedemptionService:
                     config.navigation_timeout_ms,
                     login_email=config.login_email,
                     login_password=config.login_password,
+                    expected_uid=config.expected_uid,
+                    expected_nickname=config.expected_nickname,
                 )
                 self.monitor = ZZZRedemptionMonitor(
                     self.discord_client,

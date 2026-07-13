@@ -5,7 +5,10 @@ import asyncio
 import json
 import os
 import re
+import stat
+import time
 import unicodedata
+import uuid
 from dataclasses import asdict
 from dataclasses import dataclass
 from datetime import datetime
@@ -13,6 +16,14 @@ from datetime import timezone
 from pathlib import Path
 from typing import Any
 
+from hoyoverse_identity import (
+    HOYOVERSE_NICKNAME_MASK,
+    HOYOVERSE_ORDER_REFERENCE_MASK,
+    HOYOVERSE_UID_MASK,
+    HoyoverseAccountIdentity,
+    hoyoverse_identity_matches,
+    validate_expected_hoyoverse_identity,
+)
 from x_feed_config import build_browser_args
 
 _PLAYWRIGHT_INSTALL_MESSAGE = (
@@ -54,7 +65,16 @@ DEFAULT_TIMEOUT_MS = 30_000
 DEFAULT_PRICE_CAP_YEN = 3_000
 DEFAULT_PAYMENT_METHOD = "クレジットカード/デビットカード"
 DEFAULT_USER_DATA_DIR = Path(".playwright/hoyo-store-ja-products-debug")
-OUTPUT_DIR = Path("output/playwright")
+OUTPUT_DIR = Path(".playwright/hoyo-artifacts")
+ARTIFACT_RETENTION_SECONDS = 7 * 24 * 60 * 60
+ARTIFACT_MAX_FILES = 40
+ARTIFACT_FILE_PREFIX = "hoyo_store_"
+SENSITIVE_SCREENSHOT_SELECTORS = (
+    "input[type='password'], input[name*='card' i], input[autocomplete^='cc-' i], "
+    ".mihoyo-account-role__content, .web-cdkey-user, .account-detail, "
+    ".platform__item, .payment-method, [class*='payment' i], [class*='checkout' i], "
+    "[class*='account' i][class*='detail' i]"
+)
 
 MONTHLY_PASS_ALIAS = "マンスリーパス"
 MONTHLY_PASS_NAME = "インターノット会員権"
@@ -379,23 +399,120 @@ def extract_account_summary(body_text: str) -> AccountSummary:
     )
 
 
+def assert_expected_account(
+    account: AccountSummary,
+    *,
+    expected_uid: str,
+    expected_nickname: str = "",
+) -> None:
+    try:
+        expected = validate_expected_hoyoverse_identity(
+            expected_uid=expected_uid,
+            expected_nickname=expected_nickname,
+        )
+    except ValueError as exc:
+        raise HoyoStorePurchaseError(str(exc)) from exc
+    actual = HoyoverseAccountIdentity(uid=account.uid, nickname=account.nickname)
+    if not hoyoverse_identity_matches(actual, expected):
+        raise HoyoStorePurchaseError(
+            "HoYoVerse 購入画面のアカウントがKeychainの期待identityと一致しないため購入を停止します。"
+        )
+
+
+def _screenshot_sensitive_values(
+    account: AccountSummary,
+    *,
+    payment_panel_text: str = "",
+    order_reference: str = "",
+) -> tuple[str, ...]:
+    values = [account.uid, account.nickname, account.email_masked, order_reference]
+    values.extend(CARD_MASK_PATTERN.findall(payment_panel_text or ""))
+    return tuple(dict.fromkeys(value for value in values if value))
+
+
+def _redact_purchase_artifact_payload(result: PurchaseResult) -> dict[str, Any]:
+    payload = asdict(result)
+    payload["account_uid"] = HOYOVERSE_UID_MASK
+    payload["account_nickname"] = HOYOVERSE_NICKNAME_MASK
+    if payload.get("order_reference"):
+        payload["order_reference"] = HOYOVERSE_ORDER_REFERENCE_MASK
+    return payload
+
+
 def timestamp_slug() -> str:
     return datetime.now().strftime("%Y%m%d_%H%M%S")
 
 
+def _prune_artifacts(
+    directory: Path,
+    *,
+    now: float | None = None,
+    max_files: int = ARTIFACT_MAX_FILES,
+) -> None:
+    cutoff = (time.time() if now is None else now) - ARTIFACT_RETENTION_SECONDS
+    artifacts = [
+        path
+        for path in directory.iterdir()
+        if path.name.startswith(ARTIFACT_FILE_PREFIX)
+        and path.is_file()
+        and not path.is_symlink()
+    ]
+    for path in artifacts:
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except FileNotFoundError:
+            continue
+
+    remaining = sorted(
+        (
+            path
+            for path in directory.iterdir()
+            if path.name.startswith(ARTIFACT_FILE_PREFIX)
+            and path.is_file()
+            and not path.is_symlink()
+        ),
+        key=lambda path: (path.stat().st_mtime, path.name),
+        reverse=True,
+    )
+    for path in remaining[max(0, max_files) :]:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            continue
+
+
 def ensure_output_dir() -> Path:
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    return OUTPUT_DIR
+    directory = OUTPUT_DIR
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    metadata = directory.lstat()
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+        raise HoyoStorePurchaseError("HoYoVerse artifact path は実ディレクトリでなければなりません。")
+    get_euid = getattr(os, "geteuid", None)
+    if callable(get_euid) and metadata.st_uid != get_euid():
+        raise HoyoStorePurchaseError("HoYoVerse artifact path の所有者が実行ユーザーではありません。")
+    os.chmod(directory, 0o700)
+    _prune_artifacts(directory)
+    return directory
 
 
 def build_artifact_path(prefix: str, suffix: str) -> Path:
-    return ensure_output_dir() / f"{prefix}_{timestamp_slug()}{suffix}"
+    directory = ensure_output_dir()
+    _prune_artifacts(directory, max_files=ARTIFACT_MAX_FILES - 1)
+    safe_prefix = prefix if prefix.startswith(ARTIFACT_FILE_PREFIX) else f"{ARTIFACT_FILE_PREFIX}{prefix}"
+    return directory / f"{safe_prefix}_{timestamp_slug()}_{uuid.uuid4().hex[:8]}{suffix}"
 
 
 def _load_hoyoverse_keychain_credentials() -> tuple[str, str]:
     from zzz_redemption import load_hoyoverse_keychain_credentials
 
     return load_hoyoverse_keychain_credentials()
+
+
+def _load_hoyoverse_keychain_account_identity() -> tuple[str, str]:
+    from zzz_redemption import load_hoyoverse_keychain_account_identity
+
+    return load_hoyoverse_keychain_account_identity()
 
 
 async def _body_text(page: Page) -> str:
@@ -445,15 +562,52 @@ async def _wait_for_login_frame(page: Page, *, timeout_ms: int):
         await asyncio.sleep(0.5)
 
 
-async def _save_screenshot(page: Page, prefix: str) -> Path:
+async def _save_screenshot(
+    page: Page,
+    prefix: str,
+    *,
+    sensitive_values: tuple[str, ...] = (),
+) -> Path:
     path = build_artifact_path(prefix, ".png")
-    await page.screenshot(path=path, full_page=True)
+    temp_path = path.with_name(f".{path.stem}.{uuid.uuid4().hex}.tmp{path.suffix}")
+    masks = [page.locator(SENSITIVE_SCREENSHOT_SELECTORS)]
+    masks.extend(
+        page.get_by_text(value, exact=True)
+        for value in sensitive_values
+        if str(value or "").strip()
+    )
+    try:
+        await page.screenshot(
+            path=temp_path,
+            full_page=False,
+            mask=masks,
+            mask_color="#000000",
+        )
+        os.chmod(temp_path, 0o600)
+        temp_path.replace(path)
+    finally:
+        try:
+            temp_path.unlink()
+        except FileNotFoundError:
+            pass
     return path
 
 
 async def _save_json(prefix: str, payload: dict[str, Any]) -> Path:
     path = build_artifact_path(prefix, ".json")
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    temp_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        temp_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.chmod(temp_path, 0o600)
+        temp_path.replace(path)
+    finally:
+        try:
+            temp_path.unlink()
+        except FileNotFoundError:
+            pass
     return path
 
 
@@ -687,8 +841,17 @@ async def execute_purchase(
     timeout_ms: int,
     price_cap_yen: int,
     payment_method: str,
+    expected_uid: str,
+    expected_nickname: str,
     dry_run: bool,
 ) -> PurchaseResult:
+    try:
+        expected_identity = validate_expected_hoyoverse_identity(
+            expected_uid=expected_uid,
+            expected_nickname=expected_nickname,
+        )
+    except ValueError as exc:
+        raise HoyoStorePurchaseError(str(exc)) from exc
     pending_path = pending_purchase_path(user_data_dir)
     if not dry_run:
         assert_no_pending_purchase(pending_path)
@@ -712,10 +875,19 @@ async def execute_purchase(
                 error_message="ログイン後のアカウント要約表示を確認できませんでした。",
             )
             account = extract_account_summary(await _body_text(page))
+            assert_expected_account(
+                account,
+                expected_uid=expected_identity.uid,
+                expected_nickname=expected_identity.nickname,
+            )
             await open_product_list(page, timeout_ms=timeout_ms)
 
             artifacts: dict[str, str] = {}
-            before_list = await _save_screenshot(page, "hoyo_store_before_product_select")
+            before_list = await _save_screenshot(
+                page,
+                "hoyo_store_before_product_select",
+                sensitive_values=_screenshot_sensitive_values(account),
+            )
             artifacts["before_product_select"] = str(before_list)
 
             await open_product_detail(page, target.canonical_name)
@@ -731,7 +903,11 @@ async def execute_purchase(
                 max_price_yen=price_cap_yen,
             )
 
-            before_detail = await _save_screenshot(page, "hoyo_store_before_detail_submit")
+            before_detail = await _save_screenshot(
+                page,
+                "hoyo_store_before_detail_submit",
+                sensitive_values=_screenshot_sensitive_values(account),
+            )
             artifacts["before_detail_submit"] = str(before_detail)
             await detail_button.click()
 
@@ -749,7 +925,14 @@ async def execute_purchase(
                 max_price_yen=price_cap_yen,
             )
 
-            before_submit = await _save_screenshot(page, "hoyo_store_before_payment_submit")
+            before_submit = await _save_screenshot(
+                page,
+                "hoyo_store_before_payment_submit",
+                sensitive_values=_screenshot_sensitive_values(
+                    account,
+                    payment_panel_text=payment_panel_text,
+                ),
+            )
             artifacts["before_payment_submit"] = str(before_submit)
 
             order_reference = ""
@@ -764,6 +947,13 @@ async def execute_purchase(
                     detail_price_yen=detail_price_yen,
                     max_price_yen=price_cap_yen,
                 )
+                # persistent profileの切替やDOM更新を考慮し、決済click直前に画面上identityを再取得する。
+                account = extract_account_summary(await _body_text(page))
+                assert_expected_account(
+                    account,
+                    expected_uid=expected_identity.uid,
+                    expected_nickname=expected_identity.nickname,
+                )
                 pay_button, _ = await find_visible_button(
                     page,
                     lambda text: "支払いに進む" in text,
@@ -775,7 +965,7 @@ async def execute_purchase(
                     "canonical_name": target.canonical_name,
                     "price_yen": confirmation.price_yen,
                     "quantity": confirmation.quantity,
-                    "account_uid": account.uid,
+                    "account_uid": HOYOVERSE_UID_MASK,
                     "payment_method": payment_method,
                     "order_reference": "",
                 }
@@ -816,7 +1006,13 @@ async def execute_purchase(
                 write_pending_purchase(pending_path, confirmed_payload)
                 try:
                     after_submit = await _save_screenshot(
-                        page, "hoyo_store_after_payment_submit"
+                        page,
+                        "hoyo_store_after_payment_submit",
+                        sensitive_values=_screenshot_sensitive_values(
+                            account,
+                            payment_panel_text=final_panel_text,
+                            order_reference=order_reference,
+                        ),
                     )
                     artifacts["after_payment_submit"] = str(after_submit)
                 except Exception as exc:
@@ -824,7 +1020,12 @@ async def execute_purchase(
                 outcome = "confirmed"
             else:
                 dry_run_shot = await _save_screenshot(
-                    page, "hoyo_store_dry_run_ready_to_submit"
+                    page,
+                    "hoyo_store_dry_run_ready_to_submit",
+                    sensitive_values=_screenshot_sensitive_values(
+                        account,
+                        payment_panel_text=payment_panel_text,
+                    ),
                 )
                 artifacts["dry_run_ready_to_submit"] = str(dry_run_shot)
 
@@ -834,8 +1035,8 @@ async def execute_purchase(
                 detail_button_label=detail_button_label,
                 price_yen=confirmation.price_yen,
                 payment_method=payment_method,
-                account_uid=account.uid,
-                account_nickname=account.nickname,
+                account_uid=HOYOVERSE_UID_MASK,
+                account_nickname=HOYOVERSE_NICKNAME_MASK,
                 dry_run=dry_run,
                 saved_card_present=confirmation.saved_card_present,
                 outcome=outcome,
@@ -844,7 +1045,7 @@ async def execute_purchase(
             )
             result_json = await _save_json(
                 "hoyo_store_purchase_result",
-                asdict(result),
+                _redact_purchase_artifact_payload(result),
             )
             artifacts["result_json"] = str(result_json)
             final_result = PurchaseResult(
@@ -931,6 +1132,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_argument_parser()
     args = parser.parse_args(argv)
     target = resolve_purchase_target(args.item_name)
+    expected_uid, expected_nickname = _load_hoyoverse_keychain_account_identity()
     result = asyncio.run(
         execute_purchase(
             target,
@@ -939,6 +1141,8 @@ def main(argv: list[str] | None = None) -> int:
             timeout_ms=args.timeout_ms,
             price_cap_yen=args.price_cap_yen,
             payment_method=args.payment_method,
+            expected_uid=expected_uid,
+            expected_nickname=expected_nickname,
             dry_run=not args.execute,
         )
     )

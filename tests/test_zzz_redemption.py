@@ -14,6 +14,8 @@ from unittest.mock import AsyncMock, patch
 from json_state_backup import JsonStateFutureVersionError
 from zzz_redemption import (
     HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT,
+    HOYOVERSE_KEYCHAIN_EXPECTED_NICKNAME_ACCOUNT,
+    HOYOVERSE_KEYCHAIN_EXPECTED_UID_ACCOUNT,
     HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT,
     HOYOVERSE_KEYCHAIN_SERVICE,
     HoyoverseRedeemer,
@@ -26,6 +28,7 @@ from zzz_redemption import (
     ZZZ_X_SEARCH_QUERIES_DEFAULT,
     ZZZ_X_SEARCH_QUERY_DEFAULT,
     extract_candidate_codes,
+    load_hoyoverse_keychain_account_identity,
     load_hoyoverse_keychain_credentials,
     normalize_code_text,
     read_keychain_generic_password,
@@ -251,6 +254,22 @@ class ZZZKeychainTests(unittest.TestCase):
             ):
                 self.assertEqual(load_hoyoverse_keychain_credentials(), ("", ""))
 
+    def test_load_hoyoverse_keychain_account_identity_reads_uid_and_nickname(self) -> None:
+        def fake_run(args, capture_output, text, check, timeout):
+            account = args[args.index("-a") + 1]
+            value = {
+                HOYOVERSE_KEYCHAIN_EXPECTED_UID_ACCOUNT: "1300542742\n",
+                HOYOVERSE_KEYCHAIN_EXPECTED_NICKNAME_ACCOUNT: "test-user\n",
+            }[account]
+            return SimpleNamespace(returncode=0, stdout=value)
+
+        with patch("zzz_redemption.shutil.which", return_value="/usr/bin/security"):
+            with patch("zzz_redemption.subprocess.run", side_effect=fake_run):
+                self.assertEqual(
+                    load_hoyoverse_keychain_account_identity(),
+                    ("1300542742", "test-user"),
+                )
+
     def test_monitor_config_uses_keychain_only_for_hoyoverse_credentials(self) -> None:
         env = {
             "ZZZ_REDEMPTION_NOTIFY_CHANNEL_ID": "123456789",
@@ -263,9 +282,15 @@ class ZZZKeychainTests(unittest.TestCase):
                     "zzz_redemption.load_hoyoverse_keychain_credentials",
                     return_value=("keychain-mail@example.com", "keychain-secret"),
                 ):
-                    config = MonitorConfig.from_env()
+                    with patch(
+                        "zzz_redemption.load_hoyoverse_keychain_account_identity",
+                        return_value=("1300542742", "test-user"),
+                    ):
+                        config = MonitorConfig.from_env()
         self.assertEqual(config.login_email, "keychain-mail@example.com")
         self.assertEqual(config.login_password, "keychain-secret")
+        self.assertEqual(config.expected_uid, "1300542742")
+        self.assertEqual(config.expected_nickname, "test-user")
 
     def test_monitor_config_does_not_fallback_to_env_for_hoyoverse_credentials(self) -> None:
         env = {
@@ -279,7 +304,11 @@ class ZZZKeychainTests(unittest.TestCase):
                     "zzz_redemption.load_hoyoverse_keychain_credentials",
                     return_value=("", ""),
                 ):
-                    config = MonitorConfig.from_env()
+                    with patch(
+                        "zzz_redemption.load_hoyoverse_keychain_account_identity",
+                        return_value=("1300542742", ""),
+                    ):
+                        config = MonitorConfig.from_env()
         self.assertEqual(config.login_email, "")
         self.assertEqual(config.login_password, "")
 
@@ -293,7 +322,11 @@ class ZZZKeychainTests(unittest.TestCase):
                     "zzz_redemption.load_hoyoverse_keychain_credentials",
                     return_value=("keychain-mail@example.com", "keychain-secret"),
                 ):
-                    config = MonitorConfig.from_env()
+                    with patch(
+                        "zzz_redemption.load_hoyoverse_keychain_account_identity",
+                        return_value=("1300542742", ""),
+                    ):
+                        config = MonitorConfig.from_env()
         self.assertEqual(config.x_search_queries, list(ZZZ_X_SEARCH_QUERIES_DEFAULT))
         self.assertEqual(config.x_search_queries, ["from:ZenlessWorld"])
         self.assertEqual(config.x_search_queries[0], ZZZ_X_SEARCH_QUERY_DEFAULT)
@@ -311,13 +344,32 @@ class ZZZKeychainTests(unittest.TestCase):
                     return_value=("keychain-mail@example.com", "keychain-secret"),
                 ):
                     with patch(
-                        "zzz_redemption.load_x_keychain_credentials",
-                        return_value=("x-user", "x-pass", "x@example.com"),
+                        "zzz_redemption.load_hoyoverse_keychain_account_identity",
+                        return_value=("1300542742", ""),
                     ):
-                        config = MonitorConfig.from_env()
+                        with patch(
+                            "zzz_redemption.load_x_keychain_credentials",
+                            return_value=("x-user", "x-pass", "x@example.com"),
+                        ):
+                            config = MonitorConfig.from_env()
         self.assertEqual(config.x_login_username, "x-user")
         self.assertEqual(config.x_login_password, "x-pass")
         self.assertEqual(config.x_login_email, "x@example.com")
+
+    def test_monitor_config_requires_expected_uid_from_keychain(self) -> None:
+        env = {"ZZZ_REDEMPTION_NOTIFY_CHANNEL_ID": "123456789"}
+        with patch.dict(os.environ, env, clear=True):
+            with patch("zzz_redemption.load_dotenv"):
+                with patch(
+                    "zzz_redemption.load_hoyoverse_keychain_credentials",
+                    return_value=("mail@example.com", "secret"),
+                ):
+                    with patch(
+                        "zzz_redemption.load_hoyoverse_keychain_account_identity",
+                        return_value=("", ""),
+                    ):
+                        with self.assertRaisesRegex(ValueError, "expected_uid"):
+                            MonitorConfig.from_env()
 
 
 class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
@@ -773,6 +825,8 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             bootstrap_silent=bootstrap_silent,
             login_email="mail@example.com",
             login_password="secret",
+            expected_uid="1300542742",
+            expected_nickname="test-user",
             lock_path=state_path.with_suffix(".lock"),
             disable_browser_sandbox=False,
             max_unknown_retries=3,
@@ -1272,6 +1326,62 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ZZZRedeemerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_expected_account_match_mismatch_and_unavailable(self) -> None:
+        redeemer = HoyoverseRedeemer(
+            SimpleNamespace(),
+            30000,
+            login_email="",
+            login_password="",
+            expected_uid="1300542742",
+            expected_nickname="test-user",
+        )
+        body_locator = SimpleNamespace(inner_text=AsyncMock(return_value="account page"))
+        page = SimpleNamespace(locator=lambda _selector: body_locator)
+
+        redeemer._read_first_visible_text = AsyncMock(
+            return_value="ニックネーム：test-user\nUID: 1300542742"
+        )
+        await redeemer._assert_expected_account(page)
+
+        redeemer._read_first_visible_text = AsyncMock(
+            return_value="ニックネーム：other-user\nUID: 1300542999"
+        )
+        with self.assertRaisesRegex(RuntimeError, "一致しない"):
+            await redeemer._assert_expected_account(page)
+
+        redeemer._read_first_visible_text = AsyncMock(return_value="")
+        with self.assertRaisesRegex(RuntimeError, "取得できない"):
+            await redeemer._assert_expected_account(page)
+
+    async def test_redeem_code_rechecks_account_immediately_before_submit(self) -> None:
+        page = SimpleNamespace(
+            goto=AsyncMock(),
+            wait_for_load_state=AsyncMock(),
+            close=AsyncMock(),
+        )
+        context = SimpleNamespace(new_page=AsyncMock(return_value=page))
+        redeemer = HoyoverseRedeemer(
+            context,
+            30000,
+            login_email="",
+            login_password="",
+            expected_uid="1300542742",
+        )
+        redeemer._ensure_server_selected = AsyncMock()
+        redeemer._ensure_logged_in = AsyncMock()
+        redeemer._ensure_code_filled = AsyncMock()
+        redeemer._assert_expected_account = AsyncMock(
+            side_effect=[None, RuntimeError("identity changed")]
+        )
+        redeemer._submit = AsyncMock()
+
+        with self.assertRaisesRegex(RuntimeError, "identity changed"):
+            await redeemer.redeem_code("ZZZ27CHAMPION")
+
+        self.assertEqual(redeemer._assert_expected_account.await_count, 2)
+        redeemer._submit.assert_not_awaited()
+        page.close.assert_awaited_once()
+
     async def test_ensure_logged_in_uses_hoyoverse_page_login_triggers_before_filling_fields(self) -> None:
         frame = SimpleNamespace(wait_for_timeout=AsyncMock())
         page = SimpleNamespace(wait_for_timeout=AsyncMock(), wait_for_load_state=AsyncMock())
@@ -1280,6 +1390,7 @@ class ZZZRedeemerTests(unittest.IsolatedAsyncioTestCase):
             30000,
             login_email="mail@example.com",
             login_password="secret",
+            expected_uid="1300542742",
         )
         frame_states = [None, frame, None]
 
@@ -1314,6 +1425,7 @@ class ZZZRedeemerTests(unittest.IsolatedAsyncioTestCase):
             30000,
             login_email="",
             login_password="",
+            expected_uid="1300542742",
         )
         target = SimpleNamespace(
             input_value=AsyncMock(return_value=""),
@@ -1340,6 +1452,7 @@ class ZZZRedeemerTests(unittest.IsolatedAsyncioTestCase):
             30000,
             login_email="",
             login_password="",
+            expected_uid="1300542742",
         )
         redeemer._read_first_visible_text = AsyncMock(
             return_value="キャンペーンコードは既に使用されました"
@@ -1356,6 +1469,7 @@ class ZZZRedeemerTests(unittest.IsolatedAsyncioTestCase):
             30000,
             login_email="",
             login_password="",
+            expected_uid="1300542742",
         )
         for message in (
             "入力した引換コードは無効です",

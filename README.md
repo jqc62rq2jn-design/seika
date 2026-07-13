@@ -519,13 +519,25 @@ python3 x_feed.py --prepare-login
 - 交換成功と Discord 通知状態は分離して保存します。成功通知は送信前に `pending` を永続化し、送信成功後だけ `sent` にするため、送信失敗や再起動後も交換を再実行せず通知だけを再試行します。
 
 `zzz_redemption` は収集も入力も Playwright と Chromium を使います。収集側は X 検索のログイン済みセッションを前提にします。
-HoYoVerse ログイン情報は `.env` ではなく macOS Keychain `seika-hoyoverse` の `login_email` / `login_password` を参照します。
+HoYoVerse ログイン情報は `.env` ではなく macOS Keychain `seika-hoyoverse` の
+`login_email` / `login_password` を参照します。同じ service の `expected_uid` は必須、
+`expected_nickname` は任意です。購入・コード交換の送信直前に画面上のidentityを再取得し、
+期待値と不一致または取得不能なら操作を停止します。
 交換時のサーバー選択は現在 `Asia` 固定です。
 
 ```bash
-security add-generic-password -a login_email -s seika-hoyoverse -w 'you@example.com' -U
-security add-generic-password -a login_password -s seika-hoyoverse -w 'your-password' -U
+security add-generic-password -a login_email -s seika-hoyoverse -U -w
+security add-generic-password -a login_password -s seika-hoyoverse -U -w
+security add-generic-password -a expected_uid -s seika-hoyoverse -U -w
+# nicknameも固定したい場合のみ
+security add-generic-password -a expected_nickname -s seika-hoyoverse -U -w
 ```
+
+`security ... -w` は値をCLI引数へ載せず対話入力します。購入証跡は
+`.playwright/hoyo-artifacts/`（directory `0700`、file `0600`）へ保存し、7日経過または
+40ファイル超過で古いものから削除します。スクリーンショットはfull-pageを使わず、
+account/payment要素と既知のUID・nickname・card表示・注文参照を黒塗りします。
+JSON証跡にも生のUID・nickname・注文参照を保存しません。旧 `output/` もGit除外対象です。
 
 ## Tests
 

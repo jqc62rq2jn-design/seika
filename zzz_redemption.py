@@ -18,6 +18,11 @@ from urllib.parse import quote
 from urllib.parse import unquote
 
 from external_command_limits import KEYCHAIN_READ_TIMEOUT_SECONDS
+from hoyoverse_identity import (
+    extract_hoyoverse_account_identity,
+    hoyoverse_identity_matches,
+    validate_expected_hoyoverse_identity,
+)
 from json_state_backup import JsonStateSchemaError, load_versioned_json_dict_with_backup
 from state_schema import (
     require_bool,
@@ -92,6 +97,8 @@ HOYOVERSE_REDEMPTION_SERVER = "Asia"
 HOYOVERSE_KEYCHAIN_SERVICE = "seika-hoyoverse"
 HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT = "login_email"
 HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT = "login_password"
+HOYOVERSE_KEYCHAIN_EXPECTED_UID_ACCOUNT = "expected_uid"
+HOYOVERSE_KEYCHAIN_EXPECTED_NICKNAME_ACCOUNT = "expected_nickname"
 CODE_TOKEN_RE = re.compile(r"(?<![A-Z0-9])[A-Z0-9]{5,24}(?![A-Z0-9])")
 CODE_LABEL_RE = re.compile(r"\bcodes?\s*[:：]\s*([^\r\n]+)", re.IGNORECASE)
 REDEMPTION_URL_CODE_RE = re.compile(
@@ -425,6 +432,19 @@ def load_hoyoverse_keychain_credentials() -> tuple[str, str]:
     )
 
 
+def load_hoyoverse_keychain_account_identity() -> tuple[str, str]:
+    return (
+        read_keychain_generic_password(
+            service=HOYOVERSE_KEYCHAIN_SERVICE,
+            account=HOYOVERSE_KEYCHAIN_EXPECTED_UID_ACCOUNT,
+        ),
+        read_keychain_generic_password(
+            service=HOYOVERSE_KEYCHAIN_SERVICE,
+            account=HOYOVERSE_KEYCHAIN_EXPECTED_NICKNAME_ACCOUNT,
+        ),
+    )
+
+
 def normalize_code_text(text: str) -> str:
     normalized = unicodedata.normalize("NFKC", text or "").translate(CODE_CONFUSABLE_TRANSLATION)
     return INVISIBLE_CODE_CHARS_RE.sub("", normalized)
@@ -445,6 +465,8 @@ class MonitorConfig:
     bootstrap_silent: bool
     login_email: str
     login_password: str
+    expected_uid: str
+    expected_nickname: str
     lock_path: Path
     disable_browser_sandbox: bool
     max_unknown_retries: int
@@ -459,6 +481,11 @@ class MonitorConfig:
     def from_env(cls) -> "MonitorConfig":
         load_dotenv()
         login_email, login_password = load_hoyoverse_keychain_credentials()
+        expected_uid, expected_nickname = load_hoyoverse_keychain_account_identity()
+        expected_identity = validate_expected_hoyoverse_identity(
+            expected_uid=expected_uid,
+            expected_nickname=expected_nickname,
+        )
         x_login_username, x_login_password, x_login_email = load_x_keychain_credentials(
             first_env(
                 "ZZZ_REDEMPTION_X_LOGIN_KEYCHAIN_SERVICE",
@@ -518,6 +545,8 @@ class MonitorConfig:
             bootstrap_silent=env_bool("ZZZ_REDEMPTION_BOOTSTRAP_SILENT", False),
             login_email=login_email,
             login_password=login_password,
+            expected_uid=expected_identity.uid,
+            expected_nickname=expected_identity.nickname,
             lock_path=Path(
                 first_env(
                     "ZZZ_REDEMPTION_LOCK_PATH",
@@ -1299,11 +1328,17 @@ class HoyoverseRedeemer:
         *,
         login_email: str,
         login_password: str,
+        expected_uid: str,
+        expected_nickname: str = "",
     ) -> None:
         self.context = context
         self.timeout_ms = timeout_ms
         self.login_email = clean_env(login_email)
         self.login_password = clean_env(login_password)
+        self.expected_identity = validate_expected_hoyoverse_identity(
+            expected_uid=expected_uid,
+            expected_nickname=expected_nickname,
+        )
 
     async def redeem_code(self, code: str) -> RedemptionResult:
         page = await self.context.new_page()
@@ -1315,7 +1350,10 @@ class HoyoverseRedeemer:
             await self._ensure_server_selected(page, HOYOVERSE_REDEMPTION_SERVER)
             await self._ensure_logged_in(page)
             await self._ensure_server_selected(page, HOYOVERSE_REDEMPTION_SERVER)
+            await self._assert_expected_account(page)
             await self._ensure_code_filled(page, code)
+            # コード入力後にセッションやroleが変わっても、submit直前で必ず停止できるよう再照合する。
+            await self._assert_expected_account(page)
             await self._submit(page)
             status, detail = await self._detect_result(page)
             return RedemptionResult(
@@ -1386,6 +1424,36 @@ class HoyoverseRedeemer:
             await page.wait_for_load_state("networkidle", timeout=min(self.timeout_ms, 10000))
         if self._find_login_frame(page) is not None or await self._needs_login(page):
             raise RuntimeError("HoYoverse ログイン後もログイン画面から遷移できませんでした。")
+
+    async def _assert_expected_account(self, page) -> None:
+        identity_text = await self._read_first_visible_text(
+            page,
+            (
+                ".mihoyo-account-role__content",
+                ".web-cdkey-user__name",
+                ".web-cdkey-user",
+                ".web-cdkey-form__select--role",
+            ),
+            timeout_ms=min(self.timeout_ms, 4000),
+        )
+        identity = extract_hoyoverse_account_identity(
+            identity_text,
+            allow_unlabeled_uid=True,
+        )
+        if identity is None:
+            try:
+                body_text = (await page.locator("body").inner_text()).strip()
+            except (PlaywrightTimeoutError, PlaywrightError):
+                body_text = ""
+            identity = extract_hoyoverse_account_identity(body_text)
+        if identity is None:
+            raise RuntimeError(
+                "HoYoVerse 交換画面からアカウントUIDを一意に取得できないため交換を停止します。"
+            )
+        if not hoyoverse_identity_matches(identity, self.expected_identity):
+            raise RuntimeError(
+                "HoYoVerse 交換画面のアカウントがKeychainの期待identityと一致しないため交換を停止します。"
+            )
 
     async def _ensure_server_selected(self, page, server_name: str) -> None:
         current = await self._current_server_name(page)
