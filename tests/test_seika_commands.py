@@ -180,6 +180,85 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             detail="ok=1 warn=0 error=0 public=True",
         )
 
+    async def test_audit_defaults_to_ephemeral_and_keeps_operator_detail(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+        deps.runtime_store.recent_audit_entries = lambda _limit: [
+            SimpleNamespace(
+                timestamp="2026-07-14T00:00:00+00:00",
+                user_id=123456789012345678,
+                command="/seika restart",
+                result="ok",
+                detail="delay=3s",
+            )
+        ]
+
+        await handler.audit(interaction)
+
+        sent_text = interaction.response.send_message.await_args.args[0]
+        self.assertIn("user=123456789012345678", sent_text)
+        self.assertIn("command=/seika restart", sent_text)
+        self.assertIn("detail=delay=3s", sent_text)
+        self.assertTrue(interaction.response.send_message.await_args.kwargs["ephemeral"])
+        deps.record_audit.assert_called_once_with(
+            user_id=1,
+            command="/seika audit",
+            result="ok",
+            detail="limit=10 entries=1 public=False",
+        )
+
+    async def test_audit_public_mode_returns_only_aggregate_summary(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+        deps.runtime_store.recent_audit_entries = lambda _limit: [
+            SimpleNamespace(
+                timestamp="2026-07-14T00:00:00+00:00",
+                user_id=123456789012345678,
+                command="/seika restart",
+                result="ok",
+                detail="path=/private/operator/path",
+            ),
+            SimpleNamespace(
+                timestamp="2026-07-14T00:01:00+00:00",
+                user_id=987654321098765432,
+                command="/seika doctor",
+                result="error",
+                detail="internal failure",
+            ),
+        ]
+
+        await handler.audit(interaction, public=True)
+
+        sent_text = interaction.response.send_message.await_args.args[0]
+        self.assertEqual(sent_text, "audit_summary: entries=2\nresults: ok=1 error=1 other=0")
+        self.assertNotIn("123456789012345678", sent_text)
+        self.assertNotIn("/seika restart", sent_text)
+        self.assertNotIn("/private/operator/path", sent_text)
+        self.assertFalse(interaction.response.send_message.await_args.kwargs["ephemeral"])
+        deps.record_audit.assert_called_once_with(
+            user_id=1,
+            command="/seika audit",
+            result="ok",
+            detail="limit=10 entries=2 public=True",
+        )
+
+    async def test_empty_audit_still_records_private_mode(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+
+        await handler.audit(interaction, limit=100)
+
+        interaction.response.send_message.assert_awaited_once_with(
+            "audit log はまだありません。",
+            ephemeral=True,
+        )
+        deps.record_audit.assert_called_once_with(
+            user_id=1,
+            command="/seika audit",
+            result="ok",
+            detail="limit=20 entries=0 public=False",
+        )
+
     async def test_restart_schedules_and_records_token(self) -> None:
         handler, deps = self._build_handler()
         interaction = _FakeInteraction(user_id=1, channel_id=10)
@@ -440,11 +519,26 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("talk_usage_30d:", sent_text)
         self.assertIn("generated reply paths", sent_text)
         self.assertNotIn("usage_budget:", sent_text)
+        self.assertTrue(interaction.response.send_message.await_args.kwargs["ephemeral"])
         deps.record_audit.assert_called_once_with(
             user_id=1,
             command="/seika usage",
             result="ok",
-            detail="avg7=10.0 avg30=10.0",
+            detail="avg7=10.0 avg30=10.0 public=False",
+        )
+
+    async def test_usage_public_mode_is_explicit_and_audited(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+
+        await handler.usage(interaction, public=True)
+
+        self.assertFalse(interaction.response.send_message.await_args.kwargs["ephemeral"])
+        deps.record_audit.assert_called_once_with(
+            user_id=1,
+            command="/seika usage",
+            result="ok",
+            detail="avg7=10.0 avg30=10.0 public=True",
         )
 
 

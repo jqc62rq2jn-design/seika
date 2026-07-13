@@ -13,6 +13,9 @@ class OracleBootstrapSecurityTests(unittest.TestCase):
         cls.bootstrap_path = (
             cls.repo_root / "ops" / "oracle-always-free" / "bootstrap_vm.sh"
         )
+        cls.env_example_path = (
+            cls.repo_root / "ops" / "oracle-always-free" / ".env.oracle.example"
+        )
 
     def test_bootstrap_has_valid_bash_syntax(self) -> None:
         result = subprocess.run(
@@ -89,6 +92,14 @@ class OracleBootstrapSecurityTests(unittest.TestCase):
                 "Pin-Priority: 600\n"
             ),
         )
+
+    def test_vm_env_template_uses_least_privilege_codex_defaults(self) -> None:
+        template = self.env_example_path.read_text(encoding="utf-8")
+
+        self.assertIn("SEIKA_CODEX_EXEC_SANDBOX=workspace-write", template)
+        self.assertIn("SEIKA_CODEX_EXEC_ALLOW_DANGER_FULL_ACCESS=false", template)
+        self.assertNotIn("SEIKA_CODEX_EXEC_SANDBOX=danger-full-access", template)
+        self.assertNotIn("SEIKA_CODEX_EXEC_ALLOW_DANGER_FULL_ACCESS=true", template)
 
 
 if __name__ == "__main__":
