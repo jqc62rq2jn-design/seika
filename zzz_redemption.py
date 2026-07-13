@@ -18,7 +18,14 @@ from urllib.parse import quote
 from urllib.parse import unquote
 
 from external_command_limits import KEYCHAIN_READ_TIMEOUT_SECONDS
-from json_state_backup import load_json_dict_with_backup
+from json_state_backup import JsonStateSchemaError, load_versioned_json_dict_with_backup
+from state_schema import (
+    require_bool,
+    require_dict,
+    require_non_negative_int,
+    require_string,
+    require_string_list,
+)
 from x_feed_config import build_browser_args
 from x_feed_config import load_x_keychain_credentials
 from x_feed_config import X_LOGIN_KEYCHAIN_SERVICE
@@ -585,7 +592,7 @@ class JsonStateStore:
 
     def _default_state(self) -> dict[str, Any]:
         return {
-            "schema_version": 4,
+            "schema_version": 5,
             "bootstrapped": False,
             "known_codes": [],
             "retry_codes": {},
@@ -597,23 +604,48 @@ class JsonStateStore:
     def _load(self) -> dict[str, Any]:
         if not self.path.exists():
             return self._default_state()
-        loaded = load_json_dict_with_backup(self.path, default_factory=self._default_state)
-        loaded.setdefault("bootstrapped", False)
-        loaded.setdefault("known_codes", [])
-        loaded.setdefault("retry_codes", {})
-        if not isinstance(loaded.get("code_results"), dict):
-            loaded["code_results"] = {}
-        if not isinstance(loaded.get("processed_posts"), dict):
-            loaded["processed_posts"] = {}
-        if not isinstance(loaded.get("success_notifications"), dict):
-            loaded["success_notifications"] = {}
-        try:
-            schema_version = int(loaded.get("schema_version", 0) or 0)
-        except (TypeError, ValueError):
-            schema_version = 0
-        if schema_version < 4:
-            notifications = loaded["success_notifications"]
-            for raw_code, raw_result in loaded["code_results"].items():
+        return load_versioned_json_dict_with_backup(
+            self.path,
+            default_factory=self._default_state,
+            current_version=5,
+            migrator=self._migrate_state,
+            validator=self._validate_state,
+            file_label="ZZZ redemption state",
+        )
+
+    @staticmethod
+    def _migrate_state(state: dict[str, Any], from_version: int) -> dict[str, Any]:
+        state.setdefault("bootstrapped", False)
+        state.setdefault("known_codes", [])
+        state.setdefault("retry_codes", {})
+        state.setdefault("code_results", {})
+        state.setdefault("processed_posts", {})
+        state.setdefault("success_notifications", {})
+
+        retry_codes = state.get("retry_codes")
+        if isinstance(retry_codes, dict):
+            for entry in retry_codes.values():
+                if not isinstance(entry, dict):
+                    continue
+                entry.setdefault("attempts", 0)
+                entry.setdefault("next_retry_at", "")
+                entry.setdefault("reason", "")
+
+        processed_posts = state.get("processed_posts")
+        if isinstance(processed_posts, dict):
+            for entry in processed_posts.values():
+                if not isinstance(entry, dict):
+                    continue
+                entry.setdefault("status", "processed")
+                entry.setdefault("codes", [])
+                entry.setdefault("url", "")
+                entry.setdefault("extractor_version", 0)
+                entry.setdefault("updated_at", "")
+
+        notifications = state.get("success_notifications")
+        code_results = state.get("code_results")
+        if from_version < 4 and isinstance(notifications, dict) and isinstance(code_results, dict):
+            for raw_code, raw_result in code_results.items():
                 if not isinstance(raw_result, dict) or raw_result.get("status") != "success":
                     continue
                 code = normalize_code_token(str(raw_code))
@@ -624,8 +656,98 @@ class JsonStateStore:
                     "migrated_from_legacy": True,
                     "sent_at": clean_env(str(raw_result.get("updated_at", "") or "")),
                 }
-        loaded["schema_version"] = 4
-        return loaded
+        return state
+
+    @staticmethod
+    def _validate_state(state: dict[str, Any]) -> None:
+        require_bool(state.get("bootstrapped"), "bootstrapped")
+        require_string_list(state.get("known_codes"), "known_codes")
+
+        retry_codes = require_dict(state.get("retry_codes"), "retry_codes")
+        for code, entry_value in retry_codes.items():
+            require_string(code, "retry_codes key", allow_empty=False)
+            entry = require_dict(entry_value, f"retry_codes.{code}")
+            require_non_negative_int(entry.get("attempts"), f"retry_codes.{code}.attempts")
+            require_string(entry.get("next_retry_at"), f"retry_codes.{code}.next_retry_at")
+            require_string(entry.get("reason"), f"retry_codes.{code}.reason")
+
+        code_results = require_dict(state.get("code_results"), "code_results")
+        for code, entry_value in code_results.items():
+            require_string(code, "code_results key", allow_empty=False)
+            entry = require_dict(entry_value, f"code_results.{code}")
+            require_string(
+                entry.get("status"),
+                f"code_results.{code}.status",
+                allow_empty=False,
+            )
+            if "attempts" in entry:
+                require_non_negative_int(entry["attempts"], f"code_results.{code}.attempts")
+            for field in ("reason", "updated_at"):
+                if field in entry:
+                    require_string(entry[field], f"code_results.{code}.{field}")
+
+        processed_posts = require_dict(state.get("processed_posts"), "processed_posts")
+        for post_id, entry_value in processed_posts.items():
+            require_string(post_id, "processed_posts key", allow_empty=False)
+            entry = require_dict(entry_value, f"processed_posts.{post_id}")
+            require_string(
+                entry.get("status"),
+                f"processed_posts.{post_id}.status",
+                allow_empty=False,
+            )
+            require_string_list(entry.get("codes"), f"processed_posts.{post_id}.codes")
+            require_string(entry.get("url"), f"processed_posts.{post_id}.url")
+            require_non_negative_int(
+                entry.get("extractor_version"),
+                f"processed_posts.{post_id}.extractor_version",
+            )
+            require_string(entry.get("updated_at"), f"processed_posts.{post_id}.updated_at")
+
+        notifications = require_dict(
+            state.get("success_notifications"),
+            "success_notifications",
+        )
+        for code, entry_value in notifications.items():
+            require_string(code, "success_notifications key", allow_empty=False)
+            entry = require_dict(entry_value, f"success_notifications.{code}")
+            status = require_string(
+                entry.get("status"),
+                f"success_notifications.{code}.status",
+                allow_empty=False,
+            )
+            if status not in {"pending", "sent"}:
+                raise JsonStateSchemaError(
+                    f"success_notifications.{code}.status must be 'pending' or 'sent'"
+                )
+            if status == "pending":
+                require_string(
+                    entry.get("queued_at"),
+                    f"success_notifications.{code}.queued_at",
+                    allow_empty=False,
+                )
+                require_non_negative_int(
+                    entry.get("attempts"),
+                    f"success_notifications.{code}.attempts",
+                )
+                require_string(
+                    entry.get("last_error"),
+                    f"success_notifications.{code}.last_error",
+                )
+            if status == "sent":
+                require_string(
+                    entry.get("sent_at"),
+                    f"success_notifications.{code}.sent_at",
+                )
+            if "last_attempt_at" in entry:
+                require_string(
+                    entry["last_attempt_at"],
+                    f"success_notifications.{code}.last_attempt_at",
+                )
+            if "migrated_from_legacy" in entry:
+                require_bool(
+                    entry["migrated_from_legacy"],
+                    f"success_notifications.{code}.migrated_from_legacy",
+                )
 
     def is_bootstrapped(self) -> bool:
         return bool(self.state.get("bootstrapped"))

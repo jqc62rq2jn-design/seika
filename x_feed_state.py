@@ -5,7 +5,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from json_state_backup import load_json_dict_with_backup
+from json_state_backup import load_versioned_json_dict_with_backup
+from state_schema import (
+    FEED_STATE_SCHEMA_VERSION,
+    migrate_target_feed_state,
+    validate_target_feed_state,
+)
 
 
 @dataclass
@@ -29,17 +34,31 @@ class JsonStateStore:
         self.dirty = False
 
     def _default_state(self) -> dict[str, Any]:
-        return {"schema_version": 1, "accounts": {}}
+        return {
+            "schema_version": FEED_STATE_SCHEMA_VERSION,
+            "accounts": {},
+            "delivery_outbox": {},
+            "delivery_receipts": {},
+        }
 
     def _load(self) -> dict[str, Any]:
         if not self.path.exists():
             return self._default_state()
-        loaded = load_json_dict_with_backup(
+        return load_versioned_json_dict_with_backup(
             self.path,
             default_factory=self._default_state,
+            current_version=FEED_STATE_SCHEMA_VERSION,
+            migrator=lambda state, version: migrate_target_feed_state(
+                state,
+                version,
+                collection_key="accounts",
+            ),
+            validator=lambda state: validate_target_feed_state(
+                state,
+                collection_key="accounts",
+            ),
+            file_label="X feed state",
         )
-        loaded.setdefault("accounts", {})
-        return loaded
 
     def ensure_account(self, handle: str) -> dict[str, Any]:
         accounts = self.state.setdefault("accounts", {})

@@ -578,6 +578,10 @@ security add-generic-password -a smtp_password -s seika-icloud-smtp -w
   新しく退避した1件は当該pruneで保護され、
   削除理由とbytesはログへ記録されます。`/seika doctor` の
   `state.broken_backups` は上限の80%到達時に `WARN` を返します。
+- feed / Usage / ZZZ のJSON stateは `schema_version` ごとにネスト構造を検証します。
+  対応済みの旧versionは読み込み時に移行し、異常なネスト値は `.broken.*` へ退避して
+  安全な初期値へ戻します。実装より新しいversionは退避・上書きせず、旧実装による
+  state破壊を避けるため当該機能の初期化を明示的に停止します。
 - `/seika status`: 稼働状態と当日トークン使用量（実行中の Git branch / HEAD / dirty 状態を含む）
 - `/seika pause <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|cover_feed|coveredge_feed|apple_newsroom_feed|white_house_feed|openai_release_feed|zzz_redemption>`: 指定機能を停止
 - `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|cover_feed|coveredge_feed|apple_newsroom_feed|white_house_feed|openai_release_feed|zzz_redemption>`: 指定機能を再開

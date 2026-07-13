@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from json_state_backup import JsonStateFutureVersionError
 from usage_tracker import UsageTracker
 
 
@@ -30,8 +31,9 @@ class UsageTrackerTests(unittest.TestCase):
 
             self.assertTrue(saved_successfully)
             saved = json.loads(usage_path.read_text(encoding="utf-8"))
-            self.assertEqual(saved["2026-02-10"]["tokens"], 12)
-            self.assertEqual(saved["2026-02-10"]["calls"], 1)
+            self.assertEqual(saved["schema_version"], 1)
+            self.assertEqual(saved["days"]["2026-02-10"]["tokens"], 12)
+            self.assertEqual(saved["days"]["2026-02-10"]["calls"], 1)
 
     def test_add_tokens_rolls_back_memory_and_cleans_temp_file_when_replace_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -46,7 +48,10 @@ class UsageTrackerTests(unittest.TestCase):
             self.assertFalse(saved_successfully)
             self.assertEqual(tracker.data["2026-02-10"]["tokens"], 12)
             saved = json.loads(usage_path.read_text(encoding="utf-8"))
-            self.assertEqual(saved["2026-02-10"], {"tokens": 12, "calls": 1})
+            self.assertEqual(
+                saved["days"]["2026-02-10"],
+                {"tokens": 12, "calls": 1},
+            )
             self.assertFalse(usage_path.with_suffix(".json.tmp").exists())
 
     def test_prunes_old_entries_on_load(self) -> None:
@@ -67,8 +72,8 @@ class UsageTrackerTests(unittest.TestCase):
                 UsageTracker(str(usage_path), retention_days=2)
 
             saved = json.loads(usage_path.read_text(encoding="utf-8"))
-            self.assertNotIn("2026-02-05", saved)
-            self.assertIn("2026-02-09", saved)
+            self.assertNotIn("2026-02-05", saved["days"])
+            self.assertIn("2026-02-09", saved["days"])
 
     def test_moves_corrupted_file_to_backup(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -93,6 +98,68 @@ class UsageTrackerTests(unittest.TestCase):
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_text(encoding="utf-8"), "[]")
             self.assertFalse(usage_path.exists())
+
+    def test_malformed_nested_state_is_backed_up_to_safe_default(self) -> None:
+        variants = (
+            {"schema_version": 1, "days": []},
+            {"schema_version": 1, "days": {"2026-02-10": []}},
+            {
+                "schema_version": 1,
+                "days": {"2026-02-10": {"tokens": "1", "calls": 1}},
+            },
+            {
+                "schema_version": 1,
+                "days": {"2026-02-10": {"tokens": 1, "calls": -1}},
+            },
+            {
+                "schema_version": 1,
+                "days": {"2026-2-10": {"tokens": 1, "calls": 1}},
+            },
+        )
+        for payload in variants:
+            with self.subTest(payload=payload):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    usage_path = Path(tmpdir) / "reply_usage.json"
+                    original = json.dumps(payload)
+                    usage_path.write_text(original, encoding="utf-8")
+
+                    tracker = UsageTracker(str(usage_path), retention_days=90)
+
+                    self.assertEqual(tracker.data, {})
+                    backups = sorted(Path(tmpdir).glob("reply_usage.json.broken.*"))
+                    self.assertEqual(len(backups), 1)
+                    self.assertEqual(backups[0].read_text(encoding="utf-8"), original)
+                    self.assertFalse(usage_path.exists())
+
+    def test_legacy_state_is_migrated_when_next_saved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            usage_path = Path(tmpdir) / "reply_usage.json"
+            usage_path.write_text(
+                json.dumps({"2026-02-10": {"tokens": 12, "calls": 1}}),
+                encoding="utf-8",
+            )
+            fixed_now = dt.datetime(2026, 2, 10, tzinfo=dt.timezone.utc)
+
+            with patch("usage_tracker.utc_now", return_value=fixed_now):
+                tracker = UsageTracker(str(usage_path), retention_days=90)
+                self.assertTrue(tracker.add_tokens(8))
+
+            saved = json.loads(usage_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["schema_version"], 1)
+            self.assertEqual(saved["days"]["2026-02-10"], {"tokens": 20, "calls": 2})
+
+    def test_future_schema_version_stops_without_moving_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            usage_path = Path(tmpdir) / "reply_usage.json"
+            payload = {"schema_version": 2, "days": {}}
+            original = json.dumps(payload)
+            usage_path.write_text(original, encoding="utf-8")
+
+            with self.assertRaises(JsonStateFutureVersionError):
+                UsageTracker(str(usage_path), retention_days=90)
+
+            self.assertEqual(usage_path.read_text(encoding="utf-8"), original)
+            self.assertEqual(list(Path(tmpdir).glob("reply_usage.json.broken.*")), [])
 
     def test_backup_names_remain_unique_when_same_timestamp_repeats(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

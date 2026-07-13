@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import os
 import subprocess
@@ -10,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from json_state_backup import JsonStateFutureVersionError
 from zzz_redemption import (
     HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT,
     HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT,
@@ -552,11 +554,142 @@ class ZZZRedemptionStateTests(unittest.TestCase):
 
             store = JsonStateStore(path)
 
-            self.assertEqual(store.state["schema_version"], 4)
+            self.assertEqual(store.state["schema_version"], 5)
             self.assertEqual(store.pending_success_notification_codes(), [])
             self.assertEqual(
                 store.state["success_notifications"]["PROMEIA"]["status"],
                 "sent",
+            )
+
+    def test_malformed_nested_state_is_backed_up_to_safe_default(self) -> None:
+        variants = (
+            "schema_version_scalar",
+            "bootstrapped_scalar",
+            "known_codes_container",
+            "known_code_scalar",
+            "retry_codes_container",
+            "retry_entry_scalar",
+            "retry_attempts_scalar",
+            "code_results_container",
+            "code_result_scalar",
+            "code_result_status_scalar",
+            "processed_posts_container",
+            "processed_post_scalar",
+            "processed_codes_container",
+            "processed_extractor_scalar",
+            "notifications_container",
+            "notification_entry_scalar",
+            "notification_status_invalid",
+            "notification_attempts_scalar",
+            "notification_sent_at_scalar",
+        )
+        for variant in variants:
+            with self.subTest(variant=variant):
+                with tempfile.TemporaryDirectory() as tmp_dir:
+                    path = Path(tmp_dir) / "zzz_redemption_state.json"
+                    default = JsonStateStore(path)._default_state()
+                    payload = copy.deepcopy(default)
+                    if variant == "schema_version_scalar":
+                        payload["schema_version"] = "5"
+                    elif variant == "bootstrapped_scalar":
+                        payload["bootstrapped"] = 1
+                    elif variant == "known_codes_container":
+                        payload["known_codes"] = {}
+                    elif variant == "known_code_scalar":
+                        payload["known_codes"] = [123]
+                    elif variant == "retry_codes_container":
+                        payload["retry_codes"] = []
+                    elif variant == "retry_entry_scalar":
+                        payload["retry_codes"] = {"CODE": []}
+                    elif variant == "retry_attempts_scalar":
+                        payload["retry_codes"] = {
+                            "CODE": {
+                                "attempts": "1",
+                                "next_retry_at": "",
+                                "reason": "",
+                            }
+                        }
+                    elif variant == "code_results_container":
+                        payload["code_results"] = []
+                    elif variant == "code_result_scalar":
+                        payload["code_results"] = {"CODE": "success"}
+                    elif variant == "code_result_status_scalar":
+                        payload["code_results"] = {"CODE": {"status": 1}}
+                    elif variant == "processed_posts_container":
+                        payload["processed_posts"] = []
+                    elif variant == "processed_post_scalar":
+                        payload["processed_posts"] = {"1": []}
+                    elif variant == "processed_codes_container":
+                        payload["processed_posts"] = {
+                            "1": {
+                                "status": "processed",
+                                "codes": {},
+                                "url": "",
+                                "extractor_version": 1,
+                                "updated_at": "",
+                            }
+                        }
+                    elif variant == "processed_extractor_scalar":
+                        payload["processed_posts"] = {
+                            "1": {
+                                "status": "processed",
+                                "codes": [],
+                                "url": "",
+                                "extractor_version": "1",
+                                "updated_at": "",
+                            }
+                        }
+                    elif variant == "notifications_container":
+                        payload["success_notifications"] = []
+                    elif variant == "notification_entry_scalar":
+                        payload["success_notifications"] = {"CODE": []}
+                    elif variant == "notification_status_invalid":
+                        payload["success_notifications"] = {
+                            "CODE": {"status": "unknown"}
+                        }
+                    elif variant == "notification_attempts_scalar":
+                        payload["success_notifications"] = {
+                            "CODE": {
+                                "status": "pending",
+                                "queued_at": "now",
+                                "attempts": "1",
+                                "last_error": "",
+                            }
+                        }
+                    elif variant == "notification_sent_at_scalar":
+                        payload["success_notifications"] = {
+                            "CODE": {"status": "sent", "sent_at": 1}
+                        }
+                    path.write_text(json.dumps(payload), encoding="utf-8")
+
+                    with self.assertLogs(level="WARNING"):
+                        store = JsonStateStore(path)
+
+                    self.assertEqual(store.state, default)
+                    self.assertFalse(path.exists())
+                    backups = list(
+                        Path(tmp_dir).glob("zzz_redemption_state.json.broken.*")
+                    )
+                    self.assertEqual(len(backups), 1)
+                    self.assertEqual(
+                        json.loads(backups[0].read_text(encoding="utf-8")),
+                        payload,
+                    )
+
+    def test_future_schema_version_stops_without_moving_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "zzz_redemption_state.json"
+            payload = JsonStateStore(path)._default_state()
+            payload["schema_version"] = 6
+            original = json.dumps(payload)
+            path.write_text(original, encoding="utf-8")
+
+            with self.assertRaises(JsonStateFutureVersionError):
+                JsonStateStore(path)
+
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+            self.assertEqual(
+                list(Path(tmp_dir).glob("zzz_redemption_state.json.broken.*")), []
             )
 
     def test_schedule_retry_respects_due_time(self) -> None:

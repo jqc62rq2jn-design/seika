@@ -28,7 +28,12 @@ from feed_delivery import (
     suppressed_feed_receipt,
 )
 from http_response_limits import ResponseTooLargeError, read_limited_response
-from json_state_backup import load_json_dict_with_backup
+from json_state_backup import load_versioned_json_dict_with_backup
+from state_schema import (
+    FEED_STATE_SCHEMA_VERSION,
+    migrate_single_feed_state,
+    validate_single_feed_state,
+)
 
 try:
     import discord
@@ -267,23 +272,25 @@ class JsonStateStore:
 
     def _default_state(self) -> dict[str, Any]:
         return {
-            "schema_version": 1,
+            "schema_version": FEED_STATE_SCHEMA_VERSION,
             "bootstrapped": False,
             "latest_seen_id": None,
             "notified_ids": [],
+            "delivery_outbox": {},
+            "delivery_receipts": {},
         }
 
     def _load(self) -> dict[str, Any]:
         if not self.path.exists():
             return self._default_state()
-        loaded = load_json_dict_with_backup(
+        return load_versioned_json_dict_with_backup(
             self.path,
             default_factory=self._default_state,
+            current_version=FEED_STATE_SCHEMA_VERSION,
+            migrator=migrate_single_feed_state,
+            validator=validate_single_feed_state,
+            file_label="White House feed state",
         )
-        loaded.setdefault("bootstrapped", False)
-        loaded.setdefault("latest_seen_id", None)
-        loaded.setdefault("notified_ids", [])
-        return loaded
 
     def is_bootstrapped(self) -> bool:
         return bool(self.state.get("bootstrapped"))
