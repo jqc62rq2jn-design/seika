@@ -95,17 +95,17 @@ python3 seika.py
 
 ### Oracle VMへSSHする（Mac）
 
-`/Users/tamakuwa/seika` で次のどちらでも接続できます。
+接続先と秘密鍵pathを明示して接続します。固定接続先や鍵の自動探索はありません。
 
 ```bash
-bash ./ops/oracle-always-free/ssh_to_vm.sh
+bash ./ops/oracle-always-free/ssh_to_vm.sh ubuntu@<PUBLIC_IP> ~/.ssh/seika-vm.key
 ```
 
 ```bash
-bash ./ssh_seika.command
+bash ./ssh_seika.command ubuntu@<PUBLIC_IP> ~/.ssh/seika-vm.key
 ```
 
-Finderからは `ssh_seika.command` をダブルクリックでも接続できます。
+Finderから `ssh_seika.command` をダブルクリックした場合は、接続先と秘密鍵pathを対話入力します。
 
 ## Public Feed Fixtures
 

@@ -4,27 +4,23 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 Usage:
-  ./ops/oracle-always-free/ssh_to_vm.sh [user@host|host] [key_path] [--check]
+  ./ops/oracle-always-free/ssh_to_vm.sh <user@host|host> <key_path> [--check]
+  SEIKA_VM_HOST=<host> SEIKA_SSH_KEY_PATH=<key_path> ./ops/oracle-always-free/ssh_to_vm.sh [--check]
 
 Examples:
-  ./ops/oracle-always-free/ssh_to_vm.sh
-  ./ops/oracle-always-free/ssh_to_vm.sh 161.33.201.103
-  ./ops/oracle-always-free/ssh_to_vm.sh ubuntu@161.33.201.103 ./ssh-key-2026-02-10-3.key
-  ./ops/oracle-always-free/ssh_to_vm.sh --check
+  ./ops/oracle-always-free/ssh_to_vm.sh ubuntu@<PUBLIC_IP> ~/.ssh/seika-vm.key
+  ./ops/oracle-always-free/ssh_to_vm.sh ubuntu@<PUBLIC_IP> ~/.ssh/seika-vm.key --check
 
 Environment variables:
   SEIKA_VM_USER      default: ubuntu
-  SEIKA_VM_HOST      default: 161.33.201.103
-  SEIKA_SSH_KEY_PATH default: /path/to/repo/ssh-key-2026-02-10-3.key
+  SEIKA_VM_HOST      required when target argument is omitted
+  SEIKA_SSH_KEY_PATH required when key_path argument is omitted
 EOF
 }
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-
 DEFAULT_USER="${SEIKA_VM_USER:-ubuntu}"
-DEFAULT_HOST="${SEIKA_VM_HOST:-161.33.201.103}"
-DEFAULT_KEY_PATH="${SEIKA_SSH_KEY_PATH:-${REPO_ROOT}/ssh-key-2026-02-10-3.key}"
+CONFIGURED_HOST="${SEIKA_VM_HOST:-}"
+CONFIGURED_KEY_PATH="${SEIKA_SSH_KEY_PATH:-}"
 
 CHECK_ONLY=false
 TARGET_ARG=""
@@ -54,27 +50,34 @@ for arg in "$@"; do
 done
 
 if [[ -z "${TARGET_ARG}" ]]; then
-  TARGET="${DEFAULT_USER}@${DEFAULT_HOST}"
+  if [[ -z "${CONFIGURED_HOST}" ]]; then
+    echo "SSH target is required. Pass user@host or set SEIKA_VM_HOST." >&2
+    usage >&2
+    exit 1
+  fi
+  TARGET="${DEFAULT_USER}@${CONFIGURED_HOST}"
 elif [[ "${TARGET_ARG}" == *"@"* ]]; then
   TARGET="${TARGET_ARG}"
 else
   TARGET="${DEFAULT_USER}@${TARGET_ARG}"
 fi
+if [[ "${TARGET_ARG}" == -* ]]; then
+  echo "SSH target must not start with '-'." >&2
+  exit 1
+fi
 
-KEY_PATH="${KEY_ARG:-${DEFAULT_KEY_PATH}}"
-
-if [[ ! -f "${KEY_PATH}" ]]; then
-  shopt -s nullglob
-  candidates=("${REPO_ROOT}"/ssh-key-*.key "${HOME}"/Downloads/ssh-key-*.key)
-  shopt -u nullglob
-  if (( ${#candidates[@]} > 0 )); then
-    KEY_PATH="${candidates[0]}"
-  fi
+KEY_PATH="${KEY_ARG:-${CONFIGURED_KEY_PATH}}"
+if [[ -z "${KEY_PATH}" ]]; then
+  echo "SSH key path is required. Pass key_path or set SEIKA_SSH_KEY_PATH." >&2
+  usage >&2
+  exit 1
+fi
+if [[ "${KEY_PATH}" == "~/"* ]]; then
+  KEY_PATH="${HOME}/${KEY_PATH:2}"
 fi
 
 if [[ ! -f "${KEY_PATH}" ]]; then
   echo "SSH key not found: ${KEY_PATH}" >&2
-  echo "Hint: set SEIKA_SSH_KEY_PATH or pass key_path as 2nd arg." >&2
   exit 1
 fi
 
@@ -91,6 +94,5 @@ if [[ "${CHECK_ONLY}" == "true" ]]; then
   exit $?
 fi
 
-echo "Connecting to ${TARGET}"
-echo "Using key ${KEY_PATH}"
+echo "Connecting with explicitly selected SSH target and key."
 exec ssh "${SSH_OPTS[@]}" "${TARGET}"
