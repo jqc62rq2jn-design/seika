@@ -59,6 +59,38 @@ class SensitiveMaskingTests(unittest.TestCase):
         self.assertIn("password:", masked)
         self.assertIn("client_secret=", masked)
 
+    def test_masks_prefixed_env_and_structured_secret_values(self) -> None:
+        cases = {
+            "OPENAI_API_KEY=short-project-key": f"OPENAI_API_KEY={SECRET_MASK_TOKEN}",
+            "JOIN_TOKEN = dummy.jwt.value": f"JOIN_TOKEN = {SECRET_MASK_TOKEN}",
+            "LOGIN_PASSWORD:\n  dummy password": f"LOGIN_PASSWORD:\n  {SECRET_MASK_TOKEN}",
+            '{"password":"dummy-json-value"}': f'{{"password":"{SECRET_MASK_TOKEN}"}}',
+            "client_secret: 'dummy yaml value'": f"client_secret: '{SECRET_MASK_TOKEN}'",
+            'AUTH_TOKEN="dummy-\\"quoted\\"-value"': f'AUTH_TOKEN="{SECRET_MASK_TOKEN}"',
+            '"SERVICE_REFRESH_TOKEN" =\n"dummy\nmultiline"': (
+                f'"SERVICE_REFRESH_TOKEN" =\n"{SECRET_MASK_TOKEN}"'
+            ),
+        }
+
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(mask_sensitive_ids(raw), expected)
+
+    def test_secret_key_matching_does_not_mask_similar_non_secret_keys(self) -> None:
+        values = (
+            "monkey=banana",
+            "keyboard=qwerty",
+            "token_count=3",
+            "password_policy=strict",
+            "secretary=alice",
+            "api_key_enabled=true",
+            "refresh_token_ttl=3600",
+        )
+
+        for raw in values:
+            with self.subTest(raw=raw):
+                self.assertEqual(mask_sensitive_ids(raw), raw)
+
     def test_masks_bearer_and_query_secret(self) -> None:
         text = (
             "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345 "
