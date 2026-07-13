@@ -546,7 +546,17 @@ def _load_tmdb_config() -> dict[str, object]:
         "tmdb_region": first_env("TMDB_REGION", default="JP").upper(),
         "tmdb_language": first_env("TMDB_LANGUAGE", default="ja-JP"),
         "tmdb_cache_ttl_seconds": env_int("TMDB_CACHE_TTL_SECONDS", 6 * 60 * 60, minimum=0),
+        "tmdb_cache_max_entries": env_int("TMDB_CACHE_MAX_ENTRIES", 256, minimum=1),
         "tmdb_timeout_seconds": env_int("TMDB_TIMEOUT_SECONDS", 20, minimum=1),
+        "tmdb_max_concurrency": env_int("TMDB_MAX_CONCURRENCY", 2, minimum=1),
+        "tmdb_rate_limit_window_seconds": env_int(
+            "TMDB_RATE_LIMIT_WINDOW_SECONDS",
+            60,
+            minimum=1,
+        ),
+        "tmdb_user_rate_limit": env_int("TMDB_USER_RATE_LIMIT", 4, minimum=1),
+        "tmdb_channel_rate_limit": env_int("TMDB_CHANNEL_RATE_LIMIT", 12, minimum=1),
+        "tmdb_global_rate_limit": env_int("TMDB_GLOBAL_RATE_LIMIT", 30, minimum=1),
     }
 
 
@@ -646,7 +656,13 @@ class SeikaConfig:
     tmdb_region: str
     tmdb_language: str
     tmdb_cache_ttl_seconds: int
+    tmdb_cache_max_entries: int
     tmdb_timeout_seconds: int
+    tmdb_max_concurrency: int
+    tmdb_rate_limit_window_seconds: int
+    tmdb_user_rate_limit: int
+    tmdb_channel_rate_limit: int
+    tmdb_global_rate_limit: int
 
 
 def load_config() -> SeikaConfig:
@@ -765,5 +781,11 @@ def load_config() -> SeikaConfig:
         tmdb_region=tmdb_config["tmdb_region"],  # type: ignore[arg-type]
         tmdb_language=tmdb_config["tmdb_language"],  # type: ignore[arg-type]
         tmdb_cache_ttl_seconds=tmdb_config["tmdb_cache_ttl_seconds"],  # type: ignore[arg-type]
+        tmdb_cache_max_entries=tmdb_config["tmdb_cache_max_entries"],  # type: ignore[arg-type]
         tmdb_timeout_seconds=tmdb_config["tmdb_timeout_seconds"],  # type: ignore[arg-type]
+        tmdb_max_concurrency=tmdb_config["tmdb_max_concurrency"],  # type: ignore[arg-type]
+        tmdb_rate_limit_window_seconds=tmdb_config["tmdb_rate_limit_window_seconds"],  # type: ignore[arg-type]
+        tmdb_user_rate_limit=tmdb_config["tmdb_user_rate_limit"],  # type: ignore[arg-type]
+        tmdb_channel_rate_limit=tmdb_config["tmdb_channel_rate_limit"],  # type: ignore[arg-type]
+        tmdb_global_rate_limit=tmdb_config["tmdb_global_rate_limit"],  # type: ignore[arg-type]
     )

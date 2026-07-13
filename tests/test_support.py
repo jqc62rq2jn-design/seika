@@ -105,7 +105,13 @@ def make_config(**overrides) -> SeikaConfig:
         "tmdb_region": "JP",
         "tmdb_language": "ja-JP",
         "tmdb_cache_ttl_seconds": 21600,
+        "tmdb_cache_max_entries": 256,
         "tmdb_timeout_seconds": 20,
+        "tmdb_max_concurrency": 2,
+        "tmdb_rate_limit_window_seconds": 60,
+        "tmdb_user_rate_limit": 4,
+        "tmdb_channel_rate_limit": 12,
+        "tmdb_global_rate_limit": 30,
     }
     data.update(overrides)
     return SeikaConfig(**data)
