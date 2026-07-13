@@ -21,6 +21,7 @@ class CodexExecCancelTests(unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(
                 _run_command(
                     ["bash", "-lc", "sleep 60"],
+                    stdin_text="",
                     stderr_path=stderr_path,
                     timeout_seconds=120,
                     on_process_started=on_started,
