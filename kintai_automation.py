@@ -7,7 +7,7 @@ import logging
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Callable, Iterable, Literal, Mapping
+from typing import Any, Awaitable, Callable, Iterable, Literal, Mapping
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
@@ -157,6 +157,12 @@ class KintaiRunResult:
     source: str
 
 
+@dataclass
+class _KintaiExecutionState:
+    final_url: str = ""
+    sent_mail: bool = False
+
+
 @dataclass(frozen=True)
 class KintaiWorkAssignment:
     work_date: dt.date
@@ -206,6 +212,116 @@ class KintaiPreflightDecision:
     daily_target_date: dt.date | None = None
     closing_decision: KintaiClosingDecision | None = None
     daily_work_assignments: tuple[KintaiWorkAssignment, ...] = ()
+
+
+async def _submit_kintai_work_assignment(
+    *,
+    page: Any,
+    assignment: KintaiWorkAssignment,
+    row_index: int,
+    row_apply: Any,
+    should_send_mail: bool,
+    execution_state: _KintaiExecutionState,
+    task_ok: Callable[[asyncio.Task[Any]], bool],
+    assert_allowed_url: Callable[[], Awaitable[None]],
+    assert_mail_signature: Callable[[], Awaitable[None]],
+    dialog_messages: list[str],
+    unexpected_dialog_messages: list[str],
+) -> None:
+    selected_selector, counterpart_selector = kintai_workplace_selectors(
+        assignment.workplace,
+        row_index=row_index,
+    )
+    selected_locator = page.locator(selected_selector)
+    workplace_label = "オフィス" if assignment.workplace == "office" else "自宅"
+    if await selected_locator.count() == 0:
+        raise KintaiAutomationError(
+            f"対象日の就業場所（{workplace_label}）チェックボックスが見つかりませんでした。"
+        )
+
+    if not await selected_locator.is_checked():
+        await selected_locator.check(force=True)
+    if not await selected_locator.is_checked():
+        raise KintaiAutomationError(
+            f"対象日の就業場所（{workplace_label}）をチェック状態にできませんでした。"
+        )
+
+    counterpart_locator = page.locator(counterpart_selector)
+    if await counterpart_locator.count() > 0 and await counterpart_locator.is_checked():
+        await counterpart_locator.uncheck()
+    if await counterpart_locator.count() > 0 and await counterpart_locator.is_checked():
+        raise KintaiAutomationError("対象日の就業場所チェックを一つに絞れませんでした。")
+    if not await selected_locator.is_checked():
+        raise KintaiAutomationError(
+            f"対象日の就業場所（{workplace_label}）チェックが解除されました。"
+        )
+
+    await page.locator(f"#startTimeInput{row_index}").fill(assignment.start_time)
+    await page.locator(f"#endTimeInput{row_index}").fill(assignment.end_time)
+    await page.locator(f"#rstTimeInput{row_index}").fill(assignment.break_minutes)
+    await page.locator(f"#nightRstTimeInput{row_index}").fill(
+        assignment.night_break_minutes
+    )
+
+    daily_check = page.locator('input[name="dailyChk"]')
+    if await daily_check.count() == 0:
+        raise KintaiAutomationError("dailyChk チェックボックスが見つかりませんでした。")
+    if not await daily_check.is_checked():
+        await daily_check.check(force=True)
+    if not await daily_check.is_checked():
+        raise KintaiAutomationError(
+            "承認者へ日々承認の依頼メールを送信するチェックがONになりませんでした。"
+        )
+
+    await row_apply.first.click(no_wait_after=True)
+
+    nav_task = asyncio.create_task(
+        page.wait_for_url(re.compile(r".*/s/(EPSINP02/apply|EPSINP03/cloApply|EPSINP04)/.*")),
+        name="kintai-wait-apply-url",
+    )
+    mail_task = asyncio.create_task(
+        page.wait_for_selector(
+            'input[name="approverList[0].approverchk"]',
+            state="attached",
+        ),
+        name="kintai-wait-mail-form",
+    )
+    _, pending = await asyncio.wait(
+        {nav_task, mail_task},
+        return_when=asyncio.FIRST_COMPLETED,
+    )
+    for task in pending:
+        task.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+
+    if unexpected_dialog_messages:
+        dialogs = ", ".join(unexpected_dialog_messages)
+        raise KintaiAutomationError(
+            f"許可されていない確認ダイアログを検知したため停止しました: {dialogs}"
+        )
+
+    if not (task_ok(nav_task) or task_ok(mail_task)):
+        dialogs = ", ".join(dialog_messages) if dialog_messages else "(none)"
+        raise KintaiAutomationError(
+            "申請後の遷移待ちがタイムアウトしました。"
+            f"current_url={page.url} dialogs={dialogs}"
+        )
+
+    await page.wait_for_load_state("networkidle")
+    await asyncio.sleep(0.2)
+    await assert_allowed_url()
+    await assert_mail_signature()
+
+    approver_checkbox = page.locator('input[name="approverList[0].approverchk"]')
+    if not await approver_checkbox.is_checked():
+        await approver_checkbox.check()
+
+    if should_send_mail:
+        await page.locator('input[name="send"][value="メール送信"]').click()
+        execution_state.sent_mail = True
+        await page.wait_for_load_state("networkidle")
+        await assert_allowed_url()
 
 
 _TARGET_MONTH_PATTERN = re.compile(r"^\d{4}-\d{2}$")
@@ -1429,8 +1545,7 @@ async def run_kintai_automation(
     dialog_messages: list[str] = []
     unexpected_dialog_messages: list[str] = []
     page = None
-    final_url = ""
-    sent_mail = False
+    execution_state = _KintaiExecutionState()
     hold_seconds = max(0, int(config.debug_hold_seconds or 0))
     slow_mo_ms = max(0, int(config.slow_mo_ms or 0))
 
@@ -1443,10 +1558,11 @@ async def run_kintai_automation(
             active_logger.debug("[kintai] screenshot failed", exc_info=True)
 
     async def _assert_allowed_url() -> None:
-        nonlocal final_url
-        final_url = page.url if page is not None else ""
-        if not is_allowed_kintai_url(final_url):
-            raise KintaiAutomationError(f"許可されていないURLへ遷移しました: {final_url}")
+        execution_state.final_url = page.url if page is not None else ""
+        if not is_allowed_kintai_url(execution_state.final_url):
+            raise KintaiAutomationError(
+                f"許可されていないURLへ遷移しました: {execution_state.final_url}"
+            )
 
     async def _assert_login_signature() -> None:
         if page is None:
@@ -2344,108 +2460,6 @@ async def run_kintai_automation(
 
                     raise KintaiAutomationError("対象日の申請ボタンが見つかりませんでした。")
 
-                async def _submit_work_assignment(
-                    assignment: KintaiWorkAssignment,
-                    *,
-                    row_index: int,
-                    row_apply,
-                ) -> None:
-                    selected_selector, counterpart_selector = kintai_workplace_selectors(
-                        assignment.workplace,
-                        row_index=row_index,
-                    )
-                    selected_locator = page.locator(selected_selector)
-                    workplace_label = "オフィス" if assignment.workplace == "office" else "自宅"
-                    if await selected_locator.count() == 0:
-                        raise KintaiAutomationError(
-                            f"対象日の就業場所（{workplace_label}）チェックボックスが見つかりませんでした。"
-                        )
-
-                    if not await selected_locator.is_checked():
-                        await selected_locator.check(force=True)
-                    if not await selected_locator.is_checked():
-                        raise KintaiAutomationError(
-                            f"対象日の就業場所（{workplace_label}）をチェック状態にできませんでした。"
-                        )
-
-                    counterpart_locator = page.locator(counterpart_selector)
-                    if await counterpart_locator.count() > 0 and await counterpart_locator.is_checked():
-                        await counterpart_locator.uncheck()
-                    if await counterpart_locator.count() > 0 and await counterpart_locator.is_checked():
-                        raise KintaiAutomationError(
-                            "対象日の就業場所チェックを一つに絞れませんでした。"
-                        )
-                    if not await selected_locator.is_checked():
-                        raise KintaiAutomationError(
-                            f"対象日の就業場所（{workplace_label}）チェックが解除されました。"
-                        )
-
-                    await page.locator(f"#startTimeInput{row_index}").fill(assignment.start_time)
-                    await page.locator(f"#endTimeInput{row_index}").fill(assignment.end_time)
-                    await page.locator(f"#rstTimeInput{row_index}").fill(assignment.break_minutes)
-                    await page.locator(f"#nightRstTimeInput{row_index}").fill(assignment.night_break_minutes)
-
-                    daily_check = page.locator('input[name="dailyChk"]')
-                    if await daily_check.count() == 0:
-                        raise KintaiAutomationError("dailyChk チェックボックスが見つかりませんでした。")
-                    if not await daily_check.is_checked():
-                        await daily_check.check(force=True)
-                    if not await daily_check.is_checked():
-                        raise KintaiAutomationError(
-                            "承認者へ日々承認の依頼メールを送信するチェックがONになりませんでした。"
-                        )
-
-                    await row_apply.first.click(no_wait_after=True)
-
-                    nav_task = asyncio.create_task(
-                        page.wait_for_url(
-                            re.compile(r".*/s/(EPSINP02/apply|EPSINP03/cloApply|EPSINP04)/.*")
-                        ),
-                        name="kintai-wait-apply-url",
-                    )
-                    mail_task = asyncio.create_task(
-                        page.wait_for_selector(
-                            'input[name="approverList[0].approverchk"]', state="attached"
-                        ),
-                        name="kintai-wait-mail-form",
-                    )
-                    _, pending = await asyncio.wait(
-                        {nav_task, mail_task},
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                    for task in pending:
-                        task.cancel()
-                    if pending:
-                        await asyncio.gather(*pending, return_exceptions=True)
-
-                    if unexpected_dialog_messages:
-                        dialogs = ", ".join(unexpected_dialog_messages)
-                        raise KintaiAutomationError(
-                            f"許可されていない確認ダイアログを検知したため停止しました: {dialogs}"
-                        )
-
-                    if not (_task_ok(nav_task) or _task_ok(mail_task)):
-                        dialogs = ", ".join(dialog_messages) if dialog_messages else "(none)"
-                        raise KintaiAutomationError(
-                            "申請後の遷移待ちがタイムアウトしました。"
-                            f"current_url={page.url} dialogs={dialogs}"
-                        )
-
-                    await page.wait_for_load_state("networkidle")
-                    await asyncio.sleep(0.2)
-                    await _assert_allowed_url()
-                    await _assert_mail_signature()
-
-                    approver_checkbox = page.locator('input[name="approverList[0].approverchk"]')
-                    if not await approver_checkbox.is_checked():
-                        await approver_checkbox.check()
-
-                    if should_send_mail:
-                        await page.locator('input[name="send"][value="メール送信"]').click()
-                        sent_mail = True
-                        await page.wait_for_load_state("networkidle")
-                        await _assert_allowed_url()
-
                 async def _process_assignments(assignments: tuple[KintaiWorkAssignment, ...]) -> None:
                     ordered_assignments = tuple(
                         assignment
@@ -2463,10 +2477,18 @@ async def run_kintai_automation(
                             already_applied_work_dates.append(work_date_key)
                             continue
 
-                        await _submit_work_assignment(
-                            assignment,
+                        await _submit_kintai_work_assignment(
+                            page=page,
+                            assignment=assignment,
                             row_index=row_index,
                             row_apply=row_apply,
+                            should_send_mail=should_send_mail,
+                            execution_state=execution_state,
+                            task_ok=_task_ok,
+                            assert_allowed_url=_assert_allowed_url,
+                            assert_mail_signature=_assert_mail_signature,
+                            dialog_messages=dialog_messages,
+                            unexpected_dialog_messages=unexpected_dialog_messages,
                         )
                         applied_work_dates.append(work_date_key)
                         if index < len(ordered_assignments) - 1:
@@ -2581,7 +2603,7 @@ async def run_kintai_automation(
 
                         if should_send_mail:
                             await page.locator('input[name="send"][value="メール送信"]').click()
-                            sent_mail = True
+                            execution_state.sent_mail = True
                             await page.wait_for_load_state("networkidle")
                             await _assert_allowed_url()
 
@@ -2633,7 +2655,7 @@ async def run_kintai_automation(
                 return KintaiRunResult(
                     ok=True,
                     skipped=not applied_work_dates and not did_closing_approval,
-                    sent_mail=sent_mail,
+                    sent_mail=execution_state.sent_mail,
                     reason=_with_context(reason),
                     final_url=page.url,
                     screenshot_path=str(screenshot_path),
@@ -2646,9 +2668,11 @@ async def run_kintai_automation(
                 return KintaiRunResult(
                     ok=False,
                     skipped=False,
-                    sent_mail=sent_mail,
+                    sent_mail=execution_state.sent_mail,
                     reason=_with_context(str(exc)),
-                    final_url=page.url if page is not None else final_url,
+                    final_url=(
+                        page.url if page is not None else execution_state.final_url
+                    ),
                     screenshot_path=str(screenshot_path),
                     dialogs=tuple(dialog_messages),
                     source=source,
@@ -2660,9 +2684,11 @@ async def run_kintai_automation(
                 return KintaiRunResult(
                     ok=False,
                     skipped=False,
-                    sent_mail=sent_mail,
+                    sent_mail=execution_state.sent_mail,
                     reason=_with_context(format_unexpected_kintai_error(exc)),
-                    final_url=page.url if page is not None else final_url,
+                    final_url=(
+                        page.url if page is not None else execution_state.final_url
+                    ),
                     screenshot_path=str(screenshot_path),
                     dialogs=tuple(dialog_messages),
                     source=source,
@@ -2673,9 +2699,9 @@ async def run_kintai_automation(
         return KintaiRunResult(
             ok=False,
             skipped=False,
-            sent_mail=sent_mail,
+            sent_mail=execution_state.sent_mail,
             reason=_with_context(format_unexpected_kintai_error(exc)),
-            final_url=final_url,
+            final_url=execution_state.final_url,
             screenshot_path=str(screenshot_path),
             dialogs=tuple(dialog_messages),
             source=source,
