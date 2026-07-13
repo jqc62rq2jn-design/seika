@@ -6,6 +6,7 @@ reply_usage.json
 x_feed_state.json
 .x_feed.lock
 .playwright/
+/output/
 .venv/
 .coverage
 data/

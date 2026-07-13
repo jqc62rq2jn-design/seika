@@ -27,6 +27,8 @@ class ZZZRedemptionServiceTests(unittest.IsolatedAsyncioTestCase):
             navigation_timeout_ms=30000,
             login_email="mail@example.com",
             login_password="secret",
+            expected_uid="1300542742",
+            expected_nickname="test-user",
             lock_path="data/.zzz_redemption.lock",
             x_search_queries=["ZZZ Redemption Code"],
             x_login_username="x-user",
@@ -42,12 +44,23 @@ class ZZZRedemptionServiceTests(unittest.IsolatedAsyncioTestCase):
                         with patch("zzz_redemption_service.create_browser_context", AsyncMock(return_value=fake_context)):
                             with patch("zzz_redemption_service.XScraper", return_value=SimpleNamespace()):
                                 with patch("zzz_redemption_service.XSearchCodeSource", return_value=SimpleNamespace()):
-                                    with patch("zzz_redemption_service.HoyoverseRedeemer", return_value=SimpleNamespace()):
+                                    with patch(
+                                        "zzz_redemption_service.HoyoverseRedeemer",
+                                        return_value=SimpleNamespace(),
+                                    ) as redeemer_factory:
                                         with patch("zzz_redemption_service.ZZZRedemptionMonitor", return_value=fake_monitor):
                                             await service.start()
 
         self.assertTrue(service.started)
         fake_monitor.start_once.assert_awaited_once()
+        redeemer_factory.assert_called_once_with(
+            fake_context,
+            30000,
+            login_email="mail@example.com",
+            login_password="secret",
+            expected_uid="1300542742",
+            expected_nickname="test-user",
+        )
 
         await service.stop()
         fake_monitor.stop.assert_awaited_once()
@@ -80,6 +93,8 @@ class ZZZRedemptionServiceTests(unittest.IsolatedAsyncioTestCase):
             navigation_timeout_ms=30000,
             login_email="mail@example.com",
             login_password="secret",
+            expected_uid="1300542742",
+            expected_nickname="test-user",
             lock_path="data/.zzz_redemption.lock",
             x_search_queries=["from:ZenlessWorld code"],
             x_login_username="x-user",
