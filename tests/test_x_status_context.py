@@ -118,7 +118,7 @@ class SyncFetchStatusPayloadTests(unittest.TestCase):
             content_length=_MAX_X_STATUS_PAYLOAD_BYTES + 1,
         )
 
-        with patch("x_status_context.request.urlopen", return_value=response):
+        with patch("x_status_context.safe_urlopen", return_value=response):
             with self.assertRaisesRegex(RuntimeError, "too large"):
                 _sync_fetch_status_payload("123")
 
@@ -129,7 +129,7 @@ class SyncFetchStatusPayloadTests(unittest.TestCase):
             body=json.dumps(_status_payload(status_id="123", text="本文")).encode("utf-8"),
         )
 
-        with patch("x_status_context.request.urlopen", return_value=response):
+        with patch("x_status_context.safe_urlopen", return_value=response):
             payload = _sync_fetch_status_payload("123")
 
         self.assertEqual(payload["tweet"]["id"], "123")

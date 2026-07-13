@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from feed_target_status import TargetHealth, log_target_exception, summarize_degraded_targets
 from feed_sync import split_startup_sync_items
@@ -26,6 +26,7 @@ from feed_delivery import (
 )
 from http_response_limits import read_limited_response
 from json_state_backup import load_versioned_json_dict_with_backup
+from safe_http import safe_urlopen
 from state_schema import (
     FEED_STATE_SCHEMA_VERSION,
     migrate_target_feed_state,
@@ -58,6 +59,7 @@ except ModuleNotFoundError as exc:
 
 
 PIXIV_BASE_URL = "https://www.pixiv.net"
+PIXIV_ALLOWED_HOSTS = frozenset({"www.pixiv.net"})
 FALLBACK_PUBLISHED_AT = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
@@ -348,7 +350,11 @@ class PixivClient:
         def _do_request() -> dict[str, Any]:
             req = Request(url, headers=headers)
             try:
-                with urlopen(req, timeout=self.timeout_seconds) as resp:
+                with safe_urlopen(
+                    req,
+                    timeout=self.timeout_seconds,
+                    allowed_hosts=PIXIV_ALLOWED_HOSTS,
+                ) as resp:
                     payload = read_limited_response(resp, label="pixiv api response")
             except HTTPError as exc:
                 raise RuntimeError(f"HTTP {exc.code} {exc.reason}: {url}") from exc

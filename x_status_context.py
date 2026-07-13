@@ -15,6 +15,7 @@ import discord
 from conversation_agent import ConversationImageInput
 from features.common import resolve_referenced_message
 from http_response_limits import read_limited_json_response, read_limited_response
+from safe_http import safe_urlopen
 from x_feed_parsing import parse_status_href
 
 
@@ -26,7 +27,7 @@ _MAX_X_STATUS_IMAGES = 4
 _MAX_STATUS_TEXT_CHARS = 1200
 _MAX_X_STATUS_PAYLOAD_BYTES = 512 * 1024
 _MAX_X_STATUS_MEDIA_BYTES = 15 * 1024 * 1024
-_MEDIA_HOST_SUFFIX = ".twimg.com"
+_STATUS_API_HOSTS = frozenset({"api.fxtwitter.com"})
 _MEDIA_HOSTS = {"pbs.twimg.com", "video.twimg.com"}
 
 
@@ -155,7 +156,7 @@ def _is_allowed_media_url(url: str) -> bool:
     if parsed.scheme != "https":
         return False
     host = _normalize_host(parsed.hostname or "")
-    return host in _MEDIA_HOSTS or host.endswith(_MEDIA_HOST_SUFFIX)
+    return host in _MEDIA_HOSTS
 
 
 def _validate_media_payload(payload: Any, mime_type: str) -> tuple[bytes, str]:
@@ -174,7 +175,7 @@ def _sync_fetch_status_payload(status_id: str) -> dict[str, Any]:
         f"https://api.fxtwitter.com/status/{status_id}",
         headers={"User-Agent": "seika-x-status-context/1.0"},
     )
-    with request.urlopen(req, timeout=20) as response:
+    with safe_urlopen(req, timeout=20, allowed_hosts=_STATUS_API_HOSTS) as response:
         payload = read_limited_json_response(
             response,
             max_bytes=_MAX_X_STATUS_PAYLOAD_BYTES,
@@ -193,7 +194,12 @@ def _sync_download_binary(url: str) -> tuple[bytes, str]:
         url,
         headers={"User-Agent": "seika-x-status-context/1.0"},
     )
-    with request.urlopen(req, timeout=20) as response:
+    with safe_urlopen(
+        req,
+        timeout=20,
+        allowed_hosts=_MEDIA_HOSTS,
+        allow_cross_host_redirects=True,
+    ) as response:
         headers = getattr(response, "headers", None)
         payload = read_limited_response(
             response,
