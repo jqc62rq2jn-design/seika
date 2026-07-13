@@ -62,6 +62,7 @@ class OracleBootstrapSecurityTests(unittest.TestCase):
 
         self.assertNotIn("setup_22.x", script)
         self.assertNotRegex(script, r"curl[^\n]*\|[^\n]*(?:bash|sh)")
+        self.assertIn("sys.version_info < (3, 10)", script)
         self.assertIn(
             'NODESOURCE_KEY_FINGERPRINT="6F71F525282841EEDAF851B42F59B5F99B1BE0B4"',
             script,

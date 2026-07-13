@@ -59,6 +59,8 @@ bootstrapはNodeSourceのprimary key fingerprint
 `6F71F525282841EEDAF851B42F59B5F99B1BE0B4`と配布key全体のSHA-256を照合し、
 一致したkeyringだけをNode.js 22 repositoryへ関連付けます。key rotation時はfail closedするため、
 公式配布元を再確認してからscript内のfingerprint/digestを更新してください。
+Python依存は `requirements-vm.txt` の固定バージョンと配布物SHA-256を
+`pip --require-hashes` で検証し、CIと同じレビュー済み解決結果だけを導入します。
 
 root変更やdownloadなしで構成だけを検証する場合:
 

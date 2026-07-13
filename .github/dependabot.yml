@@ -1,5 +1,19 @@
 version: 2
 updates:
+  - package-ecosystem: pip
+    directory: /
+    target-branch: master
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:30"
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 5
+    reviewers:
+      - jqc62rq2jn-design
+    commit-message:
+      prefix: deps
+
   - package-ecosystem: github-actions
     directory: /
     target-branch: master

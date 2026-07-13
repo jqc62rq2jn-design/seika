@@ -7,6 +7,7 @@ x_feed_state.json
 .x_feed.lock
 .playwright/
 .venv/
+.coverage
 data/
 _tmp_keynote_tests/
 .DS_Store

@@ -11,9 +11,10 @@ NODESOURCE_KEY_SHA256="b42e0321dabdc24e892115da705cf061167eac12a317f23d329862d0a
 NODESOURCE_SOURCE_FILE="${SCRIPT_DIR}/nodesource-node22.sources"
 NODESOURCE_PREFERENCES_FILE="${SCRIPT_DIR}/nodesource-nodejs.pref"
 BOOTSTRAP_DRY_RUN="${SEIKA_BOOTSTRAP_DRY_RUN:-0}"
+PYTHON_LOCK="${APP_DIR}/requirements-vm.txt"
 
-if [[ ! -f "${APP_DIR}/requirements.txt" ]]; then
-  echo "requirements.txt not found: ${APP_DIR}" >&2
+if [[ ! -f "${PYTHON_LOCK}" ]]; then
+  echo "reviewed Python dependency lock not found: ${PYTHON_LOCK}" >&2
   exit 1
 fi
 if [[ ! -f "${ENV_EXAMPLE}" || ! -f "${NODESOURCE_SOURCE_FILE}" || ! -f "${NODESOURCE_PREFERENCES_FILE}" ]]; then
@@ -35,11 +36,20 @@ if [[ "${BOOTSTRAP_DRY_RUN}" != "0" && "${BOOTSTRAP_DRY_RUN}" != "1" ]]; then
   echo "SEIKA_BOOTSTRAP_DRY_RUN must be 0 or 1." >&2
   exit 1
 fi
+require_supported_python() {
+  if ! python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 10))'; then
+    echo "Python 3.10 or newer is required; older runtimes no longer receive reviewed dependencies." >&2
+    exit 1
+  fi
+}
 
 if [[ "${BOOTSTRAP_DRY_RUN}" == "1" ]]; then
+  if command -v python3 >/dev/null 2>&1; then
+    require_supported_python
+  fi
   echo "dry-run: would validate NodeSource key fingerprint ${NODESOURCE_KEY_FINGERPRINT}"
   echo "dry-run: install signed Node.js 22 repository from ${NODESOURCE_SOURCE_FILE}"
-  echo "dry-run: install Python, Codex CLI, and Playwright dependencies under ${APP_DIR}"
+  echo "dry-run: install hash-verified Python, Codex CLI, and Playwright dependencies under ${APP_DIR}"
   exit 0
 fi
 
@@ -54,6 +64,8 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
   python3-pip \
   python3-venv \
   rsync
+
+require_supported_python
 
 # Install Node.js from an explicit signed repository definition. The complete
 # armored key digest and primary-key fingerprint are both pinned so key changes
@@ -129,9 +141,7 @@ sudo npm install -g @openai/codex@0.98.0
 mkdir -p "${APP_DIR}/data/playwright/x-feed-user-data"
 
 python3 -m venv "${VENV_DIR}"
-"${VENV_DIR}/bin/pip" install --upgrade pip
-"${VENV_DIR}/bin/pip" install -r "${APP_DIR}/requirements.txt" -r "${APP_DIR}/requirements-x-feed.txt"
-"${VENV_DIR}/bin/pip" install pytest
+"${VENV_DIR}/bin/python" -m pip install --require-hashes -r "${PYTHON_LOCK}"
 "${VENV_DIR}/bin/playwright" install chromium
 
 # Ensure `pytest` command is available without manually activating venv.

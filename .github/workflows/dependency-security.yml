@@ -1,0 +1,81 @@
+name: Python dependency security
+
+on:
+  pull_request:
+    paths:
+      - "requirements*.in"
+      - "requirements*.txt"
+      - "scripts/check_python_dependency_locks.py"
+      - "scripts/materialize_python_lock.py"
+      - ".github/workflows/dependency-security.yml"
+  push:
+    branches: [master]
+    paths:
+      - "requirements*.in"
+      - "requirements*.txt"
+      - "scripts/check_python_dependency_locks.py"
+      - "scripts/materialize_python_lock.py"
+      - ".github/workflows/dependency-security.yml"
+  schedule:
+    - cron: "17 21 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit-and-sbom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.11"
+
+      - name: Validate dependency locks
+        run: python scripts/check_python_dependency_locks.py
+
+      - name: Install reviewed audit tooling
+        run: python -m pip install --require-hashes -r requirements-audit.txt
+
+      - name: Audit every supported Python and Linux architecture
+        shell: bash
+        run: |
+          mkdir -p sbom
+          audit_status=0
+          for python_version in 3.10 3.11 3.12 3.13 3.14; do
+            for machine in x86_64 aarch64; do
+              environment="py${python_version/./}-${machine}"
+              snapshot="sbom/requirements-${environment}.txt"
+              report="sbom/seika-${environment}.cdx.json"
+              python scripts/materialize_python_lock.py \
+                requirements-vm.txt \
+                --python-version "${python_version}" \
+                --platform-machine "${machine}" \
+                --output "${snapshot}"
+              python -m pip_audit \
+                --disable-pip \
+                --require-hashes \
+                --progress-spinner off \
+                --requirement "${snapshot}" \
+                --format cyclonedx-json \
+                --output "${report}" || audit_status=1
+            done
+          done
+          exit "${audit_status}"
+
+      - name: Upload CycloneDX SBOMs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: python-dependency-sboms
+          path: sbom/*.cdx.json
+          if-no-files-found: error
+          retention-days: 14
