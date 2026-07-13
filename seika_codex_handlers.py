@@ -10,6 +10,7 @@ import discord
 
 from codex_mention import extract_mention_or_reply_codex_prompt
 from codex_request import run_codex_request, validate_codex_prompt
+from discord_output import send_discord_text
 from sensitive_masking import mask_sensitive_ids
 from codex_exec import reset_saved_thread_id
 from conversation_images import prepare_conversation_images
@@ -103,7 +104,7 @@ class SeikaCodexHandlers:
             prompt=prompt or "",
             thread_key=thread_key,
             lock_busy_message="このDMでは現在codexジョブを実行中です。完了後に再実行してください。",
-            send_text=message.channel.send,
+            send_text=lambda text: send_discord_text(message.channel.send, text),
             output_mode=self.deps.resolve_codex_output_mode(
                 channel_id=None,
                 override_mode=None,
@@ -237,7 +238,7 @@ class SeikaCodexHandlers:
                 prompt=validated_prompt or "",
                 thread_key=thread_key,
                 lock_busy_message="このチャンネルでは現在codexジョブを実行中です。完了後に再実行してください。",
-                send_text=message.channel.send,
+                send_text=lambda text: send_discord_text(message.channel.send, text),
                 output_mode=self.deps.resolve_codex_output_mode(
                     channel_id=channel_id,
                     override_mode=None,
@@ -330,7 +331,11 @@ class SeikaCodexHandlers:
             prompt=validated_prompt or "",
             thread_key=thread_key,
             lock_busy_message="このチャンネルでは現在codexジョブを実行中です。完了後に再実行してください。",
-            send_text=lambda text: interaction.followup.send(text, ephemeral=ephemeral),
+            send_text=lambda text: send_discord_text(
+                interaction.followup.send,
+                text,
+                ephemeral=ephemeral,
+            ),
             output_mode=output_mode,
             typing_cm=None,
             destination=destination,

@@ -41,6 +41,14 @@ except ModuleNotFoundError as exc:
         "discord.py が見つかりません。`pip install discord.py` を実行してください。"
     ) from exc
 
+from discord_output import (
+    DISCORD_MESSAGE_MAX_UNITS,
+    FEED_URL_MAX_UNITS,
+    clamp_external_component,
+    send_discord_text,
+    truncate_discord_text,
+)
+
 try:
     from dotenv import load_dotenv
 except ModuleNotFoundError as exc:
@@ -50,7 +58,6 @@ except ModuleNotFoundError as exc:
 
 
 OPENAI_RELEASE_DEFAULT_FEED_URL = "https://openai.com/sitemap.xml/release/"
-DISCORD_MESSAGE_MAX_LENGTH = 2000
 RELEASE_INDEX_PATH_RE = re.compile(r"/research/index/release/?$")
 NON_ARTICLE_PATH_RE = re.compile(r"^/(?:[a-z]{2}(?:-[A-Z]{2})?/)?(?:research/index|research/index/release|news/research)/?$")
 FALLBACK_PUBLISHED_AT = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -576,14 +583,12 @@ class OpenAIReleaseFeedMonitor:
             feed_name="openai_release_feed",
             item_key=entry.entry_id,
         )
-        sent_message = await channel.send(message, nonce=nonce)
+        sent_message = await send_discord_text(channel.send, message, nonce=nonce)
         return delivered_feed_receipt(nonce=nonce, message=sent_message)
 
     def _build_notify_message(self, entry: OpenAIReleaseEntry) -> str:
-        url = entry.url.strip()
-        if len(url) <= DISCORD_MESSAGE_MAX_LENGTH:
-            return url
-        return url[: DISCORD_MESSAGE_MAX_LENGTH - 1] + "…"
+        url = clamp_external_component(entry.url, FEED_URL_MAX_UNITS)
+        return truncate_discord_text(url, DISCORD_MESSAGE_MAX_UNITS)
 
     async def _sleep_until_next_tick(self) -> None:
         interval = self.config.interval_seconds

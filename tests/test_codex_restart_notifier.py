@@ -11,11 +11,13 @@ class _FakeChannel:
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
         self.sent: list[str] = []
+        self.sent_kwargs: list[dict[str, object]] = []
 
-    async def send(self, text: str) -> None:
+    async def send(self, text: str, **kwargs: object) -> None:
         if self.fail:
             raise RuntimeError("send failed")
         self.sent.append(text)
+        self.sent_kwargs.append(kwargs)
 
 
 class _FakeUser(_FakeChannel):
@@ -116,6 +118,11 @@ class CodexRestartNotifierTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(channel.sent), 1)
             self.assertIn("request_id=req1", channel.sent[0])
             self.assertIn("現在の稼働ロール: standby (leader=yes)", channel.sent[0])
+            allowed_mentions = channel.sent_kwargs[0]["allowed_mentions"]
+            self.assertFalse(allowed_mentions.everyone)
+            self.assertFalse(allowed_mentions.users)
+            self.assertFalse(allowed_mentions.roles)
+            self.assertFalse(allowed_mentions.replied_user)
             saved = json.loads(notice_path.read_text(encoding="utf-8"))
             self.assertEqual(saved, {})
 
@@ -142,6 +149,11 @@ class CodexRestartNotifierTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(len(user.sent), 1)
             self.assertIn("request_id=req2", user.sent[0])
+            allowed_mentions = user.sent_kwargs[0]["allowed_mentions"]
+            self.assertFalse(allowed_mentions.everyone)
+            self.assertFalse(allowed_mentions.users)
+            self.assertFalse(allowed_mentions.roles)
+            self.assertFalse(allowed_mentions.replied_user)
             saved = json.loads(notice_path.read_text(encoding="utf-8"))
             self.assertEqual(saved, {})
 

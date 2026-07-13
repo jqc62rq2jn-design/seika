@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from discord_output import send_discord_text
 from json_state_backup import JsonStateFileTooLargeError, backup_corrupt_json_file, read_json_state_text
 
 
@@ -120,14 +121,14 @@ class CodexRestartNotifier:
                 channel = client.get_channel(channel_id_raw)
                 if channel is None:
                     channel = await client.fetch_channel(channel_id_raw)
-                await channel.send(text)
+                await send_discord_text(channel.send, text)
                 return True
 
             if isinstance(user_id_raw, int) and user_id_raw > 0:
                 user = client.get_user(user_id_raw)
                 if user is None:
                     user = await client.fetch_user(user_id_raw)
-                await user.send(text)
+                await send_discord_text(user.send, text)
                 return True
         except Exception:
             if logger is not None:
