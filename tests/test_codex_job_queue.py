@@ -71,7 +71,13 @@ class CodexJobQueueTests(unittest.TestCase):
             self.assertEqual(claimed.attempts, 1)
             self.assertEqual(claimed.output_mode, "stream")
 
-            queue.complete(job_id=claimed.job_id, worker_id="w1")
+            self.assertTrue(
+                queue.complete(
+                    job_id=claimed.job_id,
+                    worker_id="w1",
+                    lease_token=claimed.lease_token,
+                )
+            )
             self.assertIsNone(queue.claim_next(worker_id="w1", stale_after_seconds=60))
 
     def test_claim_skips_same_thread_while_running(self) -> None:
@@ -151,6 +157,93 @@ class CodexJobQueueTests(unittest.TestCase):
             assert reclaimed is not None
             self.assertEqual(reclaimed.job_id, first.job_id)
             self.assertEqual(reclaimed.attempts, 2)
+            self.assertNotEqual(reclaimed.lease_token, first.lease_token)
+
+    def test_stale_worker_cannot_mutate_job_after_reclaim(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "jobs.sqlite3"
+            queue = CodexJobQueue(str(db_path))
+            queue.enqueue(
+                source="dm_codex",
+                user_id=10,
+                channel_id=200,
+                prompt="recover",
+                thread_key="user:10",
+            )
+            stale_claim = queue.claim_next(worker_id="old-worker", stale_after_seconds=60)
+            self.assertIsNotNone(stale_claim)
+            assert stale_claim is not None
+
+            with closing(sqlite3.connect(str(db_path))) as conn:
+                with conn:
+                    conn.execute(
+                        "UPDATE codex_jobs SET updated_at = 0 WHERE job_id = ?",
+                        (stale_claim.job_id,),
+                    )
+
+            current_claim = queue.claim_next(worker_id="new-worker", stale_after_seconds=30)
+            self.assertIsNotNone(current_claim)
+            assert current_claim is not None
+            self.assertNotEqual(current_claim.lease_token, stale_claim.lease_token)
+
+            self.assertFalse(
+                queue.touch_running(
+                    job_id=stale_claim.job_id,
+                    worker_id="old-worker",
+                    lease_token=stale_claim.lease_token,
+                )
+            )
+            self.assertFalse(
+                queue.is_lease_owner(
+                    job_id=stale_claim.job_id,
+                    worker_id="old-worker",
+                    lease_token=stale_claim.lease_token,
+                )
+            )
+            self.assertFalse(
+                queue.try_mark_final_report_sent(
+                    job_id=stale_claim.job_id,
+                    worker_id="old-worker",
+                    lease_token=stale_claim.lease_token,
+                )
+            )
+            self.assertFalse(
+                queue.complete(
+                    job_id=stale_claim.job_id,
+                    worker_id="old-worker",
+                    lease_token=stale_claim.lease_token,
+                )
+            )
+            self.assertFalse(
+                queue.requeue(
+                    job_id=stale_claim.job_id,
+                    worker_id="old-worker",
+                    lease_token=stale_claim.lease_token,
+                    error_text="stale worker failed",
+                )
+            )
+
+            self.assertTrue(
+                queue.touch_running(
+                    job_id=current_claim.job_id,
+                    worker_id="new-worker",
+                    lease_token=current_claim.lease_token,
+                )
+            )
+            self.assertTrue(
+                queue.try_mark_final_report_sent(
+                    job_id=current_claim.job_id,
+                    worker_id="new-worker",
+                    lease_token=current_claim.lease_token,
+                )
+            )
+            self.assertTrue(
+                queue.complete(
+                    job_id=current_claim.job_id,
+                    worker_id="new-worker",
+                    lease_token=current_claim.lease_token,
+                )
+            )
 
     def test_try_mark_final_report_sent_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -162,9 +255,24 @@ class CodexJobQueueTests(unittest.TestCase):
                 prompt="hello",
                 thread_key="channel:100",
             )
+            claimed = queue.claim_next(worker_id="w1", stale_after_seconds=60)
+            self.assertIsNotNone(claimed)
+            assert claimed is not None
 
-            self.assertTrue(queue.try_mark_final_report_sent(job_id=job_id))
-            self.assertFalse(queue.try_mark_final_report_sent(job_id=job_id))
+            self.assertTrue(
+                queue.try_mark_final_report_sent(
+                    job_id=job_id,
+                    worker_id="w1",
+                    lease_token=claimed.lease_token,
+                )
+            )
+            self.assertFalse(
+                queue.try_mark_final_report_sent(
+                    job_id=job_id,
+                    worker_id="w1",
+                    lease_token=claimed.lease_token,
+                )
+            )
 
     def test_init_db_adds_missing_final_report_sent_column(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -198,7 +306,24 @@ class CodexJobQueueTests(unittest.TestCase):
                 prompt="hello",
                 thread_key="channel:100",
             )
-            self.assertTrue(queue.try_mark_final_report_sent(job_id=job_id))
+            claimed = queue.claim_next(worker_id="w1", stale_after_seconds=60)
+            self.assertIsNotNone(claimed)
+            assert claimed is not None
+            self.assertTrue(
+                queue.try_mark_final_report_sent(
+                    job_id=job_id,
+                    worker_id="w1",
+                    lease_token=claimed.lease_token,
+                )
+            )
+
+            with closing(sqlite3.connect(str(db_path))) as conn:
+                columns = {
+                    str(row[1])
+                    for row in conn.execute("PRAGMA table_info(codex_jobs)").fetchall()
+                }
+            self.assertIn("final_report_sent_at", columns)
+            self.assertIn("lease_token", columns)
 
     def test_requeue_deletes_job_when_final_report_was_sent(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -214,10 +339,23 @@ class CodexJobQueueTests(unittest.TestCase):
             self.assertIsNotNone(claimed)
             assert claimed is not None
 
-            self.assertTrue(queue.try_mark_final_report_sent(job_id=job_id))
+            self.assertTrue(
+                queue.try_mark_final_report_sent(
+                    job_id=job_id,
+                    worker_id="w1",
+                    lease_token=claimed.lease_token,
+                )
+            )
             self.assertTrue(queue.has_final_report_sent(job_id=job_id))
 
-            queue.requeue(job_id=job_id, worker_id="w1", error_text="post-complete error")
+            self.assertTrue(
+                queue.requeue(
+                    job_id=job_id,
+                    worker_id="w1",
+                    lease_token=claimed.lease_token,
+                    error_text="post-complete error",
+                )
+            )
             self.assertIsNone(queue.claim_next(worker_id="w2", stale_after_seconds=60))
 
     def test_requeue_keeps_job_when_final_report_send_failed_before_mark(self) -> None:
@@ -234,7 +372,14 @@ class CodexJobQueueTests(unittest.TestCase):
             self.assertIsNotNone(claimed)
             assert claimed is not None
 
-            queue.requeue(job_id=job_id, worker_id="w1", error_text="discord send failed")
+            self.assertTrue(
+                queue.requeue(
+                    job_id=job_id,
+                    worker_id="w1",
+                    lease_token=claimed.lease_token,
+                    error_text="discord send failed",
+                )
+            )
 
             reclaimed = queue.claim_next(worker_id="w2", stale_after_seconds=60)
             self.assertIsNotNone(reclaimed)
@@ -258,7 +403,13 @@ class CodexJobQueueTests(unittest.TestCase):
             assert first_claim is not None
             self.assertEqual(first_claim.job_id, first_job_id)
 
-            self.assertTrue(queue.try_mark_final_report_sent(job_id=first_job_id))
+            self.assertTrue(
+                queue.try_mark_final_report_sent(
+                    job_id=first_job_id,
+                    worker_id="w1",
+                    lease_token=first_claim.lease_token,
+                )
+            )
             with closing(sqlite3.connect(str(db_path))) as conn:
                 with conn:
                     conn.execute(
@@ -309,7 +460,13 @@ class CodexJobQueueTests(unittest.TestCase):
             self.assertEqual(purged, 1)
 
             # Ensure the purged job is gone; the running job should remain until completed.
-            queue.complete(job_id=claimed.job_id, worker_id="w1")
+            self.assertTrue(
+                queue.complete(
+                    job_id=claimed.job_id,
+                    worker_id="w1",
+                    lease_token=claimed.lease_token,
+                )
+            )
             self.assertIsNone(queue.claim_next(worker_id="w2", stale_after_seconds=60))
             self.assertNotEqual(keep_id, purge_id)
 
@@ -422,7 +579,14 @@ class CodexJobQueueTests(unittest.TestCase):
                 )
                 claimed = queue.claim_next(worker_id="w1", stale_after_seconds=60)
                 self.assertIsNotNone(claimed)
-                queue.complete(job_id=job_id, worker_id="w1")
+                assert claimed is not None
+                self.assertTrue(
+                    queue.complete(
+                        job_id=job_id,
+                        worker_id="w1",
+                        lease_token=claimed.lease_token,
+                    )
+                )
 
             # init + enqueue + claim + complete で少なくとも4回 close される。
             self.assertGreaterEqual(close_calls["count"], 4)

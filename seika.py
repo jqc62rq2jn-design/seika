@@ -16,6 +16,7 @@ from codex_lock_manager import ThreadScopedLockManager
 from codex_conversation_agent import CodexConversationAgent
 from codex_job_queue import CodexJob, CodexJobEnqueueResult, CodexJobQueue
 from codex_restart_notifier import CodexRestartNotifier
+from codex_worker_lease import CodexJobLeaseLostError, monitor_codex_job_lease
 from seika_restart_notifier import SeikaRestartNotifier
 from codex_typing import maybe_typing
 from email_notifier import FailureEmailNotifier
@@ -379,11 +380,52 @@ def _is_fd_exhaustion_error(exc: BaseException) -> bool:
 
 async def _safe_codex_queue_call(label: str, fn, /, **kwargs) -> bool:
     try:
-        await asyncio.to_thread(fn, **kwargs)
+        result = await asyncio.to_thread(fn, **kwargs)
+        if result is False:
+            logger.warning("[codex_worker] %s rejected by lease fence", label)
+            return False
         return True
     except Exception:
         logger.exception("[codex_worker] %s failed", label)
         return False
+
+
+async def _require_codex_job_lease(job: CodexJob) -> None:
+    try:
+        owned = await asyncio.to_thread(
+            codex_job_queue.is_lease_owner,
+            job_id=job.job_id,
+            worker_id=codex_worker_id,
+            lease_token=job.lease_token,
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        raise CodexJobLeaseLostError(
+            f"failed to verify codex job lease: job_id={job.job_id}"
+        ) from exc
+    if not owned:
+        raise CodexJobLeaseLostError(f"codex job lease lost: job_id={job.job_id}")
+
+
+async def _mark_codex_final_report_sent(job: CodexJob) -> None:
+    try:
+        marked = await asyncio.to_thread(
+            codex_job_queue.try_mark_final_report_sent,
+            job_id=job.job_id,
+            worker_id=codex_worker_id,
+            lease_token=job.lease_token,
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        raise CodexJobLeaseLostError(
+            f"failed to fence codex final report: job_id={job.job_id}"
+        ) from exc
+    if not marked:
+        raise CodexJobLeaseLostError(
+            f"codex final report rejected by lease fence: job_id={job.job_id}"
+        )
 
 
 async def _codex_inflight_get(*, thread_key: str) -> _CodexInflight | None:
@@ -733,7 +775,7 @@ async def _enqueue_codex_job(
     )
 
 
-async def _fail_captured_codex_job(job: CodexJob, *, error_text: str) -> None:
+async def _fail_captured_codex_job(job: CodexJob, *, error_text: str) -> bool:
     logger.error(
         "[codex_worker] giving up job_id=%s attempts=%s thread_key=%s error=%s",
         job.job_id,
@@ -742,19 +784,24 @@ async def _fail_captured_codex_job(job: CodexJob, *, error_text: str) -> None:
         mask_sensitive_ids(error_text),
     )
     try:
+        await _require_codex_job_lease(job)
         if not await asyncio.to_thread(codex_job_queue.has_final_report_sent, job_id=job.job_id):
             channel = await _resolve_codex_job_channel(job.channel_id)
+            await _require_codex_job_lease(job)
             await channel.send(
                 "[最終報告] codexジョブの実行に複数回失敗したため、自動再試行を停止しました。"
             )
-            await asyncio.to_thread(
-                codex_job_queue.try_mark_final_report_sent,
-                job_id=job.job_id,
-            )
+            await _mark_codex_final_report_sent(job)
+    except CodexJobLeaseLostError:
+        logger.warning(
+            "[codex_worker] skip terminal failure after lease loss job_id=%s",
+            job.job_id,
+        )
+        return False
     except Exception:
         logger.exception("[codex_worker] failed to send terminal failure job_id=%s", job.job_id)
-    finally:
-        await _mark_codex_worker_finished(job.job_id)
+    await _mark_codex_worker_finished(job.job_id)
+    return True
 
 
 codex_handlers = SeikaCodexHandlers(
@@ -785,11 +832,21 @@ codex_handlers = SeikaCodexHandlers(
 )
 
 
-async def _process_captured_codex_job(job: CodexJob) -> None:
+async def _process_captured_codex_job(job: CodexJob, *, lease_lost: asyncio.Event) -> None:
+    await _require_codex_job_lease(job)
     channel = await _resolve_codex_job_channel(job.channel_id)
+
+    async def send_progress(text: str) -> None:
+        await _require_codex_job_lease(job)
+        await _send_tagged_chunks_to_channel(channel, "[途中経過]", text)
+
+    async def send_command(text: str) -> None:
+        await _require_codex_job_lease(job)
+        await _send_tagged_chunks_to_channel(channel, "[コード実行]", text)
+
     progress_reporter = CodexProgressReporter(
-        send_progress=lambda text: _send_tagged_chunks_to_channel(channel, "[途中経過]", text),
-        send_command=lambda text: _send_tagged_chunks_to_channel(channel, "[コード実行]", text),
+        send_progress=send_progress,
+        send_command=send_command,
     )
 
     async def on_progress(agent_message: str) -> None:
@@ -814,24 +871,31 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
             try:
                 result = await codex_task
             except asyncio.CancelledError:
+                if lease_lost.is_set():
+                    logger.warning(
+                        "[codex_worker] execution cancelled after lease loss job_id=%s thread_key=%s",
+                        job.job_id,
+                        mask_sensitive_ids(job.thread_key),
+                    )
+                    raise
                 logger.info(
                     "[codex_worker] killed job_id=%s thread_key=%s",
                     job.job_id,
                     mask_sensitive_ids(job.thread_key),
                 )
+                await _require_codex_job_lease(job)
                 if await asyncio.to_thread(codex_job_queue.has_final_report_sent, job_id=job.job_id):
                     await _mark_codex_worker_finished(job.job_id)
                     return
                 await progress_reporter.flush_pending_progress()
+                await _require_codex_job_lease(job)
                 await channel.send("[最終報告] codexジョブを強制終了しました。")
-                await asyncio.to_thread(
-                    codex_job_queue.try_mark_final_report_sent,
-                    job_id=job.job_id,
-                )
+                await _mark_codex_final_report_sent(job)
                 await _mark_codex_worker_finished(job.job_id)
                 return
     finally:
         await _codex_inflight_clear(thread_key=job.thread_key, task=codex_task)
+    await _require_codex_job_lease(job)
     if await asyncio.to_thread(codex_job_queue.has_final_report_sent, job_id=job.job_id):
         logger.info(
             "[codex_worker] skip duplicate final report job_id=%s attempts=%s",
@@ -842,27 +906,21 @@ async def _process_captured_codex_job(job: CodexJob) -> None:
         return
     if result.ok:
         await progress_reporter.flush_pending_progress(final_text=mask_sensitive_ids(result.final_message))
+        await _require_codex_job_lease(job)
         await _send_tagged_chunks_to_channel(channel, "[最終報告]", result.final_message)
-        await asyncio.to_thread(
-            codex_job_queue.try_mark_final_report_sent,
-            job_id=job.job_id,
-        )
+        await _mark_codex_final_report_sent(job)
         await _mark_codex_worker_finished(job.job_id)
         return
     await progress_reporter.flush_pending_progress()
     if result.timed_out:
+        await _require_codex_job_lease(job)
         await channel.send(f"[最終報告] codexジョブがタイムアウトしました。run_id={result.run_id}")
-        await asyncio.to_thread(
-            codex_job_queue.try_mark_final_report_sent,
-            job_id=job.job_id,
-        )
+        await _mark_codex_final_report_sent(job)
         await _mark_codex_worker_finished(job.job_id)
         return
+    await _require_codex_job_lease(job)
     await channel.send(f"[最終報告] codexジョブが失敗しました。run_id={result.run_id}")
-    await asyncio.to_thread(
-        codex_job_queue.try_mark_final_report_sent,
-        job_id=job.job_id,
-    )
+    await _mark_codex_final_report_sent(job)
     await _mark_codex_worker_finished(job.job_id)
 
 
@@ -930,67 +988,101 @@ async def _codex_worker_loop() -> None:
                 job.attempts,
                 mask_sensitive_ids(job.thread_key),
             )
+            lease_lost = asyncio.Event()
+            process_task = asyncio.create_task(
+                _process_captured_codex_job(job, lease_lost=lease_lost),
+                name=f"seika-codex-process-{job.job_id}",
+            )
+            heartbeat_interval = max(
+                1.0,
+                min(
+                    float(max(5, codex_worker_poll_seconds)),
+                    codex_worker_stale_seconds / 3,
+                ),
+            )
             keepalive_task = asyncio.create_task(
-                _codex_worker_keepalive(job.job_id),
+                monitor_codex_job_lease(
+                    queue=codex_job_queue,
+                    job=job,
+                    worker_id=codex_worker_id,
+                    protected_task=process_task,
+                    lease_lost=lease_lost,
+                    interval_seconds=heartbeat_interval,
+                    logger=logger,
+                ),
                 name=f"seika-codex-keepalive-{job.job_id}",
             )
             try:
-                await _process_captured_codex_job(job)
+                try:
+                    await process_task
+                except asyncio.CancelledError:
+                    if lease_lost.is_set():
+                        raise CodexJobLeaseLostError(
+                            f"codex job lease lost: job_id={job.job_id}"
+                        )
+                    raise
             finally:
                 keepalive_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await keepalive_task
-            await _safe_codex_queue_call(
+            if lease_lost.is_set():
+                raise CodexJobLeaseLostError(f"codex job lease lost: job_id={job.job_id}")
+            completed = await _safe_codex_queue_call(
                 "complete",
                 codex_job_queue.complete,
                 job_id=job.job_id,
                 worker_id=codex_worker_id,
+                lease_token=job.lease_token,
             )
+            if not completed:
+                raise CodexJobLeaseLostError(
+                    f"codex job completion rejected: job_id={job.job_id}"
+                )
+        except CodexJobLeaseLostError:
+            logger.warning(
+                "[codex_worker] abandoned stale job without finalizing job_id=%s",
+                job.job_id,
+            )
+            await asyncio.sleep(codex_worker_poll_seconds)
         except Exception as exc:
             logger.exception("[codex_worker] failed job_id=%s", job.job_id)
             error_text = str(exc) or type(exc).__name__
             if _is_fd_exhaustion_error(exc):
-                await _fail_captured_codex_job(
+                still_owned = await _fail_captured_codex_job(
                     job,
                     error_text="Too many open files",
                 )
-                await _safe_codex_queue_call(
-                    "complete_after_fd_exhaustion",
-                    codex_job_queue.complete,
-                    job_id=job.job_id,
-                    worker_id=codex_worker_id,
-                )
+                if still_owned:
+                    await _safe_codex_queue_call(
+                        "complete_after_fd_exhaustion",
+                        codex_job_queue.complete,
+                        job_id=job.job_id,
+                        worker_id=codex_worker_id,
+                        lease_token=job.lease_token,
+                    )
             elif job.attempts >= codex_worker_max_attempts:
-                await _fail_captured_codex_job(job, error_text=error_text)
-                await _safe_codex_queue_call(
-                    "complete_after_failure",
-                    codex_job_queue.complete,
-                    job_id=job.job_id,
-                    worker_id=codex_worker_id,
-                )
+                still_owned = await _fail_captured_codex_job(job, error_text=error_text)
+                if still_owned:
+                    await _safe_codex_queue_call(
+                        "complete_after_failure",
+                        codex_job_queue.complete,
+                        job_id=job.job_id,
+                        worker_id=codex_worker_id,
+                        lease_token=job.lease_token,
+                    )
             else:
                 await _safe_codex_queue_call(
                     "requeue",
                     codex_job_queue.requeue,
                     job_id=job.job_id,
                     worker_id=codex_worker_id,
+                    lease_token=job.lease_token,
                     error_text=error_text,
                 )
             await asyncio.sleep(codex_worker_poll_seconds)
         finally:
             if codex_worker_inflight_job_id == job.job_id:
                 codex_worker_inflight_job_id = None
-
-
-async def _codex_worker_keepalive(job_id: str) -> None:
-    while True:
-        await asyncio.sleep(max(5, codex_worker_poll_seconds))
-        await _safe_codex_queue_call(
-            "keepalive_touch_running",
-            codex_job_queue.touch_running,
-            job_id=job_id,
-            worker_id=codex_worker_id,
-        )
 
 
 async def _pause_feature(feature: str) -> None:
