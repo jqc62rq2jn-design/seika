@@ -114,6 +114,12 @@ class JoinFeature:
             language=self.config.tmdb_language,
             timeout_seconds=self.config.tmdb_timeout_seconds,
             cache_ttl_seconds=self.config.tmdb_cache_ttl_seconds,
+            cache_max_entries=self.config.tmdb_cache_max_entries,
+            max_concurrency=self.config.tmdb_max_concurrency,
+            rate_limit_window_seconds=self.config.tmdb_rate_limit_window_seconds,
+            user_rate_limit=self.config.tmdb_user_rate_limit,
+            channel_rate_limit=self.config.tmdb_channel_rate_limit,
+            global_rate_limit=self.config.tmdb_global_rate_limit,
             logger=self.logger,
         )
         self.dictionary_registration_client = (

@@ -73,7 +73,13 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.tmdb_region, "JP")
         self.assertEqual(config.tmdb_language, "ja-JP")
         self.assertEqual(config.tmdb_cache_ttl_seconds, 21600)
+        self.assertEqual(config.tmdb_cache_max_entries, 256)
         self.assertEqual(config.tmdb_timeout_seconds, 20)
+        self.assertEqual(config.tmdb_max_concurrency, 2)
+        self.assertEqual(config.tmdb_rate_limit_window_seconds, 60)
+        self.assertEqual(config.tmdb_user_rate_limit, 4)
+        self.assertEqual(config.tmdb_channel_rate_limit, 12)
+        self.assertEqual(config.tmdb_global_rate_limit, 30)
 
     def test_load_config_parses_operator_and_runtime_settings(self) -> None:
         env = {
@@ -153,7 +159,13 @@ class SeikaEnvTests(unittest.TestCase):
             "TMDB_REGION": "jp",
             "TMDB_LANGUAGE": "en-US",
             "TMDB_CACHE_TTL_SECONDS": "120",
+            "TMDB_CACHE_MAX_ENTRIES": "42",
             "TMDB_TIMEOUT_SECONDS": "7",
+            "TMDB_MAX_CONCURRENCY": "3",
+            "TMDB_RATE_LIMIT_WINDOW_SECONDS": "30",
+            "TMDB_USER_RATE_LIMIT": "2",
+            "TMDB_CHANNEL_RATE_LIMIT": "7",
+            "TMDB_GLOBAL_RATE_LIMIT": "19",
         }
         with patch.dict("os.environ", env, clear=True):
             with patch("seika_env.load_dotenv", return_value=True):
@@ -238,7 +250,13 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.tmdb_region, "JP")
         self.assertEqual(config.tmdb_language, "en-US")
         self.assertEqual(config.tmdb_cache_ttl_seconds, 120)
+        self.assertEqual(config.tmdb_cache_max_entries, 42)
         self.assertEqual(config.tmdb_timeout_seconds, 7)
+        self.assertEqual(config.tmdb_max_concurrency, 3)
+        self.assertEqual(config.tmdb_rate_limit_window_seconds, 30)
+        self.assertEqual(config.tmdb_user_rate_limit, 2)
+        self.assertEqual(config.tmdb_channel_rate_limit, 7)
+        self.assertEqual(config.tmdb_global_rate_limit, 19)
 
     def test_load_config_downgrades_danger_full_access_without_explicit_allow(self) -> None:
         env = {

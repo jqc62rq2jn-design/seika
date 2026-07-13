@@ -5,6 +5,7 @@ import inspect
 import logging
 import re
 import time
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 from typing import Any
 from urllib import parse, request
@@ -60,6 +61,16 @@ class PreparedTmdbAvailabilityContext:
 
     def has_context(self) -> bool:
         return bool(self.query_title or self.candidates or self.notes)
+
+
+class TmdbRateLimitError(RuntimeError):
+    def __init__(self, *, scope: str, retry_after_seconds: float) -> None:
+        self.scope = scope
+        self.retry_after_seconds = max(0.0, retry_after_seconds)
+        super().__init__(
+            f"TMDb lookup rate limit exceeded scope={scope} "
+            f"retry_after={self.retry_after_seconds:.1f}s"
+        )
 
 
 def _normalize_space(text: str) -> str:
@@ -167,6 +178,12 @@ class TmdbAvailabilityClient:
         language: str = "ja-JP",
         timeout_seconds: int = 20,
         cache_ttl_seconds: int = 6 * 60 * 60,
+        cache_max_entries: int = 256,
+        max_concurrency: int = 2,
+        rate_limit_window_seconds: int = 60,
+        user_rate_limit: int = 4,
+        channel_rate_limit: int = 12,
+        global_rate_limit: int = 30,
         logger: logging.Logger | None = None,
     ) -> None:
         self.api_key = (api_key or "").strip()
@@ -174,8 +191,27 @@ class TmdbAvailabilityClient:
         self.language = (language or "ja-JP").strip() or "ja-JP"
         self.timeout_seconds = max(1, int(timeout_seconds))
         self.cache_ttl_seconds = max(0, int(cache_ttl_seconds))
+        self.cache_max_entries = max(1, int(cache_max_entries))
+        self.max_concurrency = max(1, int(max_concurrency))
+        self.rate_limit_window_seconds = max(1, int(rate_limit_window_seconds))
+        self.user_rate_limit = max(1, int(user_rate_limit))
+        self.channel_rate_limit = max(1, int(channel_rate_limit))
+        self.global_rate_limit = max(1, int(global_rate_limit))
         self.logger = logger or logging.getLogger(__name__)
-        self._cache: dict[tuple[str, str], tuple[float, PreparedTmdbAvailabilityContext]] = {}
+        self._monotonic_clock = time.monotonic
+        self._cache: OrderedDict[
+            tuple[str, str],
+            tuple[float, PreparedTmdbAvailabilityContext],
+        ] = OrderedDict()
+        self._inflight: dict[
+            tuple[str, str],
+            asyncio.Task[PreparedTmdbAvailabilityContext],
+        ] = {}
+        self._state_lock = asyncio.Lock()
+        self._lookup_semaphore = asyncio.Semaphore(self.max_concurrency)
+        self._user_request_times: dict[int, deque[float]] = {}
+        self._channel_request_times: dict[int, deque[float]] = {}
+        self._global_request_times: deque[float] = deque()
 
     def enabled(self) -> bool:
         return bool(self.api_key)
@@ -217,9 +253,29 @@ class TmdbAvailabilityClient:
             )
 
         last_error: Exception | None = None
+        user_id = getattr(getattr(message, "author", None), "id", None)
+        channel_id = getattr(getattr(message, "channel", None), "id", None)
         for query_title in queries:
             try:
-                return await self.lookup_title(query_title, json_fetcher=json_fetcher)
+                return await self.lookup_title(
+                    query_title,
+                    json_fetcher=json_fetcher,
+                    user_id=user_id if isinstance(user_id, int) else None,
+                    channel_id=channel_id if isinstance(channel_id, int) else None,
+                )
+            except TmdbRateLimitError as exc:
+                self.logger.warning(
+                    "[tmdb] lookup rate limited scope=%s retry_after=%.1fs",
+                    exc.scope,
+                    exc.retry_after_seconds,
+                )
+                return PreparedTmdbAvailabilityContext(
+                    query_title=query_title,
+                    region=self.region,
+                    notes=(
+                        "TMDb の照会上限に達したため、今回はNetflix配信有無を断定しないこと。",
+                    ),
+                )
             except Exception as exc:
                 last_error = exc
                 self.logger.exception("[tmdb] lookup failed query=%s", query_title)
@@ -234,15 +290,79 @@ class TmdbAvailabilityClient:
         query_title: str,
         *,
         json_fetcher: Any = None,
+        user_id: int | None = None,
+        channel_id: int | None = None,
     ) -> PreparedTmdbAvailabilityContext:
         normalized_query = _normalize_space(query_title).strip(_STRIP_EDGE_CHARS)
         if not normalized_query:
             return PreparedTmdbAvailabilityContext(region=self.region)
         cache_key = (normalized_query.casefold(), self.region)
+        now = self._monotonic_clock()
+        async with self._state_lock:
+            self._prune_cache_locked(now)
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                self._cache.move_to_end(cache_key)
+                return cached[1]
+
+            task = self._inflight.get(cache_key)
+            if task is None:
+                if len(self._inflight) >= self.max_concurrency:
+                    raise TmdbRateLimitError(
+                        scope="concurrency",
+                        retry_after_seconds=1.0,
+                    )
+                self._consume_request_budget_locked(
+                    user_id=user_id,
+                    channel_id=channel_id,
+                    now=now,
+                )
+                task = asyncio.create_task(
+                    self._lookup_and_cache(
+                        cache_key,
+                        normalized_query,
+                        json_fetcher=json_fetcher,
+                    )
+                )
+                self._inflight[cache_key] = task
+
+        return await asyncio.shield(task)
+
+    async def _lookup_and_cache(
+        self,
+        cache_key: tuple[str, str],
+        normalized_query: str,
+        *,
+        json_fetcher: Any,
+    ) -> PreparedTmdbAvailabilityContext:
+        current_task = asyncio.current_task()
+        try:
+            async with self._lookup_semaphore:
+                context = await self._lookup_uncached(
+                    normalized_query,
+                    json_fetcher=json_fetcher,
+                )
+            if self.cache_ttl_seconds > 0:
+                async with self._state_lock:
+                    now = self._monotonic_clock()
+                    self._prune_cache_locked(now)
+                    self._cache[cache_key] = (now, context)
+                    self._cache.move_to_end(cache_key)
+                    while len(self._cache) > self.cache_max_entries:
+                        self._cache.popitem(last=False)
+            return context
+        finally:
+            async with self._state_lock:
+                if self._inflight.get(cache_key) is current_task:
+                    self._inflight.pop(cache_key, None)
+
+    async def _lookup_uncached(
+        self,
+        normalized_query: str,
+        *,
+        json_fetcher: Any,
+    ) -> PreparedTmdbAvailabilityContext:
         now = time.time()
-        cached = self._cache.get(cache_key)
-        if cached is not None and now - cached[0] <= self.cache_ttl_seconds:
-            return cached[1]
 
         search_payload = await self._fetch_json(
             "/search/multi",
@@ -272,7 +392,6 @@ class TmdbAvailabilityClient:
                     "TMDb では作品候補が見つからなかった。Netflix配信なしと断定せず、タイトル揺れの可能性も考慮すること。",
                 ),
             )
-            self._cache[cache_key] = (now, context)
             return context
 
         candidates: list[TmdbAvailabilityCandidate] = []
@@ -315,8 +434,72 @@ class TmdbAvailabilityClient:
                 "watch providers は TMDb の JP 情報。地域差や更新タイムラグがあるため、断定しすぎないこと。",
             ),
         )
-        self._cache[cache_key] = (now, context)
         return context
+
+    def _prune_cache_locked(self, now: float) -> None:
+        if self.cache_ttl_seconds <= 0:
+            self._cache.clear()
+            return
+        expired_keys = [
+            key
+            for key, (cached_at, _context) in self._cache.items()
+            if now - cached_at > self.cache_ttl_seconds
+        ]
+        for key in expired_keys:
+            self._cache.pop(key, None)
+
+    def _consume_request_budget_locked(
+        self,
+        *,
+        user_id: int | None,
+        channel_id: int | None,
+        now: float,
+    ) -> None:
+        self._prune_rate_history_locked(now)
+        checks: list[tuple[str, deque[float] | tuple[float, ...], int]] = []
+        if user_id is not None:
+            checks.append(
+                ("user", self._user_request_times.get(user_id, ()), self.user_rate_limit)
+            )
+        if channel_id is not None:
+            checks.append(
+                (
+                    "channel",
+                    self._channel_request_times.get(channel_id, ()),
+                    self.channel_rate_limit,
+                )
+            )
+        checks.append(("global", self._global_request_times, self.global_rate_limit))
+
+        for scope, request_times, limit in checks:
+            if len(request_times) >= limit:
+                retry_after = (
+                    request_times[0] + self.rate_limit_window_seconds - now
+                )
+                raise TmdbRateLimitError(
+                    scope=scope,
+                    retry_after_seconds=retry_after,
+                )
+
+        if user_id is not None:
+            self._user_request_times.setdefault(user_id, deque()).append(now)
+        if channel_id is not None:
+            self._channel_request_times.setdefault(channel_id, deque()).append(now)
+        self._global_request_times.append(now)
+
+    def _prune_rate_history_locked(self, now: float) -> None:
+        cutoff = now - self.rate_limit_window_seconds
+        self._prune_request_times(self._global_request_times, cutoff)
+        for buckets in (self._user_request_times, self._channel_request_times):
+            for identity, request_times in list(buckets.items()):
+                self._prune_request_times(request_times, cutoff)
+                if not request_times:
+                    buckets.pop(identity, None)
+
+    @staticmethod
+    def _prune_request_times(request_times: deque[float], cutoff: float) -> None:
+        while request_times and request_times[0] <= cutoff:
+            request_times.popleft()
 
     def _tmdb_url(self, media_type: str, tmdb_id: int) -> str:
         return f"https://www.themoviedb.org/{media_type}/{tmdb_id}"

@@ -241,7 +241,13 @@ daemon はその設定を読みながらバックグラウンドで待機しま�
 - `TMDB_REGION` (default: `JP`)
 - `TMDB_LANGUAGE` (default: `ja-JP`)
 - `TMDB_CACHE_TTL_SECONDS` (default: `21600`)
+- `TMDB_CACHE_MAX_ENTRIES` (default: `256`、TTL付きLRUの最大件数)
 - `TMDB_TIMEOUT_SECONDS` (default: `20`)
+- `TMDB_MAX_CONCURRENCY` (default: `2`、同時lookup上限。同一titleは1リクエストへ集約)
+- `TMDB_RATE_LIMIT_WINDOW_SECONDS` (default: `60`)
+- `TMDB_USER_RATE_LIMIT` (default: `4`、window内のuser別cache miss上限)
+- `TMDB_CHANNEL_RATE_LIMIT` (default: `12`、window内のchannel別cache miss上限)
+- `TMDB_GLOBAL_RATE_LIMIT` (default: `30`、window内の全体cache miss上限)
 
 ## Command Env Vars
 
