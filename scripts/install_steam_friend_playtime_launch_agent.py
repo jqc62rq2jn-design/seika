@@ -10,7 +10,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from steam_playtime_tracker import (
-    DEFAULT_DAEMON_CONFIG_PATH,
     DEFAULT_OUTPUT_DIR,
     DEFAULT_TIMEZONE,
     SteamPlaytimeDaemonConfig,

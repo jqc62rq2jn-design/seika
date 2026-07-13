@@ -170,7 +170,7 @@ def resolve_shift_status_for_alarm(
             config.schedule_path,
             target_date=check_date,
         )
-    except ShiftAlarmTargetError as exc:
+    except ShiftAlarmTargetError:
         # fail-open: 判定できない日は鳴らす
         return None
 

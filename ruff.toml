@@ -1,0 +1,13 @@
+target-version = "py39"
+
+[lint]
+select = ["E4", "E7", "E9", "F"]
+
+[lint.per-file-ignores]
+# These command-line entry points add the repository root before importing app modules.
+"ops/kintai/run_local_kintai.py" = ["E402"]
+"scripts/register_aeon_login_keychain.py" = ["E402"]
+"scripts/shift_alarm_targets.py" = ["E402"]
+"scripts/stop_shift_h_alarm.py" = ["E402"]
+# Local modules are imported after the optional Playwright fallback classes are defined.
+"x_feed_scraper.py" = ["E402"]

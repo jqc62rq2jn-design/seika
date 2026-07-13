@@ -38,7 +38,7 @@ from seika_runtime_policy import (
     should_start_codex_worker,
 )
 from seika_runtime_store import SeikaRuntimeStore
-from features.common import in_target_scope, summarize_bot_behavior_metrics
+from features.common import in_target_scope
 from features.join_feature import JoinFeature
 from features.link_translation_feature import LinkTranslationFeature
 from features.starter_feature import StarterFeature

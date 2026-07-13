@@ -626,7 +626,7 @@ class JsonStateStore:
             "updated_at": _isoformat(utc_now()),
         }
         if code in known_codes:
-            removed = self.state.setdefault("retry_codes", {}).pop(code, None)
+            self.state.setdefault("retry_codes", {}).pop(code, None)
             self.dirty = True
             return
         known_codes.append(code)
