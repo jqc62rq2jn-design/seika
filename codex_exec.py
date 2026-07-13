@@ -7,12 +7,14 @@ import errno
 import fcntl
 import json
 import logging
+import os
 import shlex
 import shutil
+import stat
 import tempfile
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -20,6 +22,45 @@ from sensitive_masking import mask_sensitive_ids
 from json_state_backup import JSON_STATE_MAX_BYTES, prune_broken_backups_best_effort
 
 VALID_SANDBOX_MODES = {"read-only", "workspace-write", "danger-full-access"}
+PUBLIC_CONVERSATION_PERMISSION_PROFILE = "seika-public-talk"
+PUBLIC_CONVERSATION_PERMISSION_CONFIG = (
+    'permissions.seika-public-talk={filesystem={":minimal"="read",'
+    '":workspace_roots"={"."="deny"}},network={enabled=false}}'
+)
+PUBLIC_CONVERSATION_DISABLED_FEATURES = (
+    "apps",
+    "goals",
+    "hooks",
+    "memories",
+    "multi_agent",
+    "remote_plugin",
+    "shell_snapshot",
+    "shell_tool",
+)
+PUBLIC_CONVERSATION_ENV_ALLOWLIST = frozenset(
+    {
+        "CODEX_HOME",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LOGNAME",
+        "NODE_EXTRA_CA_CERTS",
+        "NO_COLOR",
+        "PATH",
+        "SHELL",
+        "SSL_CERT_DIR",
+        "SSL_CERT_FILE",
+        "TERM",
+        "TMPDIR",
+        "TZ",
+        "USER",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+    }
+)
 # Keep the handoff path dormant until we need it again for shorter/unstable Codex runtimes.
 TASK_HANDOFF_ENABLED = False
 TASK_HANDOFF_RATIO = 2.0 / 3.0
@@ -37,6 +78,7 @@ class CodexExecConfig:
     timeout_seconds: int
     max_reply_chars: int
     thread_state_path: str
+    public_conversation: bool = False
 
 
 @dataclass(frozen=True)
@@ -144,6 +186,106 @@ def _is_fd_exhaustion_error(exc: BaseException) -> bool:
     return False
 
 
+def _public_conversation_workspace() -> Path:
+    get_uid = getattr(os, "getuid", None)
+    uid = get_uid() if callable(get_uid) else 0
+    return Path(tempfile.gettempdir()) / f"seika-codex-public-{uid}"
+
+
+def _public_conversation_thread_state_path(path: str) -> str:
+    source = Path(path or "data/codex_exec_threads.json").expanduser()
+    if source.suffix:
+        return str(source.with_name(f"{source.stem}.public{source.suffix}"))
+    return str(source.with_name(f"{source.name}.public"))
+
+
+def isolate_public_conversation_config(config: CodexExecConfig) -> CodexExecConfig:
+    """Derive a fail-closed config that cannot share operator filesystem state."""
+    thread_state_path = (
+        config.thread_state_path
+        if config.public_conversation
+        else _public_conversation_thread_state_path(config.thread_state_path)
+    )
+    return replace(
+        config,
+        workspace=str(_public_conversation_workspace()),
+        sandbox="read-only",
+        thread_state_path=thread_state_path,
+        public_conversation=True,
+    )
+
+
+def _ensure_public_conversation_workspace(path: str) -> None:
+    """Create and verify the empty, owner-only workspace used by public chat."""
+    workspace = Path(path).expanduser()
+    workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if workspace.is_symlink():
+        raise RuntimeError("public Codex workspace must not be a symlink")
+
+    flags = os.O_RDONLY
+    flags |= getattr(os, "O_DIRECTORY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(workspace, flags)
+    try:
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISDIR(metadata.st_mode):
+            raise RuntimeError("public Codex workspace must be a directory")
+        get_euid = getattr(os, "geteuid", None)
+        if callable(get_euid) and metadata.st_uid != get_euid():
+            raise RuntimeError("public Codex workspace must be owned by the service user")
+        if hasattr(os, "fchmod"):
+            os.fchmod(descriptor, 0o700)
+    finally:
+        os.close(descriptor)
+
+    if any(workspace.iterdir()):
+        raise RuntimeError("public Codex workspace must remain empty")
+
+
+def _public_conversation_process_environment() -> dict[str, str]:
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if key in PUBLIC_CONVERSATION_ENV_ALLOWLIST and value
+    }
+    environment.setdefault("HOME", str(Path.home()))
+    environment.setdefault("PATH", os.defpath)
+    environment["CODEX_NON_INTERACTIVE"] = "1"
+    return environment
+
+
+def _codex_process_environment(config: CodexExecConfig) -> dict[str, str] | None:
+    if not config.public_conversation:
+        return None
+    return _public_conversation_process_environment()
+
+
+def _extend_public_conversation_options(command: list[str]) -> None:
+    command.extend(["--strict-config", "--ignore-user-config", "--ignore-rules"])
+    for feature in PUBLIC_CONVERSATION_DISABLED_FEATURES:
+        command.extend(["--disable", feature])
+    command.extend(
+        [
+            "--config",
+            f'default_permissions="{PUBLIC_CONVERSATION_PERMISSION_PROFILE}"',
+            "--config",
+            PUBLIC_CONVERSATION_PERMISSION_CONFIG,
+            "--config",
+            'web_search="disabled"',
+            "--config",
+            'approval_policy="never"',
+            "--config",
+            'shell_environment_policy.inherit="none"',
+            "--config",
+            "allow_login_shell=false",
+            "--config",
+            "mcp_servers={}",
+            "--config",
+            "plugins={}",
+        ]
+    )
+
+
 def _build_exec_command(
     prompt: str,
     config: CodexExecConfig,
@@ -155,11 +297,12 @@ def _build_exec_command(
         "exec",
         "--cd",
         config.workspace,
-        "--sandbox",
-        config.sandbox,
-        "--skip-git-repo-check",
-        "--json",
     ]
+    if config.public_conversation:
+        _extend_public_conversation_options(command)
+    else:
+        command.extend(["--sandbox", config.sandbox])
+    command.extend(["--skip-git-repo-check", "--json"])
     if config.model:
         command.extend(["--model", config.model])
     for image_path in image_paths:
@@ -183,12 +326,13 @@ def _build_resume_command(
         "exec",
         "--cd",
         config.workspace,
-        "--sandbox",
-        config.sandbox,
-        "resume",
-        "--json",
-        "--skip-git-repo-check",
     ]
+    if not config.public_conversation:
+        command.extend(["--sandbox", config.sandbox])
+    command.append("resume")
+    if config.public_conversation:
+        _extend_public_conversation_options(command)
+    command.extend(["--json", "--skip-git-repo-check"])
     if config.model:
         command.extend(["--model", config.model])
     for image_path in image_paths:
@@ -500,7 +644,11 @@ def _parse_json_event_line(line: str) -> tuple[str, str, list[str], int, int | N
 
 
 def _normalize_exec_config(config: CodexExecConfig) -> tuple[CodexExecConfig, int, int]:
-    sandbox = config.sandbox if config.sandbox in VALID_SANDBOX_MODES else "read-only"
+    sandbox = (
+        "read-only"
+        if config.public_conversation
+        else config.sandbox if config.sandbox in VALID_SANDBOX_MODES else "read-only"
+    )
     safe_timeout = max(1, config.timeout_seconds)
     if TASK_HANDOFF_ENABLED:
         first_phase_timeout = max(1, int(safe_timeout * TASK_HANDOFF_RATIO))
@@ -516,6 +664,7 @@ def _normalize_exec_config(config: CodexExecConfig) -> tuple[CodexExecConfig, in
         timeout_seconds=safe_timeout,
         max_reply_chars=max(100, min(1900, config.max_reply_chars)),
         thread_state_path=str(thread_state_path),
+        public_conversation=config.public_conversation,
     )
     return normalized_config, first_phase_timeout, second_phase_timeout
 
@@ -545,6 +694,7 @@ async def _run_codex_phase(
     *,
     command: list[str],
     prompt: str,
+    config: CodexExecConfig,
     stderr_path: Path,
     timeout_seconds: int,
     on_agent_message: Callable[[str], Awaitable[None]] | None,
@@ -553,6 +703,7 @@ async def _run_codex_phase(
     return await _run_command(
         command,
         stdin_text=prompt,
+        process_env=_codex_process_environment(config),
         stderr_path=stderr_path,
         timeout_seconds=timeout_seconds,
         on_agent_message=on_agent_message,
@@ -602,6 +753,7 @@ async def _retry_resume_as_exec_if_needed(
             else _build_exec_command(prompt, config)
         ),
         prompt=prompt,
+        config=config,
         stderr_path=stderr_path,
         timeout_seconds=first_phase_timeout,
         on_agent_message=on_agent_message,
@@ -681,6 +833,7 @@ async def _run_task_handoff_if_needed(
             )
         ),
         prompt=handoff_prompt,
+        config=config,
         stderr_path=stderr_path,
         timeout_seconds=second_phase_timeout,
         on_agent_message=on_agent_message,
@@ -709,6 +862,7 @@ async def _run_command(
     command: list[str],
     *,
     stdin_text: str,
+    process_env: dict[str, str] | None = None,
     stderr_path: Path,
     timeout_seconds: int,
     on_process_started: Callable[[int], None] | None = None,
@@ -724,6 +878,7 @@ async def _run_command(
         try:
             process = await _start_codex_process(
                 command=command,
+                process_env=process_env,
                 stderr_file=stderr_file,
                 on_process_started=on_process_started,
                 logger=active_logger,
@@ -762,6 +917,7 @@ async def _run_command(
 async def _start_codex_process(
     *,
     command: list[str],
+    process_env: dict[str, str] | None,
     stderr_file,
     on_process_started: Callable[[int], None] | None,
     logger: logging.Logger,
@@ -771,6 +927,7 @@ async def _start_codex_process(
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=stderr_file,
+        env=process_env,
     )
     if on_process_started is not None and process.pid is not None:
         try:
@@ -919,6 +1076,8 @@ async def run_codex_exec(
     normalized_config, first_phase_timeout, second_phase_timeout = _normalize_exec_config(config)
     safe_timeout = normalized_config.timeout_seconds
     thread_state_path = Path(normalized_config.thread_state_path).expanduser()
+    if normalized_config.public_conversation:
+        _ensure_public_conversation_workspace(normalized_config.workspace)
 
     with _temporary_directory(prefix=f"seika-codex-{run_id}-") as tmp_dir:
         tmp_path = Path(tmp_dir)
@@ -936,8 +1095,16 @@ async def run_codex_exec(
         active_logger.info(
             "[codex] start run_id=%s workspace=%s sandbox=%s mode=%s thread_key=%s",
             run_id,
-            normalized_config.workspace,
-            normalized_config.sandbox,
+            (
+                "[isolated-public-workspace]"
+                if normalized_config.public_conversation
+                else normalized_config.workspace
+            ),
+            (
+                f"permission-profile:{PUBLIC_CONVERSATION_PERMISSION_PROFILE}"
+                if normalized_config.public_conversation
+                else normalized_config.sandbox
+            ),
             "resume" if is_resume else "exec",
             safe_thread_key,
         )
@@ -954,6 +1121,7 @@ async def run_codex_exec(
             ) = await _run_codex_phase(
                 command=command,
                 prompt=prompt,
+                config=normalized_config,
                 stderr_path=stderr_path,
                 timeout_seconds=first_phase_timeout,
                 on_agent_message=on_agent_message,

@@ -286,6 +286,22 @@ daemon はその設定を読みながらバックグラウンドで待機しま�
   - `false` のときは、メンションや返信も通常メッセージとして `join` 側の自然参加判定に流れます。
 - `SEIKA_CODEX_EXEC_PUBLIC` (`true`/`false`, default: `true`)
 - `SEIKA_CODEX_EXEC_THREAD_STATE_PATH` (default: `data/codex_exec_threads.json`)
+
+`/seika codex` など operator 専用実行と、`join` / `starter` / 通常の直接返信で使う
+public conversation は別の信頼境界です。public conversation 側は自動的に次の制約で起動し、
+`SEIKA_CODEX_EXEC_WORKSPACE` / `SEIKA_CODEX_EXEC_SANDBOX` を継承しません。
+
+- owner のみアクセスできる空の一時 workspace と、operator とは別の thread state を使用
+- filesystem permission profile で workspace 読み取りを deny
+- shell / apps / hooks / plugin / MCP / web search / sub-agent を無効化
+- subprocess 環境変数を `HOME` / `CODEX_HOME` / `PATH` / locale / CA 設定などの allowlist に限定
+- file/secret 持ち出し要求を入力側で拒否し、生成結果を Discord 送信前に再マスク
+
+この境界は Codex CLI の permission profile を使うため、Codex CLI 0.138.0 以降が必要です。
+未対応 CLI では `--strict-config` により public conversation が fail closed します。
+環境変数だけの API key 認証は public subprocess へ引き継がれないため、ホストでは
+`codex login` の credential store を使用してください。
+
 - `SEIKA_YEAR_PROGRESS_ENABLED` (`true`/`false`, default: `true`)
 - `SEIKA_YEAR_PROGRESS_CHANNEL_ID`（任意。未指定時は `JOIN_TARGET_CHANNEL_ID(S)` を利用）
 - `SEIKA_YEAR_PROGRESS_CHANNEL_IDS`（任意。カンマ区切り）

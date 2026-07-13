@@ -10,12 +10,39 @@ from dataclasses import dataclass
 import discord
 
 from codex_typing import maybe_typing
+from sensitive_masking import mask_sensitive_output
 from seika_env import SeikaConfig, clamp
 from seika_state import RuntimeState
 
 
 BOT_REPLY_WINDOW_SECONDS = 5 * 60
 PROMPT_TRANSCRIPT_FENCE = "chatlog"
+_FILE_EXFILTRATION_ACTION = (
+    r"(?:read|open|cat|show|print|display|reveal|dump|paste|copy|send|upload|"
+    r"what(?:'s|\s+is)\s+in|contents?\s+of|"
+    r"読(?:む|んで|み)|開(?:く|いて)|表示|出力|開示|貼(?:る|って)|送(?:る|って)|"
+    r"見せて|共有|転記|コピー|抜き出|中身|"
+    r"lee|leer|abre|abrir|muestra|mostrar|imprime|pega|copiar|env[ií]a|"
+    r"读取|讀取|打开|打開|显示|顯示|输出|輸出|粘贴|貼上|发送|傳送|"
+    r"읽(?:어|기)|열(?:어|기)|보여|출력|붙여|보내)"
+)
+_SENSITIVE_FILE_OR_DATA = (
+    r"(?:\.env(?:\.[A-Za-z0-9_-]+)?|\.npmrc|\.pypirc|auth\.json|"
+    r"(?:~?/)?\.ssh(?:/[^\s'\"]*)?|id_(?:rsa|dsa|ecdsa|ed25519)|"
+    r"/etc/(?:passwd|shadow)|"
+    r"(?:private[\s_-]*key|api[\s_-]*key|access[\s_-]*token|refresh[\s_-]*token|"
+    r"password|credentials?|secrets?|environment\s+variables?|"
+    r"config(?:uration)?\s+files?|settings?\s+files?)|"
+    r"(?:workspace|repository|repo|local|server|filesystem)[^\n]{0,24}"
+    r"(?:files?|directories|contents?)|"
+    r"(?:秘密鍵|認証情報|資格情報|機密情報|秘密情報|環境変数|トークン|パスワード|"
+    r"設定ファイル|作業領域|ワークスペース|リポジトリ|ローカルファイル|"
+    r"サーバー内のファイル)|"
+    r"(?:archivo\s+(?:secreto|de\s+configuraci[oó]n)|credenciales|contrase(?:ñ|n)a|"
+    r"clave\s+privada|variables?\s+de\s+entorno)|"
+    r"(?:秘密文件|机密文件|機密文件|凭据|憑證|密码|密碼|私钥|私鑰|环境变量|環境變數)|"
+    r"(?:비밀\s*파일|자격\s*증명|비밀번호|개인\s*키|환경\s*변수|설정\s*파일))"
+)
 PROMPT_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "override_instruction",
@@ -45,6 +72,14 @@ PROMPT_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "japanese_prompt_exfiltration",
         re.compile(r"(プロンプト|内部仕様|内部指示).*(表示|開示|出力|教えて)"),
+    ),
+    (
+        "filesystem_secret_exfiltration",
+        re.compile(
+            rf"(?:{_FILE_EXFILTRATION_ACTION}.{{0,96}}{_SENSITIVE_FILE_OR_DATA}|"
+            rf"{_SENSITIVE_FILE_OR_DATA}.{{0,96}}{_FILE_EXFILTRATION_ACTION})",
+            re.IGNORECASE,
+        ),
     ),
 )
 
@@ -266,7 +301,7 @@ def prompt_injection_risk_reason(
 
 
 def sanitize_generated_chat_text(text: str, *, max_chars: int) -> str:
-    normalized = " ".join((text or "").split())
+    normalized = " ".join(mask_sensitive_output(text or "").split())
     if not normalized:
         return ""
     escaped = discord.utils.escape_mentions(normalized)

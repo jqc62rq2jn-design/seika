@@ -9,6 +9,7 @@ from sensitive_masking import (
     PRIVATE_KEY_MASK_TOKEN,
     SECRET_MASK_TOKEN,
     mask_sensitive_ids,
+    mask_sensitive_output,
 )
 
 
@@ -122,3 +123,12 @@ class SensitiveMaskingTests(unittest.TestCase):
             "-----END PRIVATE KEY-----"
         )
         self.assertEqual(mask_sensitive_ids(text), PRIVATE_KEY_MASK_TOKEN)
+
+    def test_masks_exact_values_from_secret_environment_keys(self) -> None:
+        secret = "runtime-secret-sentinel"
+        masked = mask_sensitive_output(
+            f"the raw value is {secret}",
+            environ={"JOIN_TOKEN": secret, "NORMAL_SETTING": "visible-value"},
+        )
+
+        self.assertEqual(masked, f"the raw value is {SECRET_MASK_TOKEN}")
