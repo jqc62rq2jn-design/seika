@@ -286,6 +286,8 @@ daemon はその設定を読みながらバックグラウンドで待機しま�
 - `SEIKA_YEAR_PROGRESS_CHECK_INTERVAL_SECONDS` (default: `3600`, min: `60`, ローカル時刻境界に揃えて判定)
 - `SEIKA_YEAR_PROGRESS_TIMEZONE` (default: `Asia/Tokyo`)
 - `SEIKA_YEAR_PROGRESS_STATE_PATH` (default: `data/year_progress_state.json`)
+  - milestone通知は year / percent / channel から決めた Discord nonce で重複を抑止します。
+  - stateはatomic replaceし、保存失敗時はdirty stateを保持して次回checkで再保存します。
 - `APPLE_MUSIC_PRESENCE_ENABLED` (`true`/`false`, default: `false`)
   - macOS の `Music.app` ライブラリからランダム曲を選び、曲長ぶん listening presence を表示します。
   - `/usr/bin/osascript` で metadata だけを読みます。実音声の再生制御はしません。
