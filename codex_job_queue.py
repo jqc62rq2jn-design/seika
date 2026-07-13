@@ -19,6 +19,7 @@ class CodexJob:
     thread_key: str
     output_mode: str
     attempts: int
+    lease_token: str
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,7 @@ class CodexJobQueue:
                     updated_at REAL NOT NULL,
                     final_report_sent_at REAL,
                     worker_id TEXT,
+                    lease_token TEXT,
                     last_error TEXT
                 )
                 """
@@ -105,6 +107,8 @@ class CodexJobQueue:
                 conn.execute(
                     "ALTER TABLE codex_jobs ADD COLUMN output_mode TEXT NOT NULL DEFAULT 'stream'"
                 )
+            if "lease_token" not in columns:
+                conn.execute("ALTER TABLE codex_jobs ADD COLUMN lease_token TEXT")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_codex_jobs_status_created "
                 "ON codex_jobs(status, created_at)"
@@ -174,8 +178,8 @@ class CodexJobQueue:
                     INSERT INTO codex_jobs (
                         job_id, source, user_id, channel_id, prompt, thread_key,
                         output_mode, status, attempts, created_at, updated_at,
-                        final_report_sent_at, worker_id, last_error
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, NULL, NULL, NULL)
+                        final_report_sent_at, worker_id, lease_token, last_error
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, NULL, NULL, NULL, NULL)
                     """,
                     (
                         job_id,
@@ -221,6 +225,7 @@ class CodexJobQueue:
                     SET status = 'queued',
                         updated_at = ?,
                         worker_id = NULL,
+                        lease_token = NULL,
                         last_error = ?
                     WHERE status = 'running'
                       AND final_report_sent_at IS NULL
@@ -257,18 +262,24 @@ class CodexJobQueue:
                     return None
 
                 attempts = int(row["attempts"]) + 1
-                conn.execute(
+                lease_token = uuid.uuid4().hex
+                claimed = conn.execute(
                     """
                     UPDATE codex_jobs
                     SET status = 'running',
                         attempts = ?,
                         updated_at = ?,
                         worker_id = ?,
+                        lease_token = ?,
                         last_error = NULL
                     WHERE job_id = ?
+                      AND status = 'queued'
+                      AND worker_id IS NULL
                     """,
-                    (attempts, now, worker_id, row["job_id"]),
-                )
+                    (attempts, now, worker_id, lease_token, row["job_id"]),
+                ).rowcount
+                if claimed != 1:
+                    raise RuntimeError("codex job claim lost before update")
                 conn.execute("COMMIT")
                 return CodexJob(
                     job_id=str(row["job_id"]),
@@ -279,69 +290,115 @@ class CodexJobQueue:
                     thread_key=str(row["thread_key"]),
                     output_mode=str(row["output_mode"] or "stream"),
                     attempts=attempts,
+                    lease_token=lease_token,
                 )
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
 
-    def touch_running(self, *, job_id: str, worker_id: str) -> None:
+    def touch_running(self, *, job_id: str, worker_id: str, lease_token: str) -> bool:
         with self._connection() as conn:
-            conn.execute(
+            updated = conn.execute(
                 """
                 UPDATE codex_jobs
                 SET updated_at = ?
                 WHERE job_id = ?
                   AND status = 'running'
                   AND worker_id = ?
+                  AND lease_token = ?
                 """,
-                (time.time(), job_id, worker_id),
-            )
+                (time.time(), job_id, worker_id, lease_token),
+            ).rowcount
+        return updated == 1
 
-    def complete(self, *, job_id: str, worker_id: str) -> None:
+    def is_lease_owner(self, *, job_id: str, worker_id: str, lease_token: str) -> bool:
         with self._connection() as conn:
-            conn.execute(
-                "DELETE FROM codex_jobs WHERE job_id = ? AND worker_id = ?",
-                (job_id, worker_id),
-            )
+            row = conn.execute(
+                """
+                SELECT 1
+                FROM codex_jobs
+                WHERE job_id = ?
+                  AND status = 'running'
+                  AND worker_id = ?
+                  AND lease_token = ?
+                """,
+                (job_id, worker_id, lease_token),
+            ).fetchone()
+        return row is not None
 
-    def requeue(self, *, job_id: str, worker_id: str, error_text: str) -> None:
+    def complete(self, *, job_id: str, worker_id: str, lease_token: str) -> bool:
         with self._connection() as conn:
             deleted = conn.execute(
                 """
                 DELETE FROM codex_jobs
                 WHERE job_id = ?
                   AND worker_id = ?
+                  AND lease_token = ?
+                """,
+                (job_id, worker_id, lease_token),
+            ).rowcount
+        return deleted == 1
+
+    def requeue(
+        self,
+        *,
+        job_id: str,
+        worker_id: str,
+        lease_token: str,
+        error_text: str,
+    ) -> bool:
+        with self._connection() as conn:
+            deleted = conn.execute(
+                """
+                DELETE FROM codex_jobs
+                WHERE job_id = ?
+                  AND worker_id = ?
+                  AND lease_token = ?
                   AND final_report_sent_at IS NOT NULL
                 """,
-                (job_id, worker_id),
+                (job_id, worker_id, lease_token),
             ).rowcount
             if deleted:
-                return
-            conn.execute(
+                return True
+            updated = conn.execute(
                 """
                 UPDATE codex_jobs
                 SET status = 'queued',
                     updated_at = ?,
                     worker_id = NULL,
+                    lease_token = NULL,
                     last_error = ?
                 WHERE job_id = ?
                   AND worker_id = ?
+                  AND lease_token = ?
                 """,
-                (time.time(), error_text[:500], job_id, worker_id),
-            )
+                (time.time(), error_text[:500], job_id, worker_id, lease_token),
+            ).rowcount
+        return updated == 1
 
-    def try_mark_final_report_sent(self, *, job_id: str) -> bool:
+    def try_mark_final_report_sent(
+        self,
+        *,
+        job_id: str,
+        worker_id: str,
+        lease_token: str,
+    ) -> bool:
+        now = time.time()
         with self._connection() as conn:
-            conn.execute(
+            updated = conn.execute(
                 """
                 UPDATE codex_jobs
-                SET final_report_sent_at = ?
+                SET final_report_sent_at = ?,
+                    updated_at = ?
                 WHERE job_id = ?
+                  AND status = 'running'
+                  AND worker_id = ?
+                  AND lease_token = ?
                   AND final_report_sent_at IS NULL
                 """,
-                (time.time(), job_id),
-            )
-            return conn.total_changes > 0
+                (now, now, job_id, worker_id, lease_token),
+            ).rowcount
+        return updated == 1
 
     def has_final_report_sent(self, *, job_id: str) -> bool:
         with self._connection() as conn:
