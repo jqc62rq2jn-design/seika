@@ -277,6 +277,7 @@ daemon はその設定を読みながらバックグラウンドで待機しま�
 - `SEIKA_CODEX_EXEC_ALLOW_DANGER_FULL_ACCESS` (`true`/`false`, default: `false`)
   - `SEIKA_CODEX_EXEC_SANDBOX=danger-full-access` を使う場合の二段階ガードです。
   - 未設定なら runtime では `workspace-write` へ強制ダウングレードします。
+  - VM用 `.env.oracle.example` も `workspace-write` / 許可 `false` を既定とし、危険な権限を事前許可しません。
 - `SEIKA_CODEX_EXEC_MODEL` (default: `gpt-5.4`)
 - `SEIKA_CODEX_EXEC_TIMEOUT_SECONDS` (default: `300`)
 - `SEIKA_CODEX_EXEC_MAX_PROMPT_CHARS` (default: `1200`)
@@ -626,6 +627,8 @@ security add-generic-password -a smtp_password -s seika-icloud-smtp -w
 
 - `/seika status`: 既定は `ephemeral`。`public=true` を付けた時だけチャンネル公開で表示し、その場合は ID / path / sandbox 詳細を要約します。
 - `/seika doctor`: 既定は `ephemeral`。`public=true` を付けた時だけチャンネル公開で表示し、その場合は診断詳細を要約します。
+- `/seika usage`: 既定は `ephemeral`。`public=true` を付けた時だけチャンネル公開で表示します。
+- `/seika audit`: 既定は `ephemeral`。`public=true` の公開表示では件数と結果集計だけを返し、利用者ID・コマンド・詳細を出しません。
 - 破損JSONの `.broken.*` 証跡はstate pathごとに最新5件・10 MiB、
   同一ディレクトリ配下全体で100件・30日・50 MiBまで保持します。
   新しく退避した1件は当該pruneで保護され、

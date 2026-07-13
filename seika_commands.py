@@ -90,6 +90,27 @@ def _public_doctor_detail(name: str, detail: str) -> str:
     return detail
 
 
+def _public_audit_lines(entries: list[Any]) -> list[str]:
+    result_counts = {"ok": 0, "error": 0, "other": 0}
+    for entry in entries:
+        result = str(getattr(entry, "result", "")).strip().lower()
+        if result == "ok":
+            result_counts["ok"] += 1
+        elif result == "error":
+            result_counts["error"] += 1
+        else:
+            result_counts["other"] += 1
+    return [
+        f"audit_summary: entries={len(entries)}",
+        (
+            "results: "
+            f"ok={result_counts['ok']} "
+            f"error={result_counts['error']} "
+            f"other={result_counts['other']}"
+        ),
+    ]
+
+
 @dataclass(frozen=True)
 class SeikaCommandDeps:
     logger: Any
@@ -202,13 +223,21 @@ class SeikaCommandHandlers:
             await self.status(interaction, verbose=verbose, public=public)
 
         @seika_group.command(name="usage", description="token使用量の推移を表示")
-        async def seika_usage(interaction: discord.Interaction) -> None:
-            await self.usage(interaction)
+        @app_commands.describe(public="チャンネル公開で表示する")
+        async def seika_usage(
+            interaction: discord.Interaction,
+            public: bool = False,
+        ) -> None:
+            await self.usage(interaction, public=public)
 
         @seika_group.command(name="audit", description="運用コマンドの監査ログを表示")
-        @app_commands.describe(limit="表示件数（1-20）")
-        async def seika_audit(interaction: discord.Interaction, limit: int = 10) -> None:
-            await self.audit(interaction, limit=limit)
+        @app_commands.describe(limit="表示件数（1-20）", public="チャンネル公開で要約表示する")
+        async def seika_audit(
+            interaction: discord.Interaction,
+            limit: int = 10,
+            public: bool = False,
+        ) -> None:
+            await self.audit(interaction, limit=limit, public=public)
 
         @policy_group.command(name="show", description="チャンネルポリシーを表示")
         @app_commands.describe(channel_id="対象チャンネルID（省略時は現在のチャンネル）")
@@ -460,7 +489,7 @@ class SeikaCommandHandlers:
             ephemeral=not public,
         )
 
-    async def usage(self, interaction: discord.Interaction) -> None:
+    async def usage(self, interaction: discord.Interaction, *, public: bool = False) -> None:
         if not await self.deps.ensure_operator(interaction):
             return
 
@@ -488,34 +517,48 @@ class SeikaCommandHandlers:
             result="ok",
             detail=(
                 f"avg7={summary_7d.average_tokens_per_day:.1f} "
-                f"avg30={summary_30d.average_tokens_per_day:.1f}"
+                f"avg30={summary_30d.average_tokens_per_day:.1f} public={public}"
             ),
         )
-        await interaction.response.send_message("\n".join(lines), ephemeral=False)
+        await interaction.response.send_message("\n".join(lines), ephemeral=not public)
 
-    async def audit(self, interaction: discord.Interaction, *, limit: int = 10) -> None:
+    async def audit(
+        self,
+        interaction: discord.Interaction,
+        *,
+        limit: int = 10,
+        public: bool = False,
+    ) -> None:
         if not await self.deps.ensure_operator(interaction):
             return
 
         safe_limit = max(1, min(20, limit))
         entries = self.deps.runtime_store.recent_audit_entries(safe_limit)
-        if not entries:
-            await interaction.response.send_message("audit log はまだありません。", ephemeral=False)
-            return
-        lines = [
-            (
-                f"audit: ts={entry.timestamp} user={entry.user_id} "
-                f"command={entry.command} result={entry.result} detail={entry.detail or '-'}"
-            )
-            for entry in entries
-        ]
         self.deps.record_audit(
             user_id=interaction.user.id,
             command="/seika audit",
             result="ok",
-            detail=f"limit={safe_limit}",
+            detail=f"limit={safe_limit} entries={len(entries)} public={public}",
         )
-        await interaction.response.send_message("\n".join(lines), ephemeral=False)
+        if not entries:
+            await interaction.response.send_message(
+                "audit log はまだありません。",
+                ephemeral=not public,
+            )
+            return
+        if public:
+            lines = _public_audit_lines(entries)
+        else:
+            lines = [
+                (
+                    f"audit: ts={entry.timestamp} user={entry.user_id} "
+                    f"command={mask_sensitive_ids(entry.command)} "
+                    f"result={mask_sensitive_ids(entry.result)} "
+                    f"detail={mask_sensitive_ids(entry.detail) or '-'}"
+                )
+                for entry in entries
+            ]
+        await interaction.response.send_message("\n".join(lines), ephemeral=not public)
 
     async def policy_show(
         self,

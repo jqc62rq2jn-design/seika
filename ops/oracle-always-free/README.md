@@ -81,6 +81,10 @@ cd /home/ubuntu/seika
 nano /home/ubuntu/seika/.env
 ```
 
+`.env.oracle.example` の Codex sandbox は `workspace-write`、
+`SEIKA_CODEX_EXEC_ALLOW_DANGER_FULL_ACCESS=false` が既定です。
+`danger-full-access` はホスト全体へ変更できるため、通常運用では有効化しないでください。
+
 5. `codex` を ChatGPT ログイン認証で有効化（`/seika codex` 用）
 
 ```bash
