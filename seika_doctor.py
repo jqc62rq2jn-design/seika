@@ -18,6 +18,7 @@ from json_state_backup import (
     BROKEN_BACKUP_MAX_TOTAL_COUNT,
     collect_broken_backup_usage,
 )
+from safe_xml import get_remote_xml_runtime_status
 from seika_env import first_env
 from seika_status import detect_feed_lock_state
 
@@ -84,6 +85,19 @@ def generate_doctor_checks(
     run_command: Callable[[list[str], int], tuple[int, str, str]] = _run_command,
 ) -> list[DoctorCheck]:
     checks: list[DoctorCheck] = []
+
+    xml_status = get_remote_xml_runtime_status()
+    checks.append(
+        DoctorCheck(
+            "OK" if xml_status.safe else "ERROR",
+            "xml.remote_parser",
+            (
+                f"parser={xml_status.parser_name} version={xml_status.parser_version} "
+                f"expat={xml_status.expat_version} protection={'active' if xml_status.safe else 'failed'} "
+                f"detail={xml_status.detail}"
+            ),
+        )
+    )
 
     backup_roots = {
         Path(str(getattr(config, attribute))).parent

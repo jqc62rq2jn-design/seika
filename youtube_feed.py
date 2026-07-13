@@ -29,6 +29,7 @@ from feed_delivery import (
 )
 from http_response_limits import read_limited_response
 from json_state_backup import load_versioned_json_dict_with_backup
+from safe_xml import ensure_remote_xml_parser_safe, parse_remote_xml
 from state_schema import (
     FEED_STATE_SCHEMA_VERSION,
     migrate_target_feed_state,
@@ -382,7 +383,7 @@ def parse_feed_videos(xml_text: str, *, channel_id: str, limit: int) -> list[You
     if not xml_text.strip():
         return []
 
-    root = ET.fromstring(xml_text)
+    root = parse_remote_xml(xml_text)
     ns = {
         "atom": "http://www.w3.org/2005/Atom",
         "yt": "http://www.youtube.com/xml/schemas/2015",
@@ -629,6 +630,7 @@ class YouTubeFeedMonitor:
     async def start_once(self) -> None:
         if self.started:
             return
+        ensure_remote_xml_parser_safe()
         self.started = True
         self.loop_task = asyncio.create_task(self._run_loop(), name="youtube-feed-monitor")
 

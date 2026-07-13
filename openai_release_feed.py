@@ -28,6 +28,7 @@ from feed_delivery import (
 )
 from http_response_limits import ResponseTooLargeError, read_limited_response
 from json_state_backup import load_versioned_json_dict_with_backup
+from safe_xml import ensure_remote_xml_parser_safe, parse_remote_xml
 from state_schema import (
     FEED_STATE_SCHEMA_VERSION,
     migrate_single_feed_state,
@@ -226,7 +227,7 @@ def parse_sitemap_entries(xml_text: str, *, limit: int) -> list[OpenAIReleaseEnt
     if not xml_text.strip():
         return []
 
-    root = ET.fromstring(xml_text)
+    root = parse_remote_xml(xml_text)
     ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
     url_nodes = root.findall("sm:url", ns)
     if not url_nodes:
@@ -426,6 +427,7 @@ class OpenAIReleaseFeedMonitor:
     async def start_once(self) -> None:
         if self.started:
             return
+        ensure_remote_xml_parser_safe()
         self.started = True
         self.loop_task = asyncio.create_task(
             self._run_loop(),
