@@ -40,6 +40,16 @@ except ModuleNotFoundError as exc:
         "discord.py が見つかりません。`pip install discord.py` を実行してください。"
     ) from exc
 
+from discord_output import (
+    DISCORD_MESSAGE_MAX_UNITS,
+    FEED_CATEGORY_MAX_UNITS,
+    FEED_TITLE_MAX_UNITS,
+    FEED_URL_MAX_UNITS,
+    clamp_external_component,
+    send_discord_text,
+    truncate_discord_text,
+)
+
 try:
     from dotenv import load_dotenv
 except ModuleNotFoundError as exc:
@@ -49,7 +59,6 @@ except ModuleNotFoundError as exc:
 
 
 COVER_DEFAULT_FEED_URL = "https://cover-corp.com/news"
-DISCORD_MESSAGE_MAX_LENGTH = 2000
 HTML_TAG_RE = re.compile(r"<[^>]+>")
 NEXT_DATA_RE = re.compile(
     r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>',
@@ -115,17 +124,6 @@ def clean_text(value: str) -> str:
 def strip_html(value: str) -> str:
     text = HTML_TAG_RE.sub(" ", value or "")
     return clean_text(unescape(text))
-
-
-def truncate_text(value: str, max_length: int) -> str:
-    text = clean_text(value)
-    if max_length <= 0:
-        return ""
-    if len(text) <= max_length:
-        return text
-    if max_length == 1:
-        return "…"
-    return text[: max_length - 1].rstrip() + "…"
 
 
 @dataclass
@@ -610,23 +608,22 @@ class CoverFeedMonitor:
             feed_name="cover_feed",
             item_key=article.article_id,
         )
-        sent_message = await channel.send(message, nonce=nonce)
+        sent_message = await send_discord_text(channel.send, message, nonce=nonce)
         return delivered_feed_receipt(nonce=nonce, message=sent_message)
 
     def _build_notify_message(self, article: CoverArticle) -> str:
         header = "COVER News"
-        category = clean_text(article.category)
+        category = clamp_external_component(article.category, FEED_CATEGORY_MAX_UNITS)
         if category:
             header = f"{header}: {category}"
 
-        url = article.url.strip()
-        title = clean_text(article.title)
-        if not title:
-            return f"{header}\n{url}"
-
-        allowed_title = DISCORD_MESSAGE_MAX_LENGTH - len(f"{header}\n\n{url}")
-        title_line = truncate_text(title, allowed_title)
-        return f"{header}\n{title_line}\n{url}"
+        url = clamp_external_component(article.url, FEED_URL_MAX_UNITS)
+        title = clamp_external_component(article.title, FEED_TITLE_MAX_UNITS)
+        lines = [header]
+        if title:
+            lines.append(title)
+        lines.append(url)
+        return truncate_discord_text("\n".join(lines), DISCORD_MESSAGE_MAX_UNITS)
 
     async def _sleep_until_next_tick(self) -> None:
         interval = self.config.interval_seconds

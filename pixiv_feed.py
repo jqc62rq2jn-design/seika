@@ -39,6 +39,16 @@ except ModuleNotFoundError as exc:
         "discord.py が見つかりません。`pip install discord.py` を実行してください。"
     ) from exc
 
+from discord_output import (
+    DISCORD_MESSAGE_MAX_UNITS,
+    FEED_AUTHOR_MAX_UNITS,
+    FEED_TITLE_MAX_UNITS,
+    FEED_URL_MAX_UNITS,
+    clamp_external_component,
+    send_discord_text,
+    truncate_discord_text,
+)
+
 try:
     from dotenv import load_dotenv
 except ModuleNotFoundError as exc:
@@ -47,7 +57,6 @@ except ModuleNotFoundError as exc:
     ) from exc
 
 
-DISCORD_MESSAGE_MAX_LENGTH = 2000
 PIXIV_BASE_URL = "https://www.pixiv.net"
 FALLBACK_PUBLISHED_AT = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
@@ -600,28 +609,22 @@ class PixivFeedMonitor:
             feed_name="pixiv_feed",
             item_key=work.illust_id,
         )
-        sent_message = await channel.send(message, nonce=nonce)
+        sent_message = await send_discord_text(channel.send, message, nonce=nonce)
         return delivered_feed_receipt(nonce=nonce, message=sent_message)
 
     def _build_notify_message(self, work: PixivWork) -> str:
-        name = work.user_name or work.user_id or "Pixiv"
+        name = clamp_external_component(
+            work.user_name or work.user_id or "Pixiv",
+            FEED_AUTHOR_MAX_UNITS,
+        )
         prefix = f"Pixiv: {name} 新規投稿\n"
-        title = (work.title or "").replace("\r\n", "\n").replace("\r", "\n").strip()
-        if not title:
-            return f"{prefix}{work.url}"
-
-        suffix = f"\n{work.url}"
-        allowed_title = DISCORD_MESSAGE_MAX_LENGTH - len(prefix) - len(suffix)
-        if allowed_title <= 0:
-            return f"{prefix}{work.url}"
-
-        if len(title) > allowed_title:
-            if allowed_title == 1:
-                title = "…"
-            else:
-                title = title[: allowed_title - 1].rstrip() + "…"
-
-        return f"{prefix}{title}{suffix}"
+        title = clamp_external_component(work.title, FEED_TITLE_MAX_UNITS)
+        url = clamp_external_component(work.url, FEED_URL_MAX_UNITS)
+        lines = [prefix.rstrip()]
+        if title:
+            lines.append(title)
+        lines.append(url)
+        return truncate_discord_text("\n".join(lines), DISCORD_MESSAGE_MAX_UNITS)
 
     async def _sleep_until_next_tick(self) -> None:
         interval = self.config.interval_seconds

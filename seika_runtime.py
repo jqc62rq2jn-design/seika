@@ -29,6 +29,7 @@ from kintai_automation import (
 from kintai_auto_run_service import KintaiAutoRunConfig, KintaiAutoRunService
 from codex_exec import CodexExecConfig, run_codex_exec
 from codex_progress_reporter import CodexProgressReporter
+from discord_output import discord_text_units, send_discord_text
 from seika_leader_controller import SeikaLeaderController
 from seika_leader_lock import SeikaLeaderLock
 from seika_leader_policy import normalize_instance_role, resolve_leader_eligibility
@@ -724,21 +725,37 @@ def _split_discord_message(text: str, max_chars: int) -> list[str]:
     limit = max(100, min(1900, max_chars))
     chunks: list[str] = []
     remaining = body
-    while len(remaining) > limit:
-        split_at = remaining.rfind("\n", 0, limit + 1)
-        if split_at <= 0:
-            split_at = limit
+    while remaining:
+        used_units = 0
+        hard_split_at = 0
+        newline_split_at = 0
+        for index, character in enumerate(remaining):
+            next_units = used_units + discord_text_units(character)
+            if next_units > limit:
+                break
+            used_units = next_units
+            hard_split_at = index + 1
+            if character == "\n":
+                newline_split_at = index + 1
+
+        if hard_split_at == len(remaining):
+            chunks.append(remaining)
+            break
+
+        split_at = newline_split_at or hard_split_at
         chunks.append(remaining[:split_at].rstrip())
         remaining = remaining[split_at:].lstrip()
-    if remaining:
-        chunks.append(remaining)
     return chunks
 
 
 async def _send_tagged_chunks_to_channel(channel: discord.abc.Messageable, tag: str, text: str) -> None:
     chunks = _split_discord_message(mask_sensitive_ids(text), config.codex_exec_max_reply_chars)
     for chunk in chunks:
-        await channel.send(f"{tag} {chunk}")
+        await _send_codex_channel_text(channel, f"{tag} {chunk}")
+
+
+async def _send_codex_channel_text(channel: discord.abc.Messageable, text: str) -> None:
+    await send_discord_text(channel.send, mask_sensitive_ids(text))
 
 
 async def _resolve_codex_job_channel(channel_id: int) -> discord.abc.Messageable:
@@ -788,7 +805,8 @@ async def _fail_captured_codex_job(job: CodexJob, *, error_text: str) -> bool:
         if not await asyncio.to_thread(codex_job_queue.has_final_report_sent, job_id=job.job_id):
             channel = await _resolve_codex_job_channel(job.channel_id)
             await _require_codex_job_lease(job)
-            await channel.send(
+            await _send_codex_channel_text(
+                channel,
                 "[最終報告] codexジョブの実行に複数回失敗したため、自動再試行を停止しました。"
             )
             await _mark_codex_final_report_sent(job)
@@ -889,7 +907,10 @@ async def _process_captured_codex_job(job: CodexJob, *, lease_lost: asyncio.Even
                     return
                 await progress_reporter.flush_pending_progress()
                 await _require_codex_job_lease(job)
-                await channel.send("[最終報告] codexジョブを強制終了しました。")
+                await _send_codex_channel_text(
+                    channel,
+                    "[最終報告] codexジョブを強制終了しました。",
+                )
                 await _mark_codex_final_report_sent(job)
                 await _mark_codex_worker_finished(job.job_id)
                 return
@@ -914,12 +935,18 @@ async def _process_captured_codex_job(job: CodexJob, *, lease_lost: asyncio.Even
     await progress_reporter.flush_pending_progress()
     if result.timed_out:
         await _require_codex_job_lease(job)
-        await channel.send(f"[最終報告] codexジョブがタイムアウトしました。run_id={result.run_id}")
+        await _send_codex_channel_text(
+            channel,
+            f"[最終報告] codexジョブがタイムアウトしました。run_id={result.run_id}",
+        )
         await _mark_codex_final_report_sent(job)
         await _mark_codex_worker_finished(job.job_id)
         return
     await _require_codex_job_lease(job)
-    await channel.send(f"[最終報告] codexジョブが失敗しました。run_id={result.run_id}")
+    await _send_codex_channel_text(
+        channel,
+        f"[最終報告] codexジョブが失敗しました。run_id={result.run_id}",
+    )
     await _mark_codex_final_report_sent(job)
     await _mark_codex_worker_finished(job.job_id)
 

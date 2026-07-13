@@ -42,6 +42,16 @@ except ModuleNotFoundError as exc:
         "discord.py が見つかりません。`pip install discord.py` を実行してください。"
     ) from exc
 
+from discord_output import (
+    DISCORD_MESSAGE_MAX_UNITS,
+    FEED_AUTHOR_MAX_UNITS,
+    FEED_TITLE_MAX_UNITS,
+    FEED_URL_MAX_UNITS,
+    clamp_external_component,
+    send_discord_text,
+    truncate_discord_text,
+)
+
 try:
     from dotenv import load_dotenv
 except ModuleNotFoundError as exc:
@@ -50,7 +60,6 @@ except ModuleNotFoundError as exc:
     ) from exc
 
 
-DISCORD_MESSAGE_MAX_LENGTH = 2000
 YOUTUBE_RSS_BASE_URL = "https://www.youtube.com/feeds/videos.xml?channel_id="
 CHANNEL_ID_RE = re.compile(r"^UC[\w-]{22}$")
 CANONICAL_CHANNEL_RE = re.compile(r"https?://www\.youtube\.com/channel/(UC[\w-]{22})")
@@ -972,27 +981,22 @@ class YouTubeFeedMonitor:
             feed_name="youtube_feed",
             item_key=video.video_id,
         )
-        sent_message = await channel.send(message, nonce=nonce)
+        sent_message = await send_discord_text(channel.send, message, nonce=nonce)
         return delivered_feed_receipt(nonce=nonce, message=sent_message)
 
     def _build_notify_message(self, video: YouTubeVideo) -> str:
-        channel_name = video.channel_title or video.channel_id or "YouTube"
+        channel_name = clamp_external_component(
+            video.channel_title or video.channel_id or "YouTube",
+            FEED_AUTHOR_MAX_UNITS,
+        )
         prefix = f"YouTube: {channel_name} 新しい動画\n"
-        title = (video.title or "").replace("\r\n", "\n").replace("\r", "\n").strip()
-        if not title:
-            return f"{prefix}{video.url}"
-
-        suffix = f"\n{video.url}"
-        allowed_title = DISCORD_MESSAGE_MAX_LENGTH - len(prefix) - len(suffix)
-        if allowed_title <= 0:
-            return f"{prefix}{video.url}"
-
-        if len(title) > allowed_title:
-            if allowed_title == 1:
-                title = "…"
-            else:
-                title = title[: allowed_title - 1].rstrip() + "…"
-        return f"{prefix}{title}{suffix}"
+        title = clamp_external_component(video.title, FEED_TITLE_MAX_UNITS)
+        url = clamp_external_component(video.url, FEED_URL_MAX_UNITS)
+        lines = [prefix.rstrip()]
+        if title:
+            lines.append(title)
+        lines.append(url)
+        return truncate_discord_text("\n".join(lines), DISCORD_MESSAGE_MAX_UNITS)
 
     async def _sleep_until_next_tick(self) -> None:
         interval = self.config.interval_seconds

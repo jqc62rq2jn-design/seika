@@ -181,6 +181,7 @@ class YouTubeFeedMonitorStreamTests(unittest.IsolatedAsyncioTestCase):
             discord_channel.send.assert_awaited_once_with(
                 monitor._build_notify_message(video),
                 nonce=ANY,
+                allowed_mentions=ANY,
             )
             self.assertTrue(state_store.has_notified(channel_id, video.video_id))
 
@@ -257,6 +258,7 @@ class YouTubeFeedMonitorStreamTests(unittest.IsolatedAsyncioTestCase):
             discord_channel.send.assert_awaited_once_with(
                 monitor._build_notify_message(new_video),
                 nonce=ANY,
+                allowed_mentions=ANY,
             )
             self.assertTrue(state_store.has_notified(channel_id, "new"))
 
@@ -339,5 +341,6 @@ class YouTubeFeedMonitorStreamTests(unittest.IsolatedAsyncioTestCase):
             discord_channel.send.assert_awaited_once_with(
                 monitor._build_notify_message(video),
                 nonce=ANY,
+                allowed_mentions=ANY,
             )
             self.assertTrue(state_store.has_notified(channel_id, video.video_id))

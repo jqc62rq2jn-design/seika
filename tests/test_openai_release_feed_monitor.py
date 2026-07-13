@@ -33,7 +33,7 @@ class _IdempotentDiscordChannel:
         self.calls: list[int] = []
         self.fail_once_for_nonce: set[int] = set()
 
-    async def send(self, _message: str, *, nonce: int) -> object:
+    async def send(self, _message: str, *, nonce: int, **_kwargs: object) -> object:
         self.calls.append(nonce)
         if nonce in self.fail_once_for_nonce:
             self.fail_once_for_nonce.remove(nonce)
@@ -83,7 +83,11 @@ class OpenAIReleaseFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
 
             await monitor.check_feed()
 
-            discord_channel.send.assert_awaited_once_with(entry.url, nonce=ANY)
+            discord_channel.send.assert_awaited_once_with(
+                entry.url,
+                nonce=ANY,
+                allowed_mentions=ANY,
+            )
             self.assertTrue(state_store.has_notified(entry.entry_id))
 
     async def test_check_feed_bootstrap_silent_marks_existing_entries_without_notification(self) -> None:
@@ -175,7 +179,11 @@ class OpenAIReleaseFeedMonitorTests(unittest.IsolatedAsyncioTestCase):
 
             await monitor.check_feed()
 
-            discord_channel.send.assert_awaited_once_with(new_entry.url, nonce=ANY)
+            discord_channel.send.assert_awaited_once_with(
+                new_entry.url,
+                nonce=ANY,
+                allowed_mentions=ANY,
+            )
             self.assertTrue(state_store.has_notified(new_entry.entry_id))
 
     async def test_partial_batch_failure_checkpoints_each_sent_item_before_restart(self) -> None:

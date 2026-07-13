@@ -9,6 +9,16 @@ from seika_codex_handlers import SeikaCodexHandlerDeps, SeikaCodexHandlers
 from tests.test_support import MINIMAL_PNG_BYTES
 
 
+MENTION_TOKENS = (
+    "@everyone",
+    "@here",
+    "<@123456789012345678>",
+    "<@!123456789012345678>",
+    "<@&123456789012345678>",
+    "<#123456789012345678>",
+)
+
+
 class _TypingContext:
     async def __aenter__(self) -> None:
         return None
@@ -55,12 +65,24 @@ class _FakeInteraction:
 
 
 class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
+    def _assert_safe_generated_send(self, send: AsyncMock) -> None:
+        send.assert_awaited_once()
+        content = send.await_args.args[0]
+        for token in MENTION_TOKENS:
+            self.assertNotIn(token, content)
+        allowed_mentions = send.await_args.kwargs["allowed_mentions"]
+        self.assertFalse(allowed_mentions.everyone)
+        self.assertFalse(allowed_mentions.users)
+        self.assertFalse(allowed_mentions.roles)
+        self.assertFalse(allowed_mentions.replied_user)
+
     def _build_handler(
         self,
         *,
         enqueue_result: CodexJobEnqueueResult,
         is_operator=lambda _user_id: True,
         allow_talk_direct_mention=None,
+        codex_worker_enabled: bool = True,
     ) -> tuple[SeikaCodexHandlers, SeikaCodexHandlerDeps]:
         deps = SeikaCodexHandlerDeps(
             client=SimpleNamespace(user=SimpleNamespace(id=9999)),
@@ -86,7 +108,7 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
                 count_queued_by_thread_key=Mock(return_value=0),
                 purge_queued_job_ids_by_thread_key=Mock(return_value=[]),
             ),
-            codex_worker_enabled=True,
+            codex_worker_enabled=codex_worker_enabled,
             is_operator=is_operator,
             resolve_codex_output_mode=lambda *, channel_id, override_mode: override_mode or "stream",
             resolve_codex_thread_key=lambda *, channel_id, user_id: (
@@ -144,6 +166,24 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
             "[受付] このDMでは 現在codexジョブを実行中です。完了後に再実行してください。"
         )
 
+    async def test_handle_dm_message_direct_output_disables_mentions(self) -> None:
+        handler, _deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=True,
+                job_id="unused",
+                status="queued",
+            ),
+            codex_worker_enabled=False,
+        )
+        handler._run_direct_request = AsyncMock()  # type: ignore[method-assign]
+        message = _FakeMessage(author_id=10, channel_id=20, content="調べて")
+
+        await handler.handle_dm_message(message)  # type: ignore[arg-type]
+        send_text = handler._run_direct_request.await_args.kwargs["send_text"]  # type: ignore[attr-defined]
+        await send_text("[最終報告] " + " ".join(MENTION_TOKENS))
+
+        self._assert_safe_generated_send(message.channel.send)
+
     async def test_handle_slash_command_uses_worker_queue_when_enabled(self) -> None:
         handler, deps = self._build_handler(
             enqueue_result=CodexJobEnqueueResult(
@@ -173,6 +213,28 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
             result="accepted",
             detail="thread_key=channel:40 output_mode=final-only queue_status=queued job_id=job456",
         )
+
+    async def test_handle_slash_command_direct_output_disables_mentions(self) -> None:
+        handler, _deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=True,
+                job_id="unused",
+                status="queued",
+            ),
+            codex_worker_enabled=False,
+        )
+        handler._run_direct_request = AsyncMock()  # type: ignore[method-assign]
+        interaction = _FakeInteraction(user_id=30, channel_id=40)
+
+        await handler.handle_slash_command(  # type: ignore[arg-type]
+            interaction,
+            prompt="確認して",
+        )
+        send_text = handler._run_direct_request.await_args.kwargs["send_text"]  # type: ignore[attr-defined]
+        await send_text("[途中経過] " + " ".join(MENTION_TOKENS))
+
+        self._assert_safe_generated_send(interaction.followup.send)
+        self.assertFalse(interaction.followup.send.await_args.kwargs["ephemeral"])
 
     async def test_handle_mention_message_returns_false_when_direct_mention_disabled(self) -> None:
         handler, deps = self._build_handler(
@@ -252,6 +314,26 @@ class SeikaCodexHandlersTests(unittest.IsolatedAsyncioTestCase):
         deps.join_feature.handle_direct_mention_reply.assert_not_awaited()
         deps.join_feature.handle_reference_task_mention.assert_not_awaited()
         deps.enqueue_codex_job.assert_awaited_once()
+
+    async def test_handle_mention_message_direct_output_disables_mentions(self) -> None:
+        handler, _deps = self._build_handler(
+            enqueue_result=CodexJobEnqueueResult(
+                accepted=True,
+                job_id="unused",
+                status="queued",
+            ),
+            is_operator=lambda _user_id: True,
+            codex_worker_enabled=False,
+        )
+        handler._run_direct_request = AsyncMock()  # type: ignore[method-assign]
+        message = _FakeMessage(author_id=10, channel_id=20, content="<@9999> 状態を確認して")
+
+        handled = await handler.handle_mention_message(message)  # type: ignore[arg-type]
+        send_text = handler._run_direct_request.await_args.kwargs["send_text"]  # type: ignore[attr-defined]
+        await send_text("[コード実行] " + " ".join(MENTION_TOKENS))
+
+        self.assertTrue(handled)
+        self._assert_safe_generated_send(message.channel.send)
 
     async def test_handle_mention_message_reply_reference_routes_to_reference_task_before_operator_path(self) -> None:
         handler, deps = self._build_handler(

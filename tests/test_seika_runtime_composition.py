@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, Mock, patch
 
 from codex_job_queue import CodexJob
+from discord_output import discord_text_units
 
 
 class _AliveTask:
@@ -63,6 +64,40 @@ class SeikaRuntimeCompositionTests(unittest.IsolatedAsyncioTestCase):
         cls._env_patch.stop()
         cls._import_loop.close()
         cls._tempdir.cleanup()
+
+    async def test_codex_channel_output_escapes_and_disables_mentions(self) -> None:
+        channel = SimpleNamespace(send=AsyncMock())
+        mention_tokens = (
+            "@everyone",
+            "@here",
+            "<@123456789012345678>",
+            "<@!123456789012345678>",
+            "<@&123456789012345678>",
+            "<#123456789012345678>",
+        )
+
+        await self.runtime._send_codex_channel_text(
+            channel,
+            "[最終報告] " + " ".join(mention_tokens),
+        )
+
+        channel.send.assert_awaited_once()
+        content = channel.send.await_args.args[0]
+        for token in mention_tokens:
+            self.assertNotIn(token, content)
+        allowed_mentions = channel.send.await_args.kwargs["allowed_mentions"]
+        self.assertFalse(allowed_mentions.everyone)
+        self.assertFalse(allowed_mentions.users)
+        self.assertFalse(allowed_mentions.roles)
+        self.assertFalse(allowed_mentions.replied_user)
+
+    def test_split_discord_message_preserves_astral_unicode(self) -> None:
+        message = "😀" * 120
+
+        chunks = self.runtime._split_discord_message(message, 100)
+
+        self.assertEqual("".join(chunks), message)
+        self.assertTrue(all(discord_text_units(chunk) <= 100 for chunk in chunks))
 
     async def test_on_ready_runs_startup_wiring_in_order(self) -> None:
         calls: list[str] = []
