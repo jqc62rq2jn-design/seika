@@ -1,13 +1,46 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="${1:-/home/ubuntu/seika}"
 VENV_DIR="${APP_DIR}/.venv"
-ENV_EXAMPLE="${APP_DIR}/ops/oracle-always-free/.env.oracle.example"
+ENV_EXAMPLE="${SCRIPT_DIR}/.env.oracle.example"
+NODESOURCE_KEY_URL="https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key"
+NODESOURCE_KEY_FINGERPRINT="6F71F525282841EEDAF851B42F59B5F99B1BE0B4"
+NODESOURCE_KEY_SHA256="b42e0321dabdc24e892115da705cf061167eac12a317f23d329862d0aa0a271d"
+NODESOURCE_SOURCE_FILE="${SCRIPT_DIR}/nodesource-node22.sources"
+NODESOURCE_PREFERENCES_FILE="${SCRIPT_DIR}/nodesource-nodejs.pref"
+BOOTSTRAP_DRY_RUN="${SEIKA_BOOTSTRAP_DRY_RUN:-0}"
 
 if [[ ! -f "${APP_DIR}/requirements.txt" ]]; then
   echo "requirements.txt not found: ${APP_DIR}" >&2
   exit 1
+fi
+if [[ ! -f "${ENV_EXAMPLE}" || ! -f "${NODESOURCE_SOURCE_FILE}" || ! -f "${NODESOURCE_PREFERENCES_FILE}" ]]; then
+  echo "bootstrap support file is missing under: ${SCRIPT_DIR}" >&2
+  exit 1
+fi
+
+expected_nodesource_source=$'Types: deb\nURIs: https://deb.nodesource.com/node_22.x\nSuites: nodistro\nComponents: main\nSigned-By: /usr/share/keyrings/nodesource.gpg'
+expected_nodesource_preferences=$'Package: nodejs\nPin: origin deb.nodesource.com\nPin-Priority: 600'
+if [[ "$(cat "${NODESOURCE_SOURCE_FILE}")" != "${expected_nodesource_source}" ]]; then
+  echo "NodeSource repository definition differs from the reviewed policy." >&2
+  exit 1
+fi
+if [[ "$(cat "${NODESOURCE_PREFERENCES_FILE}")" != "${expected_nodesource_preferences}" ]]; then
+  echo "NodeSource package preference differs from the reviewed policy." >&2
+  exit 1
+fi
+if [[ "${BOOTSTRAP_DRY_RUN}" != "0" && "${BOOTSTRAP_DRY_RUN}" != "1" ]]; then
+  echo "SEIKA_BOOTSTRAP_DRY_RUN must be 0 or 1." >&2
+  exit 1
+fi
+
+if [[ "${BOOTSTRAP_DRY_RUN}" == "1" ]]; then
+  echo "dry-run: would validate NodeSource key fingerprint ${NODESOURCE_KEY_FINGERPRINT}"
+  echo "dry-run: install signed Node.js 22 repository from ${NODESOURCE_SOURCE_FILE}"
+  echo "dry-run: install Python, Codex CLI, and Playwright dependencies under ${APP_DIR}"
+  exit 0
 fi
 
 sudo apt-get update
@@ -22,11 +55,73 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
   python3-venv \
   rsync
 
-# Install Node.js (required by Codex CLI).
-if ! command -v node >/dev/null 2>&1; then
-  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs
+# Install Node.js from an explicit signed repository definition. The complete
+# armored key digest and primary-key fingerprint are both pinned so key changes
+# fail closed and require review before this root trust anchor is updated.
+case "$(dpkg --print-architecture)" in
+  amd64 | arm64) ;;
+  *)
+    echo "NodeSource supports only amd64/arm64 in this deployment kit." >&2
+    exit 1
+    ;;
+esac
+
+nodesource_temp_dir="$(mktemp -d)"
+cleanup_nodesource_temp() {
+  rm -rf -- "${nodesource_temp_dir}"
+}
+trap cleanup_nodesource_temp EXIT
+
+nodesource_key="${nodesource_temp_dir}/nodesource-repo.gpg.key"
+nodesource_keyring="${nodesource_temp_dir}/nodesource.gpg"
+nodesource_gnupg_home="${nodesource_temp_dir}/gnupg"
+mkdir -m 0700 "${nodesource_gnupg_home}"
+curl \
+  --proto '=https' \
+  --tlsv1.2 \
+  --fail \
+  --silent \
+  --show-error \
+  --output "${nodesource_key}" \
+  "${NODESOURCE_KEY_URL}"
+
+actual_key_sha256="$(sha256sum "${nodesource_key}" | awk '{print $1}')"
+if [[ "${actual_key_sha256}" != "${NODESOURCE_KEY_SHA256}" ]]; then
+  echo "NodeSource signing key digest mismatch; refusing repository setup." >&2
+  exit 1
 fi
+
+actual_key_fingerprints="$(
+  gpg --batch --no-options --homedir "${nodesource_gnupg_home}" \
+    --show-keys --with-colons --fingerprint "${nodesource_key}" |
+    awk -F: '$1 == "fpr" { print toupper($10) }'
+)"
+if ! grep -Fxq "${NODESOURCE_KEY_FINGERPRINT}" <<<"${actual_key_fingerprints}"; then
+  echo "NodeSource signing key fingerprint mismatch; refusing repository setup." >&2
+  exit 1
+fi
+
+gpg --batch --no-options --homedir "${nodesource_gnupg_home}" --yes \
+  --dearmor --output "${nodesource_keyring}" "${nodesource_key}"
+sudo install -o root -g root -m 0644 "${nodesource_keyring}" /usr/share/keyrings/nodesource.gpg
+sudo rm -f /etc/apt/sources.list.d/nodesource.list
+sudo install -o root -g root -m 0644 \
+  "${NODESOURCE_SOURCE_FILE}" \
+  /etc/apt/sources.list.d/nodesource.sources
+sudo install -o root -g root -m 0644 \
+  "${NODESOURCE_PREFERENCES_FILE}" \
+  /etc/apt/preferences.d/nodejs
+sudo apt-get update
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs
+
+node_major="$(node --version | sed -E 's/^v([0-9]+).*/\1/')"
+if [[ "${node_major}" != "22" ]]; then
+  echo "Node.js 22 installation verification failed." >&2
+  exit 1
+fi
+
+cleanup_nodesource_temp
+trap - EXIT
 
 # Install Codex CLI for /seika codex command.
 sudo npm install -g @openai/codex@0.98.0

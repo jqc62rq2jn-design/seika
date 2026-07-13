@@ -24,6 +24,12 @@ jobs:
       - name: Run Ruff
         run: ruff check .
 
+      - name: Run ShellCheck for VM bootstrap
+        run: |
+          shellcheck \
+            ops/oracle-always-free/bootstrap_vm.sh \
+            ops/oracle-always-free/acceptance_tests.sh
+
   test-core:
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -10,6 +10,7 @@
 - `quota-policy.txt`: Oracle Quota Policy の雛形
 - `sync_to_vm.sh`: ローカルから VM への同期
 - `bootstrap_vm.sh`: VM 側セットアップ（Python依存 + Playwright）
+- `nodesource-node22.sources` / `nodesource-nodejs.pref`: 署名検証付きNode.js 22 repository定義
 - `install_systemd.sh`: `seika.service` のインストール（active/standby 構成からの単一運用移行を含む）
 - `seika.service`: systemd ユニットテンプレート
 - `legacy/install_systemd_active_standby.sh`: `seika-active.service` / `seika-standby.service` のインストール（互換用・非推奨）
@@ -49,6 +50,17 @@
 ```bash
 cd /home/ubuntu/seika
 ./ops/oracle-always-free/bootstrap_vm.sh
+```
+
+bootstrapはNodeSourceのprimary key fingerprint
+`6F71F525282841EEDAF851B42F59B5F99B1BE0B4`と配布key全体のSHA-256を照合し、
+一致したkeyringだけをNode.js 22 repositoryへ関連付けます。key rotation時はfail closedするため、
+公式配布元を再確認してからscript内のfingerprint/digestを更新してください。
+
+root変更やdownloadなしで構成だけを検証する場合:
+
+```bash
+SEIKA_BOOTSTRAP_DRY_RUN=1 ./ops/oracle-always-free/bootstrap_vm.sh
 ```
 
 3. VM でユニットテスト実行（推奨）
