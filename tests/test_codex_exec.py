@@ -340,6 +340,33 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             state = json.loads(thread_state_path.read_text(encoding="utf-8"))
             self.assertEqual(state["channel:123"], "thread-1")
 
+    async def test_run_codex_exec_captures_turn_usage_without_double_counting_cached_input(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = CodexExecConfig(
+                workspace="/tmp/workspace",
+                sandbox="read-only",
+                model="",
+                timeout_seconds=30,
+                max_reply_chars=1800,
+                thread_state_path=str(Path(tmp_dir) / "threads.json"),
+            )
+            command = [
+                "python3",
+                "-c",
+                (
+                    "import json; "
+                    "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'done'}})); "
+                    "print(json.dumps({'type':'turn.completed','usage':"
+                    "{'input_tokens':120,'cached_input_tokens':100,'output_tokens':30}}))"
+                ),
+            ]
+
+            with patch("codex_exec._build_exec_command", return_value=command):
+                result = await run_codex_exec(prompt="anything", config=config)
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.usage_tokens, 150)
+
     async def test_run_codex_exec_progress_includes_started_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             thread_state_path = Path(tmp_dir) / "threads.json"
@@ -484,7 +511,16 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             with (
                 patch(
                     "codex_exec._build_resume_command",
-                    return_value=["python3", "-c", "import sys; sys.exit(2)"],
+                    return_value=[
+                        "python3",
+                        "-c",
+                        (
+                            "import json,sys; "
+                            "print(json.dumps({'type':'turn.completed','usage':"
+                            "{'input_tokens':10,'output_tokens':2}})); "
+                            "sys.exit(2)"
+                        ),
+                    ],
                 ) as resume_mock,
                 patch(
                     "codex_exec._build_exec_command",
@@ -494,7 +530,8 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
                         (
                             "import json; "
                             "print(json.dumps({'type':'thread.started','thread_id':'thread-new'})); "
-                            "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'fresh'}}))"
+                            "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'fresh'}})); "
+                            "print(json.dumps({'type':'turn.completed','usage':{'total_tokens':20}}))"
                         ),
                     ],
                 ) as exec_mock,
@@ -511,6 +548,7 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.final_message, "fresh")
             self.assertEqual(result.progress_message_count, 1)
             self.assertEqual(result.progress_agent_message_count, 1)
+            self.assertEqual(result.usage_tokens, 32)
             state = json.loads(thread_state_path.read_text(encoding="utf-8"))
             self.assertEqual(state["channel:123"], "thread-new")
 

@@ -91,6 +91,10 @@ class CodexConversationAgent(ConversationAgentPort):
             thread_key=request.thread_key,
         ) or None
         usage_note = f"run_id={result.run_id}"
+        if result.usage_tokens is not None:
+            usage_note += f" tokens={result.usage_tokens}"
+        else:
+            usage_note += " tokens=unknown"
         if result.timed_out:
             usage_note += " timed_out"
         if not result.ok:
@@ -100,6 +104,7 @@ class CodexConversationAgent(ConversationAgentPort):
                 backend=f"codex_exec:{self.exec_config.model or 'default'}",
                 thread_id=thread_id,
                 usage_note=usage_note,
+                usage_tokens=result.usage_tokens,
             )
 
         return ConversationAgentReply(
@@ -107,4 +112,5 @@ class CodexConversationAgent(ConversationAgentPort):
             backend=f"codex_exec:{self.exec_config.model or 'default'}",
             thread_id=thread_id,
             usage_note=usage_note,
+            usage_tokens=result.usage_tokens,
         )

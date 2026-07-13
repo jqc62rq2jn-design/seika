@@ -730,6 +730,9 @@ class StarterFeature:
                         selected_reply = candidate_reply
                         break
 
+                    if used_tokens_total > 0:
+                        self.usage_tracker.add_tokens(used_tokens_total)
+
                     if not starter_text:
                         self._log_starter_decision(
                             channel_id=channel_id,
@@ -742,8 +745,6 @@ class StarterFeature:
                             delay_seconds=delay_seconds,
                             phase="send",
                         )
-                        if used_tokens_total > 0:
-                            self.usage_tracker.add_tokens(used_tokens_total)
                         return False
 
                     safe_starter_text = sanitize_generated_chat_text(starter_text, max_chars=300)
@@ -759,8 +760,6 @@ class StarterFeature:
                             delay_seconds=delay_seconds,
                             phase="send",
                         )
-                        if used_tokens_total > 0:
-                            self.usage_tracker.add_tokens(used_tokens_total)
                         return False
                 delivery = await send_chat_response(
                     channel,
@@ -770,8 +769,6 @@ class StarterFeature:
                     inter_message_delay_seconds=_INTER_MESSAGE_TYPING_SECONDS,
                     typing_between_messages=True,
                 )
-                if used_tokens_total > 0:
-                    self.usage_tracker.add_tokens(used_tokens_total)
                 now_sent = utc_now()
                 self.state.last_bot_activity_at[channel_id] = now_sent
                 self.state.starter_talk_last_activity_at[channel_id] = now_sent
