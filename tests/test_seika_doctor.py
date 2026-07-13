@@ -5,10 +5,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from feed_health import FeedHealthSnapshot
 from seika_state import create_runtime_state
 from seika_doctor import generate_doctor_checks
+from safe_xml import RemoteXMLRuntimeStatus
 from tests.test_support import make_config
 
 
@@ -49,6 +51,45 @@ class SeikaDoctorTests(unittest.TestCase):
         by_name = {check.name: check for check in checks}
         self.assertEqual(by_name["codex.binary"].level, "ERROR")
         self.assertIn("codex.model", by_name)
+
+    def test_generate_doctor_checks_reports_remote_xml_runtime_versions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            checks = generate_doctor_checks(
+                self._config(tmp_dir),
+                x_feed_started=False,
+                which=lambda _: "/usr/bin/codex",
+                run_command=lambda _cmd, _timeout: (0, "ok", ""),
+            )
+
+        by_name = {check.name: check for check in checks}
+        self.assertEqual(by_name["xml.remote_parser"].level, "OK")
+        self.assertIn("defusedxml.ElementTree", by_name["xml.remote_parser"].detail)
+        self.assertIn("version=0.7.1", by_name["xml.remote_parser"].detail)
+        self.assertIn("expat=", by_name["xml.remote_parser"].detail)
+
+    def test_generate_doctor_checks_errors_when_remote_xml_self_test_fails(self) -> None:
+        unsafe_status = RemoteXMLRuntimeStatus(
+            safe=False,
+            parser_name="defusedxml.ElementTree",
+            parser_version="missing",
+            expat_version="expat_2.2.8",
+            detail="defusedxml is unavailable",
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with patch(
+                "seika_doctor.get_remote_xml_runtime_status",
+                return_value=unsafe_status,
+            ):
+                checks = generate_doctor_checks(
+                    self._config(tmp_dir),
+                    x_feed_started=False,
+                    which=lambda _: "/usr/bin/codex",
+                    run_command=lambda _cmd, _timeout: (0, "ok", ""),
+                )
+
+        by_name = {check.name: check for check in checks}
+        self.assertEqual(by_name["xml.remote_parser"].level, "ERROR")
+        self.assertIn("protection=failed", by_name["xml.remote_parser"].detail)
 
     def test_generate_doctor_checks_errors_when_talk_scope_and_operators_are_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

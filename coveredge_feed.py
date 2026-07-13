@@ -30,6 +30,7 @@ from feed_delivery import (
 )
 from http_response_limits import read_limited_response
 from json_state_backup import load_versioned_json_dict_with_backup
+from safe_xml import ensure_remote_xml_parser_safe, parse_remote_xml
 from state_schema import (
     FEED_STATE_SCHEMA_VERSION,
     migrate_single_feed_state,
@@ -230,7 +231,7 @@ def parse_feed_articles(xml_text: str, *, limit: int) -> list[CoveredgeArticle]:
     if not xml_text.strip():
         return []
 
-    root = ET.fromstring(xml_text)
+    root = parse_remote_xml(xml_text)
     ns = {
         "content": "http://purl.org/rss/1.0/modules/content/",
         "dc": "http://purl.org/dc/elements/1.1/",
@@ -424,6 +425,7 @@ class CoveredgeFeedMonitor:
     async def start_once(self) -> None:
         if self.started:
             return
+        ensure_remote_xml_parser_safe()
         self.started = True
         self.loop_task = asyncio.create_task(
             self._run_loop(),
