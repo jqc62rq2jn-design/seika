@@ -476,6 +476,7 @@ python3 x_feed.py --prepare-login
 - X の構造化検索結果で取れた `post_id` は、コードが終端結果まで進んだ後に `processed_posts` へ保持され、同じ公式ポストを繰り返し抽出しません。抽出は `Code:` / `Codes:` ラベル、HoYoVerse redemption URL、公式ポスト本文中のコード行・複数コード行に対応します。検索にヒットしたポストからコードを抽出できない場合は、警告して `no_code` として記録しますが、抽出器バージョンが上がった場合は旧 `no_code` 投稿を再確認します。
 - 例外や `submitted` など結果不明の交換試行は `known_codes` に入れず、バックオフ後に再試行します。
 - 古い state で終端結果が記録されていない `known_codes` は、最新候補の先頭 `ZZZ_REDEMPTION_LEGACY_RECHECK_LIMIT` 件だけ再検査します。
+- 交換成功と Discord 通知状態は分離して保存します。成功通知は送信前に `pending` を永続化し、送信成功後だけ `sent` にするため、送信失敗や再起動後も交換を再実行せず通知だけを再試行します。
 
 `zzz_redemption` は収集も入力も Playwright と Chromium を使います。収集側は X 検索のログイン済みセッションを前提にします。
 HoYoVerse ログイン情報は `.env` ではなく macOS Keychain `seika-hoyoverse` の `login_email` / `login_password` を参照します。
