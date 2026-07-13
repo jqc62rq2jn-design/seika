@@ -7,11 +7,12 @@ from collections.abc import Callable
 from typing import Any
 
 from feed_health import FeedHealthSnapshot, coerce_feed_health_snapshot
+from feed_service_supervisor import RecoveringFeedServiceMixin
 from pixiv_feed import JsonStateStore, MonitorConfig, PixivClient, PixivFeedMonitor
 from pixiv_feed_lock import PixivFeedMonitorLock
 
 
-class PixivFeedService:
+class PixivFeedService(RecoveringFeedServiceMixin):
     def __init__(
         self,
         *,
@@ -30,6 +31,7 @@ class PixivFeedService:
         self.last_error = ""
         self.last_error_at: dt.datetime | None = None
         self._health_targets: tuple[str, ...] = ()
+        self._init_monitor_supervision("pixiv_feed")
 
     async def start(self) -> None:
         if not self.enabled:
@@ -37,6 +39,7 @@ class PixivFeedService:
             return
         if self.started:
             return
+        self._begin_monitor_supervision()
 
         try:
             config = MonitorConfig.from_env()
@@ -73,6 +76,7 @@ class PixivFeedService:
             raise
 
     async def stop(self) -> None:
+        await self._stop_monitor_supervision()
         monitor = self.monitor
         self.monitor = None
         if monitor is not None:
@@ -120,23 +124,7 @@ class PixivFeedService:
         return coerce_feed_health_snapshot("pixiv_feed", self)
 
     def _register_monitor_task(self) -> None:
-        task = getattr(self.monitor, "loop_task", None)
-        if task is not None:
-            task.add_done_callback(self._handle_monitor_task_exit)
+        super()._register_monitor_task()
 
     def _handle_monitor_task_exit(self, task: asyncio.Task) -> None:
-        if task.cancelled():
-            return
-        try:
-            exc = task.exception()
-        except asyncio.CancelledError:
-            return
-        self.started = False
-        if exc is None:
-            self.last_error = "monitor loop exited unexpectedly"
-            self.last_error_at = dt.datetime.now(dt.timezone.utc)
-            self.logger.error("[pixiv_feed] monitor loop exited unexpectedly without exception")
-            return
-        self.last_error = f"{type(exc).__name__}: {exc}"
-        self.last_error_at = dt.datetime.now(dt.timezone.utc)
-        self.logger.error("[pixiv_feed] monitor loop exited unexpectedly", exc_info=exc)
+        super()._handle_monitor_task_exit(task)

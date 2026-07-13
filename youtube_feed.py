@@ -19,6 +19,14 @@ from urllib.request import Request, urlopen
 
 from feed_target_status import TargetHealth, log_target_exception, summarize_degraded_targets
 from feed_sync import split_startup_sync_items
+from feed_delivery import (
+    FeedDeliveryReceipt,
+    checkpoint_feed_delivery,
+    delivered_feed_receipt,
+    has_pending_feed_delivery,
+    prepare_feed_delivery,
+    suppressed_feed_receipt,
+)
 from http_response_limits import read_limited_response
 from json_state_backup import load_json_dict_with_backup
 
@@ -576,6 +584,7 @@ class YouTubeFeedMonitor:
         self.youtube = youtube
         self.state_store = state_store
         self.semaphore = asyncio.Semaphore(4)
+        self.delivery_lock = asyncio.Lock()
         self.loop_task: asyncio.Task | None = None
         self.started = False
         self.channel_id_by_source: dict[str, str] = {}
@@ -670,15 +679,32 @@ class YouTubeFeedMonitor:
         stream_source: bool,
     ) -> tuple[int, int]:
         if not stream_source:
+            synced = 0
+            preserved = 0
             for video in videos:
+                if has_pending_feed_delivery(
+                    self.state_store,
+                    feed_name="youtube_feed",
+                    item_key=video.video_id,
+                ):
+                    preserved += 1
+                    continue
                 self.state_store.add_notified(channel_id, video.video_id)
-            return len(videos), 0
+                synced += 1
+            return synced, preserved
 
         synced = 0
         preserved = 0
         for video in videos:
             stage = await self._fetch_video_stage_with_retry(source, video.video_id)
             if stage in {YOUTUBE_VIDEO_STAGE_ARCHIVED, YOUTUBE_VIDEO_STAGE_REGULAR}:
+                if has_pending_feed_delivery(
+                    self.state_store,
+                    feed_name="youtube_feed",
+                    item_key=video.video_id,
+                ):
+                    preserved += 1
+                    continue
                 self.state_store.add_notified(channel_id, video.video_id)
                 synced += 1
                 continue
@@ -784,6 +810,12 @@ class YouTubeFeedMonitor:
                 unresolved += 1
 
             for video_id in ignored_ids:
+                if has_pending_feed_delivery(
+                    self.state_store,
+                    feed_name="youtube_feed",
+                    item_key=video_id,
+                ):
+                    continue
                 self.state_store.add_notified(channel_id, video_id)
 
             if ignored_ids or waiting_upcoming or waiting_live or unresolved:
@@ -802,8 +834,19 @@ class YouTubeFeedMonitor:
             return
 
         for video in videos_to_notify:
-            await self._notify_video(video)
-            self.state_store.add_notified(channel_id, video.video_id)
+            async with self.delivery_lock:
+                receipt = await self._notify_video(video)
+                checkpoint_feed_delivery(
+                    self.state_store,
+                    feed_name="youtube_feed",
+                    item_key=video.video_id,
+                    mark_notified=lambda video_id=video.video_id: self.state_store.add_notified(
+                        channel_id,
+                        video_id,
+                    ),
+                    receipt=receipt,
+                    max_receipts=self.config.max_notified_ids,
+                )
 
         logging.info("youtube channel=%s 新着 %d 件を通知", channel_id, len(videos_to_notify))
 
@@ -887,7 +930,7 @@ class YouTubeFeedMonitor:
                 await asyncio.sleep(backoff)
         return YOUTUBE_VIDEO_STAGE_UNKNOWN
 
-    async def _notify_video(self, video: YouTubeVideo) -> None:
+    async def _notify_video(self, video: YouTubeVideo) -> FeedDeliveryReceipt:
         if self.notify_allowed_resolver is not None and not self.notify_allowed_resolver(
             self.config.notify_channel_id
         ):
@@ -896,13 +939,22 @@ class YouTubeFeedMonitor:
                 self.config.notify_channel_id,
                 video.channel_id,
             )
-            return
+            return suppressed_feed_receipt(
+                feed_name="youtube_feed",
+                item_key=video.video_id,
+            )
         channel = self.client.get_channel(self.config.notify_channel_id)
         if channel is None:
             channel = await self.client.fetch_channel(self.config.notify_channel_id)
 
         message = self._build_notify_message(video)
-        await channel.send(message)
+        nonce = prepare_feed_delivery(
+            self.state_store,
+            feed_name="youtube_feed",
+            item_key=video.video_id,
+        )
+        sent_message = await channel.send(message, nonce=nonce)
+        return delivered_feed_receipt(nonce=nonce, message=sent_message)
 
     def _build_notify_message(self, video: YouTubeVideo) -> str:
         channel_name = video.channel_title or video.channel_id or "YouTube"

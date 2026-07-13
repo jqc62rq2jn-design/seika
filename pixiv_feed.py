@@ -16,6 +16,14 @@ from urllib.request import Request, urlopen
 
 from feed_target_status import TargetHealth, log_target_exception, summarize_degraded_targets
 from feed_sync import split_startup_sync_items
+from feed_delivery import (
+    FeedDeliveryReceipt,
+    checkpoint_feed_delivery,
+    delivered_feed_receipt,
+    has_pending_feed_delivery,
+    prepare_feed_delivery,
+    suppressed_feed_receipt,
+)
 from http_response_limits import read_limited_response
 from json_state_backup import load_json_dict_with_backup
 
@@ -362,6 +370,7 @@ class PixivFeedMonitor:
         self.pixiv = pixiv
         self.state_store = state_store
         self.semaphore = asyncio.Semaphore(4)
+        self.delivery_lock = asyncio.Lock()
         self.loop_task: asyncio.Task | None = None
         self.started = False
         self.startup_synced_users: set[str] = set()
@@ -454,6 +463,12 @@ class PixivFeedMonitor:
         if not self.state_store.is_bootstrapped(user_id):
             if self.config.bootstrap_silent:
                 for work in works:
+                    if has_pending_feed_delivery(
+                        self.state_store,
+                        feed_name="pixiv_feed",
+                        item_key=work.illust_id,
+                    ):
+                        continue
                     self.state_store.add_notified(user_id, work.illust_id)
                 self.state_store.set_bootstrapped(user_id, True)
                 self.startup_synced_users.add(user_id)
@@ -468,6 +483,12 @@ class PixivFeedMonitor:
                 id_getter=lambda work: work.illust_id,
             )
             for work in known_works:
+                if has_pending_feed_delivery(
+                    self.state_store,
+                    feed_name="pixiv_feed",
+                    item_key=work.illust_id,
+                ):
+                    continue
                 self.state_store.add_notified(user_id, work.illust_id)
             self.startup_synced_users.add(user_id)
             logging.info(
@@ -485,8 +506,19 @@ class PixivFeedMonitor:
             return
 
         for work in new_works:
-            await self._notify_work(work)
-            self.state_store.add_notified(user_id, work.illust_id)
+            async with self.delivery_lock:
+                receipt = await self._notify_work(work)
+                checkpoint_feed_delivery(
+                    self.state_store,
+                    feed_name="pixiv_feed",
+                    item_key=work.illust_id,
+                    mark_notified=lambda illust_id=work.illust_id: self.state_store.add_notified(
+                        user_id,
+                        illust_id,
+                    ),
+                    receipt=receipt,
+                    max_receipts=self.config.max_notified_ids,
+                )
 
         logging.info("user_id=%s 新着 %d 件を通知", user_id, len(new_works))
 
@@ -526,7 +558,7 @@ class PixivFeedMonitor:
         work_details.sort(key=lambda w: w.created_at, reverse=True)
         return work_details[: self.config.max_posts_per_user]
 
-    async def _notify_work(self, work: PixivWork) -> None:
+    async def _notify_work(self, work: PixivWork) -> FeedDeliveryReceipt:
         if self.notify_allowed_resolver is not None and not self.notify_allowed_resolver(
             self.config.notify_channel_id
         ):
@@ -535,13 +567,22 @@ class PixivFeedMonitor:
                 self.config.notify_channel_id,
                 work.user_id,
             )
-            return
+            return suppressed_feed_receipt(
+                feed_name="pixiv_feed",
+                item_key=work.illust_id,
+            )
         channel = self.client.get_channel(self.config.notify_channel_id)
         if channel is None:
             channel = await self.client.fetch_channel(self.config.notify_channel_id)
 
         message = self._build_notify_message(work)
-        await channel.send(message)
+        nonce = prepare_feed_delivery(
+            self.state_store,
+            feed_name="pixiv_feed",
+            item_key=work.illust_id,
+        )
+        sent_message = await channel.send(message, nonce=nonce)
+        return delivered_feed_receipt(nonce=nonce, message=sent_message)
 
     def _build_notify_message(self, work: PixivWork) -> str:
         name = work.user_name or work.user_id or "Pixiv"

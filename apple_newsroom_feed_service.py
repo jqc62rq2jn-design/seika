@@ -14,9 +14,10 @@ from apple_newsroom_feed import (
 )
 from apple_newsroom_feed_lock import AppleNewsroomFeedMonitorLock
 from feed_health import FeedHealthSnapshot, coerce_feed_health_snapshot
+from feed_service_supervisor import RecoveringFeedServiceMixin
 
 
-class AppleNewsroomFeedService:
+class AppleNewsroomFeedService(RecoveringFeedServiceMixin):
     def __init__(
         self,
         *,
@@ -35,6 +36,7 @@ class AppleNewsroomFeedService:
         self.last_error = ""
         self.last_error_at: dt.datetime | None = None
         self._health_targets: tuple[str, ...] = ()
+        self._init_monitor_supervision("apple_newsroom_feed")
 
     async def start(self) -> None:
         if not self.enabled:
@@ -42,6 +44,7 @@ class AppleNewsroomFeedService:
             return
         if self.started:
             return
+        self._begin_monitor_supervision()
 
         try:
             config = MonitorConfig.from_env()
@@ -76,6 +79,7 @@ class AppleNewsroomFeedService:
             raise
 
     async def stop(self) -> None:
+        await self._stop_monitor_supervision()
         monitor = self.monitor
         self.monitor = None
         if monitor is not None:
@@ -108,25 +112,7 @@ class AppleNewsroomFeedService:
         return coerce_feed_health_snapshot("apple_newsroom_feed", self)
 
     def _register_monitor_task(self) -> None:
-        task = getattr(self.monitor, "loop_task", None)
-        if task is not None:
-            task.add_done_callback(self._handle_monitor_task_exit)
+        super()._register_monitor_task()
 
     def _handle_monitor_task_exit(self, task: asyncio.Task) -> None:
-        if task.cancelled():
-            return
-        try:
-            exc = task.exception()
-        except asyncio.CancelledError:
-            return
-        self.started = False
-        if exc is None:
-            self.last_error = "monitor loop exited unexpectedly"
-            self.last_error_at = dt.datetime.now(dt.timezone.utc)
-            self.logger.error(
-                "[apple_newsroom_feed] monitor loop exited unexpectedly without exception"
-            )
-            return
-        self.last_error = f"{type(exc).__name__}: {exc}"
-        self.last_error_at = dt.datetime.now(dt.timezone.utc)
-        self.logger.error("[apple_newsroom_feed] monitor loop exited unexpectedly", exc_info=exc)
+        super()._handle_monitor_task_exit(task)

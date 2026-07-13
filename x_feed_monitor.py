@@ -9,6 +9,14 @@ from collections.abc import Callable
 
 import discord
 
+from feed_delivery import (
+    FeedDeliveryReceipt,
+    checkpoint_feed_delivery,
+    delivered_feed_receipt,
+    has_pending_feed_delivery,
+    prepare_feed_delivery,
+    suppressed_feed_receipt,
+)
 from feed_target_status import TargetHealth, log_target_exception, summarize_degraded_targets
 from feed_sync import split_startup_sync_items
 from x_feed_config import DISCORD_MESSAGE_MAX_LENGTH, MonitorConfig
@@ -31,6 +39,7 @@ class XFeedMonitor:
         self.scraper = scraper
         self.state_store = state_store
         self.semaphore = asyncio.Semaphore(config.parallelism)
+        self.delivery_lock = asyncio.Lock()
         self.loop_task: asyncio.Task | None = None
         self.started = False
         self.startup_synced_accounts: set[str] = set()
@@ -227,13 +236,30 @@ class XFeedMonitor:
             return
 
         for tweet in new_tweets:
-            await self._notify_tweet(tweet)
-            self.state_store.add_notified(handle, tweet.tweet_id)
+            async with self.delivery_lock:
+                receipt = await self._notify_tweet(tweet)
+                checkpoint_feed_delivery(
+                    self.state_store,
+                    feed_name="x_feed",
+                    item_key=tweet.tweet_id,
+                    mark_notified=lambda tweet_id=tweet.tweet_id: self.state_store.add_notified(
+                        handle,
+                        tweet_id,
+                    ),
+                    receipt=receipt,
+                    max_receipts=getattr(self.config, "max_notified_ids", 500),
+                )
 
         logging.info("account=%s 新着 %d 件を通知", handle, len(new_tweets))
 
     def _mark_notified(self, handle: str, tweets: list[Tweet]) -> None:
         for tweet in tweets:
+            if has_pending_feed_delivery(
+                self.state_store,
+                feed_name="x_feed",
+                item_key=tweet.tweet_id,
+            ):
+                continue
             self.state_store.add_notified(handle, tweet.tweet_id)
 
     async def _fetch_with_retry(self, handle: str) -> list[Tweet]:
@@ -258,7 +284,7 @@ class XFeedMonitor:
                 await asyncio.sleep(backoff)
         return []
 
-    async def _notify_tweet(self, tweet: Tweet) -> None:
+    async def _notify_tweet(self, tweet: Tweet) -> FeedDeliveryReceipt:
         if self.notify_allowed_resolver is not None and not self.notify_allowed_resolver(
             self.config.notify_channel_id
         ):
@@ -267,7 +293,10 @@ class XFeedMonitor:
                 self.config.notify_channel_id,
                 tweet.account,
             )
-            return
+            return suppressed_feed_receipt(
+                feed_name="x_feed",
+                item_key=tweet.tweet_id,
+            )
         channel = self.client.get_channel(self.config.notify_channel_id)
         if channel is None:
             channel = await self.client.fetch_channel(self.config.notify_channel_id)
@@ -275,7 +304,13 @@ class XFeedMonitor:
         share_url = x_to_gfxtwitter(tweet.url) if self.config.use_fxtwitter else tweet.url
         embed = self._build_notify_embed(tweet)
         content = share_url if self.config.use_fxtwitter and tweet.media_kind != "none" else None
-        await channel.send(content=content, embed=embed)
+        nonce = prepare_feed_delivery(
+            self.state_store,
+            feed_name="x_feed",
+            item_key=tweet.tweet_id,
+        )
+        sent_message = await channel.send(content=content, embed=embed, nonce=nonce)
+        return delivered_feed_receipt(nonce=nonce, message=sent_message)
 
     def _build_notify_embed(self, tweet: Tweet) -> discord.Embed:
         author_label = self._build_author_label(tweet)
