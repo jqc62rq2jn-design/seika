@@ -14,9 +14,11 @@ import discord
 
 from features.common import resolve_referenced_message
 from http_response_limits import read_limited_json_response
+from safe_http import safe_urlopen
 
 
 TMDB_API_BASE_URL = "https://api.themoviedb.org/3"
+TMDB_API_ALLOWED_HOSTS = frozenset({"api.themoviedb.org"})
 _NETFLIX_INTENT_RE = re.compile(r"(netflix|ネトフリ)", re.IGNORECASE)
 _QUOTE_TITLE_RE = re.compile(r"[「『\"“](.+?)[」』\"”]")
 _DISCORD_MENTION_RE = re.compile(r"<@!?\d+>")
@@ -550,7 +552,11 @@ class TmdbAvailabilityClient:
                 "User-Agent": "seika-tmdb-availability/1.0",
             },
         )
-        with request.urlopen(req, timeout=self.timeout_seconds) as response:
+        with safe_urlopen(
+            req,
+            timeout=self.timeout_seconds,
+            allowed_hosts=TMDB_API_ALLOWED_HOSTS,
+        ) as response:
             payload = read_limited_json_response(response, label="TMDb api response")
         if not isinstance(payload, dict):
             raise RuntimeError("TMDb payload is not an object")

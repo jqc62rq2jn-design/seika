@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from feed_sync import split_startup_sync_items
 from feed_delivery import (
@@ -30,6 +30,7 @@ from feed_delivery import (
 )
 from http_response_limits import read_limited_response
 from json_state_backup import load_versioned_json_dict_with_backup
+from safe_http import exact_host_allowlist, safe_urlopen
 from safe_xml import ensure_remote_xml_parser_safe, parse_remote_xml
 from state_schema import (
     FEED_STATE_SCHEMA_VERSION,
@@ -387,7 +388,11 @@ class CoveredgeClient:
         def _do_request() -> str:
             req = Request(url, headers=headers)
             try:
-                with urlopen(req, timeout=self.timeout_seconds) as resp:
+                with safe_urlopen(
+                    req,
+                    timeout=self.timeout_seconds,
+                    allowed_hosts=exact_host_allowlist(url),
+                ) as resp:
                     payload = read_limited_response(resp, label="coveredge feed response")
             except HTTPError as exc:
                 raise RuntimeError(f"HTTP {exc.code} {exc.reason}: {url}") from exc

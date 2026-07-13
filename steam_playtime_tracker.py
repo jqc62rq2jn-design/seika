@@ -11,9 +11,10 @@ from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from http_response_limits import ResponseTooLargeError, read_limited_response
+from safe_http import safe_urlopen
 from json_state_backup import (
     JSON_STATE_MAX_BYTES,
     JsonStateFileTooLargeError,
@@ -32,6 +33,7 @@ except ImportError:  # pragma: no cover
 
 
 STEAM_WEB_API_BASE_URL = "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/"
+STEAM_WEB_API_ALLOWED_HOSTS = frozenset({"api.steampowered.com"})
 DEFAULT_OUTPUT_DIR = Path("data/steam_friend_playtime")
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_TIMEZONE = "Asia/Tokyo"
@@ -531,7 +533,11 @@ class SteamOwnedGamesClient:
             },
         )
         try:
-            with urlopen(request, timeout=self.timeout_seconds) as response:
+            with safe_urlopen(
+                request,
+                timeout=self.timeout_seconds,
+                allowed_hosts=STEAM_WEB_API_ALLOWED_HOSTS,
+            ) as response:
                 body = read_limited_response(response, label="steam api response")
         except HTTPError as exc:
             raise SteamPlaytimeTrackerError(

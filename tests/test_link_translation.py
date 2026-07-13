@@ -138,7 +138,7 @@ class FetchSongLinkJsonSyncTests(unittest.TestCase):
             content_length=link_translation.MAX_SONG_LINK_RESPONSE_BYTES + 1,
         )
 
-        with patch("link_translation.request.urlopen", return_value=response):
+        with patch("link_translation.safe_urlopen", return_value=response):
             with self.assertRaises(link_translation.SongLinkInvalidResponseError):
                 link_translation._fetch_song_link_json_sync(
                     APPLE_SONG_URL,
@@ -153,7 +153,7 @@ class FetchSongLinkJsonSyncTests(unittest.TestCase):
             body=b"x" * (link_translation.MAX_SONG_LINK_RESPONSE_BYTES + 1),
         )
 
-        with patch("link_translation.request.urlopen", return_value=response):
+        with patch("link_translation.safe_urlopen", return_value=response):
             with self.assertRaises(link_translation.SongLinkInvalidResponseError):
                 link_translation._fetch_song_link_json_sync(
                     APPLE_SONG_URL,

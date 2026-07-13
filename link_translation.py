@@ -10,8 +10,10 @@ from urllib import error, parse, request
 
 from discord_output import send_discord_text
 from http_response_limits import ResponseTooLargeError, read_limited_response
+from safe_http import safe_urlopen
 
 SONG_LINK_API_ENDPOINT = "https://api.song.link/v1-alpha.1/links"
+SONG_LINK_API_ALLOWED_HOSTS = frozenset({"api.song.link"})
 URL_RE = re.compile(r"https?://[^\s<>()]+", re.IGNORECASE)
 TRAILING_PUNCTUATION = ".,!?;:)]}>'\"。、，．！？；：）］｝」』》〉"
 DEFAULT_FALLBACK_USER_COUNTRY = "US"
@@ -830,7 +832,11 @@ def _fetch_song_link_json_sync(
         method="GET",
     )
     try:
-        with request.urlopen(req, timeout=timeout_seconds) as resp:
+        with safe_urlopen(
+            req,
+            timeout=timeout_seconds,
+            allowed_hosts=SONG_LINK_API_ALLOWED_HOSTS,
+        ) as resp:
             status_code = int(getattr(resp, "status", 200))
             body = read_limited_response(
                 resp,
