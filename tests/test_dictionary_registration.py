@@ -115,6 +115,67 @@ class DictionaryRegistrationRunnerTests(unittest.TestCase):
         self.assertIn('set the clipboard to "てすと"', calls[2])
         self.assertIn('set the clipboard to "テスト"', calls[2])
 
+    def test_submit_entry_restores_clipboard_on_success_and_error_paths(self) -> None:
+        scripts: list[str] = []
+        client = DictionaryRegistrationClient(osascript_runner=lambda script: scripts.append(script) or "")
+
+        client._submit_entry(reading="てすと", surface="テスト")
+
+        self.assertEqual(len(scripts), 1)
+        script = scripts[0]
+        self.assertIn("on error originalErrorMessage number originalErrorNumber", script)
+        self.assertEqual(script.count("set the clipboard to originalClipboard"), 2)
+        self.assertIn("SEIKA_CLIPBOARD_RESTORE_FAILED", script)
+
+    def test_register_entry_classifies_failures_at_each_ui_step(self) -> None:
+        for failed_call_index in range(4):
+            with self.subTest(failed_call_index=failed_call_index):
+                call_index = -1
+
+                def fake_runner(script: str) -> str:
+                    nonlocal call_index
+                    call_index += 1
+                    if call_index == failed_call_index:
+                        raise RuntimeError(f"step {failed_call_index} failed")
+                    if "exists sheet 1 of front window" in script:
+                        return "false"
+                    return ""
+
+                client = DictionaryRegistrationClient(
+                    platform_system=lambda: "Darwin",
+                    osascript_runner=fake_runner,
+                )
+
+                with self.assertLogs("dictionary_registration", level="ERROR"):
+                    result = client._register_entry_sync("てすと", "テスト")
+
+                self.assertEqual(result.status, "failed")
+                self.assertEqual(result.detail, "ui_operation_failed:RuntimeError")
+
+    def test_register_entry_distinguishes_clipboard_restore_failure(self) -> None:
+        def fake_runner(script: str) -> str:
+            if "exists sheet 1 of front window" in script:
+                return "true"
+            if "SEIKA_CLIPBOARD_RESTORE_FAILED" in script:
+                raise subprocess.CalledProcessError(
+                    1,
+                    ["osascript"],
+                    stderr="SEIKA_CLIPBOARD_RESTORE_FAILED",
+                )
+            return ""
+
+        client = DictionaryRegistrationClient(
+            platform_system=lambda: "Darwin",
+            osascript_runner=fake_runner,
+        )
+
+        with self.assertLogs("dictionary_registration", level="ERROR") as logs:
+            result = client._register_entry_sync("てすと", "テスト")
+
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.detail, "clipboard_restore_failed")
+        self.assertIn("clipboard restore failed", "\n".join(logs.output))
+
     def test_register_entry_returns_unsupported_off_macos(self) -> None:
         client = DictionaryRegistrationClient(platform_system=lambda: "Linux")
 

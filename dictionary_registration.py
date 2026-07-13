@@ -34,6 +34,11 @@ _STRIP_EDGE_CHARS = " 　\t\r\n,，.．:：;；!?！？/／()（）[]［］{}｛
 _TRAILING_NOISE_RE = re.compile(
     r"(?:で|として|を)?\s*(?:辞書登録|単語登録|変換登録|登録)(?:して|しといて|お願いします|頼む|お願い)?\s*$"
 )
+_CLIPBOARD_RESTORE_FAILURE_MARKER = "SEIKA_CLIPBOARD_RESTORE_FAILED"
+
+
+class DictionaryRegistrationClipboardRestoreError(RuntimeError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -223,13 +228,29 @@ class DictionaryRegistrationClient:
                 self._ensure_text_replacements_modal()
             self._submit_entry(reading=reading, surface=surface)
             self._close_modal()
-        except Exception as exc:
-            self.logger.exception("[dictionary_registration] failed reading=%s surface=%s", reading, surface)
+        except DictionaryRegistrationClipboardRestoreError:
+            self.logger.exception(
+                "[dictionary_registration] clipboard restore failed reading=%s surface=%s",
+                reading,
+                surface,
+            )
             return DictionaryRegistrationResult(
                 status="failed",
                 reading=reading,
                 surface=surface,
-                detail=type(exc).__name__,
+                detail="clipboard_restore_failed",
+            )
+        except Exception as exc:
+            self.logger.exception(
+                "[dictionary_registration] UI operation failed reading=%s surface=%s",
+                reading,
+                surface,
+            )
+            return DictionaryRegistrationResult(
+                status="failed",
+                reading=reading,
+                surface=surface,
+                detail=f"ui_operation_failed:{type(exc).__name__}",
             )
         return DictionaryRegistrationResult(
             status="success",
@@ -276,22 +297,52 @@ tell application "System Events"
     set grp to UI element 1 of UI element 1 of UI element 1 of sheet 1 of front window
     click button 1 of grp
     delay 0.3
-    set originalClipboard to the clipboard
-    set the clipboard to "{safe_reading}"
-    keystroke "v" using command down
-    delay 0.1
-    key code 48
-    delay 0.1
-    set the clipboard to "{safe_surface}"
-    keystroke "v" using command down
-    delay 0.1
-    key code 36
-    delay 0.3
-    set the clipboard to originalClipboard
+    set clipboardCaptured to false
+    set originalClipboard to missing value
+    try
+      set originalClipboard to the clipboard
+      set clipboardCaptured to true
+      set the clipboard to "{safe_reading}"
+      keystroke "v" using command down
+      delay 0.1
+      key code 48
+      delay 0.1
+      set the clipboard to "{safe_surface}"
+      keystroke "v" using command down
+      delay 0.1
+      key code 36
+      delay 0.3
+    on error originalErrorMessage number originalErrorNumber
+      if clipboardCaptured then
+        try
+          set the clipboard to originalClipboard
+        on error restoreErrorMessage number restoreErrorNumber
+          error "{_CLIPBOARD_RESTORE_FAILURE_MARKER}" number restoreErrorNumber
+        end try
+      end if
+      error originalErrorMessage number originalErrorNumber
+    end try
+    try
+      set the clipboard to originalClipboard
+    on error restoreErrorMessage number restoreErrorNumber
+      error "{_CLIPBOARD_RESTORE_FAILURE_MARKER}" number restoreErrorNumber
+    end try
   end tell
 end tell
 """
-        self._osascript_runner(script)
+        try:
+            self._osascript_runner(script)
+        except Exception as exc:
+            error_parts = [str(exc)]
+            for attribute in ("stderr", "stdout"):
+                value = getattr(exc, attribute, None)
+                if value:
+                    error_parts.append(str(value))
+            if _CLIPBOARD_RESTORE_FAILURE_MARKER in "\n".join(error_parts):
+                raise DictionaryRegistrationClipboardRestoreError(
+                    "clipboard restoration failed"
+                ) from exc
+            raise
 
     def _close_modal(self) -> None:
         script = """

@@ -124,6 +124,9 @@ join_feature = JoinFeature(
     conversation_agent=conversation_agent,
     discord_client=client,
     talk_memory=talk_memory,
+    # Resolve at message time so dictionary registration shares the exact
+    # command authorization policy defined below, including the env override.
+    is_operator=lambda user_id: _is_operator(user_id),
 )
 starter_feature = StarterFeature(
     config=config,
