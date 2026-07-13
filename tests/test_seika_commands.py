@@ -196,6 +196,37 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             detail="delay=3s token=seika-self-restart-abcd1234",
         )
 
+    async def test_restart_skips_schedule_when_notice_persistence_fails(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+        object.__setattr__(
+            deps,
+            "seika_restart_notifier",
+            SimpleNamespace(
+                mark_scheduled=AsyncMock(side_effect=OSError("disk full")),
+                mark_finished=AsyncMock(),
+                build_scheduled_message=Mock(return_value="scheduled"),
+            ),
+        )
+
+        with patch(
+            "seika_commands.schedule_service_restart",
+            new=AsyncMock(),
+        ) as schedule_service_restart:
+            await handler.restart(interaction)
+
+        schedule_service_restart.assert_not_awaited()
+        interaction.followup.send.assert_awaited_once_with(
+            "再起動状態を保存できなかったため、再起動は予約していません。運用ログを確認してください。",
+            ephemeral=False,
+        )
+        deps.record_audit.assert_called_once_with(
+            user_id=1,
+            command="/seika restart",
+            result="error",
+            detail="restart notice persistence failed; schedule skipped",
+        )
+
     async def test_link_returns_pixiv_monitored_urls(self) -> None:
         handler, deps = self._build_handler()
         interaction = _FakeInteraction(user_id=1, channel_id=10)

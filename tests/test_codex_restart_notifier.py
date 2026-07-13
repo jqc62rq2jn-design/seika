@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from codex_restart_notifier import CodexRestartNotifier
 
@@ -45,6 +46,51 @@ class _FakeLogger:
 
 
 class CodexRestartNotifierTests(unittest.IsolatedAsyncioTestCase):
+    async def test_mark_started_propagates_permission_denied(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            notifier = CodexRestartNotifier(str(Path(tmpdir) / "notices.json"))
+
+            with patch.object(Path, "mkdir", side_effect=PermissionError("denied")):
+                with self.assertRaises(PermissionError):
+                    await notifier.mark_started(
+                        request_id="req-permission",
+                        source="command",
+                        user_id=1,
+                        destination="dm",
+                    )
+
+    async def test_mark_started_propagates_disk_full(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            notifier = CodexRestartNotifier(str(Path(tmpdir) / "notices.json"))
+
+            with patch.object(Path, "write_text", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    await notifier.mark_started(
+                        request_id="req-disk",
+                        source="command",
+                        user_id=1,
+                        destination="dm",
+                    )
+
+    async def test_mark_finished_preserves_record_and_cleans_temp_on_replace_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            notice_path = Path(tmpdir) / "notices.json"
+            notifier = CodexRestartNotifier(str(notice_path))
+            await notifier.mark_started(
+                request_id="req-replace",
+                source="command",
+                user_id=1,
+                destination="dm",
+            )
+
+            with patch.object(Path, "replace", side_effect=OSError("replace failed")):
+                with self.assertRaisesRegex(OSError, "replace failed"):
+                    await notifier.mark_finished("req-replace")
+
+            saved = json.loads(notice_path.read_text(encoding="utf-8"))
+            self.assertIn("req-replace", saved)
+            self.assertFalse((Path(tmpdir) / ".notices.json.tmp").exists())
+
     async def test_notify_pending_restarts_sends_channel_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             notice_path = Path(tmpdir) / "notices.json"

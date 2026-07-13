@@ -13,8 +13,8 @@ from json_state_backup import JsonStateFileTooLargeError, backup_corrupt_json_fi
 class CodexRestartNotifier:
     """Persist pending Codex requests to survive process restarts.
 
-    This lightweight implementation is intentionally defensive:
-    failures in notifier I/O must never break the bot startup path.
+    Persistence failures propagate so lifecycle callers can distinguish them.
+    Startup callers remain responsible for logging and continuing safely.
     """
 
     def __init__(self, notice_path: str) -> None:
@@ -194,16 +194,19 @@ class CodexRestartNotifier:
 
     async def _save(self, data: dict[str, dict[str, Any]]) -> None:
         def _write() -> None:
+            tmp_path = self._path.with_name(f".{self._path.name}.tmp")
             try:
                 self._path.parent.mkdir(parents=True, exist_ok=True)
-                tmp_path = self._path.with_name(f".{self._path.name}.tmp")
                 tmp_path.write_text(
                     json.dumps(data, ensure_ascii=False, sort_keys=True),
                     encoding="utf-8",
                 )
                 tmp_path.replace(self._path)
             except OSError:
-                # Never propagate notifier persistence failures.
-                return
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
 
         await asyncio.to_thread(_write)

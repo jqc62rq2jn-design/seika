@@ -84,6 +84,7 @@ async def run_codex_request(
         return
     request_id = uuid4().hex[:12]
     lifecycle_started = False
+    final_report_delivered = False
 
     if on_started is not None:
         try:
@@ -115,11 +116,13 @@ async def run_codex_request(
                 logger.info("[%s] codex cancelled user_id=%s thread_key=%s", log_key, user_id, mask_sensitive_ids(thread_key))
                 await progress_reporter.flush_pending_progress()
                 await send_tagged("[最終報告]", "codexジョブを中断しました。")
+                final_report_delivered = True
                 return
             except Exception:
                 logger.exception("[%s] codex crashed user_id=%s", log_key, user_id)
                 await progress_reporter.flush_pending_progress()
                 await send_tagged("[最終報告]", "codexジョブの実行に失敗しました。")
+                final_report_delivered = True
                 return
 
             if result.ok:
@@ -134,6 +137,7 @@ async def run_codex_request(
                 masked_reply = mask_sensitive_ids(result.final_message)
                 await progress_reporter.flush_pending_progress(final_text=masked_reply)
                 await send_tagged_chunks("[最終報告]", masked_reply)
+                final_report_delivered = True
                 return
 
             logger.warning(
@@ -147,11 +151,13 @@ async def run_codex_request(
             await progress_reporter.flush_pending_progress()
             if result.timed_out:
                 await send_tagged("[最終報告]", f"codexジョブがタイムアウトしました。run_id={result.run_id}")
+                final_report_delivered = True
                 return
 
             await send_tagged("[最終報告]", f"codexジョブが失敗しました。run_id={result.run_id}")
+            final_report_delivered = True
     finally:
-        if lifecycle_started and on_finished is not None:
+        if lifecycle_started and final_report_delivered and on_finished is not None:
             try:
                 await on_finished(request_id)
             except Exception:

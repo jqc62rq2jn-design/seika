@@ -460,10 +460,20 @@ class SeikaCodexHandlers:
             thread_key=thread_key,
         )
         purged = len(purged_job_ids)
+
+        async def clear_restart_notice(job_id: str) -> None:
+            try:
+                await self.deps.codex_restart_notifier.mark_finished(job_id)
+            except Exception:
+                self.deps.logger.exception(
+                    "[codex_kill] lifecycle finish failed job_id=%s",
+                    job_id,
+                )
+
         if inflight_job_id:
-            await self.deps.codex_restart_notifier.mark_finished(inflight_job_id)
+            await clear_restart_notice(inflight_job_id)
         for job_id in purged_job_ids:
-            await self.deps.codex_restart_notifier.mark_finished(job_id)
+            await clear_restart_notice(job_id)
 
         details = []
         if cancelled:

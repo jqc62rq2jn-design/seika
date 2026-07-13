@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from seika_restart_notifier import (
     SeikaRestartNotifier,
@@ -55,6 +56,46 @@ class _FakeLogger:
 
 
 class SeikaRestartNotifierTests(unittest.IsolatedAsyncioTestCase):
+    async def test_mark_scheduled_propagates_write_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            notifier = SeikaRestartNotifier(
+                notice_path=str(Path(tmpdir) / "restart_notices.json"),
+                style_path=str(Path(tmpdir) / "AGENTS.md"),
+                service_name="seika",
+            )
+
+            with patch.object(Path, "write_text", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    await notifier.mark_scheduled(
+                        request_id="req-write",
+                        destination="channel",
+                        user_id=1,
+                        channel_id=10,
+                    )
+
+    async def test_mark_finished_preserves_record_on_replace_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            notice_path = Path(tmpdir) / "restart_notices.json"
+            notifier = SeikaRestartNotifier(
+                notice_path=str(notice_path),
+                style_path=str(Path(tmpdir) / "AGENTS.md"),
+                service_name="seika",
+            )
+            await notifier.mark_scheduled(
+                request_id="req-replace",
+                destination="channel",
+                user_id=1,
+                channel_id=10,
+            )
+
+            with patch.object(Path, "replace", side_effect=OSError("replace failed")):
+                with self.assertRaisesRegex(OSError, "replace failed"):
+                    await notifier.mark_finished("req-replace")
+
+            saved = json.loads(notice_path.read_text(encoding="utf-8"))
+            self.assertIn("req-replace", saved)
+            self.assertFalse((Path(tmpdir) / ".restart_notices.json.tmp").exists())
+
     def test_load_restart_style_reads_suffix(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             style_path = Path(tmpdir) / "AGENTS.md"
