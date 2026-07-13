@@ -9,3 +9,10 @@
   repository and review the release notes before approval.
 - Keep workflow token permissions read-only unless a narrowly scoped job documents why a write
   permission is required. Checkout credentials must not persist when no later step pushes.
+- Python dependency manifests live in `requirements*.in`; generated `requirements*.txt` files
+  pin every direct and transitive dependency plus every accepted distribution SHA-256. CI and
+  VM bootstrap installs must use `--require-hashes` and must not resolve from the input files.
+- Regenerate locks only with the reviewed uv version in `requirements-lock-tools.txt`. The CI
+  drift check reruns the generator without upgrades, so manifest-only changes fail closed.
+- Dependabot proposes Python updates for review. The scheduled dependency-security workflow
+  audits every supported Python 3.10+ marker branch and publishes CycloneDX JSON SBOMs.

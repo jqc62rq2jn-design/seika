@@ -62,18 +62,18 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 
 ## Setup
 
-1. Python 3.9+ を用意
-2. 依存関係をインストール（join/starter/link_translation）
+1. セキュリティ更新が提供されている Python 3.10+ を用意（CI確認対象は 3.10 / 3.11 / 3.14）
+2. SHA-256検証付きロックから依存関係をインストール（join/starter/link_translation）
 
 ```bash
-pip install -r requirements.txt
+python -m pip install --require-hashes -r requirements.txt
 ```
 
-3. `x_feed` を使う場合は追加依存をインストール
+3. `x_feed` を使う場合はcore依存を含む専用ロックをインストール
 
 ```bash
-pip install -r requirements-x-feed.txt
-playwright install chromium
+python -m pip install --require-hashes -r requirements-x-feed.txt
+python -m playwright install chromium
 ```
 
 4. `.env` を設定
@@ -522,6 +522,7 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 composition root のcoverage確認:
 
 ```bash
+python -m pip install --require-hashes -r requirements-test.txt
 coverage run --branch --source=. --omit='tests/*' -m unittest discover -s tests -p 'test_*.py'
 coverage report --include='seika.py,seika_runtime.py' --show-missing
 ```
@@ -529,8 +530,8 @@ coverage report --include='seika.py,seika_runtime.py' --show-missing
 `x_feed` を含むフル確認:
 
 ```bash
-pip install -r requirements-x-feed.txt
-playwright install chromium
+python -m pip install --require-hashes -r requirements-x-feed.txt
+python -m playwright install chromium
 python3 -m unittest \
   tests.test_x_feed_config \
   tests.test_x_feed_lock \
@@ -538,6 +539,16 @@ python3 -m unittest \
   tests.test_x_feed_parsing \
   tests.test_x_feed_scraper \
   tests.test_x_feed_service
+```
+
+依存バージョンを変更する場合は `requirements*.in` を編集し、レビュー済みの
+`uv` をハッシュ検証付きで用意してロックを再生成します。引数なしでは既存pinを
+維持し、全更新を意図する場合だけ `--upgrade` を指定します。
+
+```bash
+python -m pip install --require-hashes -r requirements-lock-tools.txt
+scripts/update_python_locks.sh
+# 意図して全依存を更新する場合: scripts/update_python_locks.sh --upgrade
 ```
 
 ## Kintai (Local Headful Debug)

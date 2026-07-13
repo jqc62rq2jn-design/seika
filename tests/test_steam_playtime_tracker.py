@@ -226,7 +226,9 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
                 history_rows = list(csv.DictReader(handle))
             for row in history_rows:
                 row["name"] = dangerous_name
-                row["img_icon_url"] = dangerous_icon
+                row["img_icon_url"] = dangerous_icon.replace(
+                    "\x00", steam_playtime_tracker._CSV_NUL_READ_SENTINEL
+                )
             with history_path.open("w", encoding="utf-8", newline="") as handle:
                 writer = csv.DictWriter(
                     handle,
@@ -234,6 +236,11 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
                 )
                 writer.writeheader()
                 writer.writerows(history_rows)
+            history_path.write_bytes(
+                history_path.read_bytes().replace(
+                    steam_playtime_tracker._CSV_NUL_READ_SENTINEL.encode(), b"\x00"
+                )
+            )
 
             report_paths = update_reports_for_steam_id(
                 steam_id="76561198000000000",

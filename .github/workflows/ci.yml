@@ -26,8 +26,17 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install reviewed lock tooling
+        run: python -m pip install --require-hashes -r requirements-lock-tools.txt
+
+      - name: Validate reproducible dependency locks
+        run: |
+          python scripts/check_python_dependency_locks.py
+          scripts/update_python_locks.sh
+          git diff --exit-code -- 'requirements*.txt'
+
       - name: Install Ruff
-        run: python -m pip install ruff==0.15.21
+        run: python -m pip install --require-hashes -r requirements-lint.txt
 
       - name: Run Ruff
         run: ruff check .
@@ -38,7 +47,8 @@ jobs:
             ops/oracle-always-free/bootstrap_vm.sh \
             ops/oracle-always-free/acceptance_tests.sh \
             ops/oracle-always-free/create_xauthority.sh \
-            ops/oracle-always-free/install_playwright_gui_debug.sh
+            ops/oracle-always-free/install_playwright_gui_debug.sh \
+            scripts/update_python_locks.sh
 
   test-core:
     runs-on: ubuntu-latest
@@ -46,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.9", "3.11"]
+        python-version: ["3.10", "3.11", "3.14"]
 
     steps:
       - name: Checkout
@@ -60,10 +70,7 @@ jobs:
           python-version: "${{ matrix.python-version }}"
 
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install coverage
+        run: python -m pip install --require-hashes -r requirements-test.txt
 
       - name: Run unit tests
         run: |
@@ -88,10 +95,8 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install -r requirements-x-feed.txt
-          playwright install chromium
+          python -m pip install --require-hashes -r requirements-vm.txt
+          python -m playwright install chromium
 
       - name: Run x_feed unit tests
         run: |

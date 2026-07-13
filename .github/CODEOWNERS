@@ -3,3 +3,8 @@
 /.github/dependabot.yml @jqc62rq2jn-design
 /.github/CI_SECURITY.md @jqc62rq2jn-design
 /scripts/check_github_action_pins.py @jqc62rq2jn-design
+/scripts/check_python_dependency_locks.py @jqc62rq2jn-design
+/scripts/materialize_python_lock.py @jqc62rq2jn-design
+/scripts/update_python_locks.sh @jqc62rq2jn-design
+/requirements*.in @jqc62rq2jn-design
+/requirements*.txt @jqc62rq2jn-design
