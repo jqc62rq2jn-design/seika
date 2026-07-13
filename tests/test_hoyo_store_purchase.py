@@ -1,20 +1,202 @@
 from __future__ import annotations
 
+import json
+import tempfile
 import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from unittest.mock import MagicMock
+from unittest.mock import patch
 
 from hoyo_store_purchase import (
+    DEFAULT_PAYMENT_METHOD,
     DEFAULT_PRICE_CAP_YEN,
     ERIDU_FUND_PREMIUM_NAME,
-    MONTHLY_PASS_NAME,
     HoyoStorePurchaseError,
+    HoyoStorePurchaseOutcomeUnknown,
+    MONTHLY_PASS_NAME,
+    assert_no_pending_purchase,
     build_argument_parser,
+    ensure_quantity_one,
     enforce_price_cap,
+    execute_purchase,
     extract_account_summary,
     extract_card_display_name,
+    extract_order_reference,
+    load_pending_purchase,
     normalize_product_name,
+    parse_payment_quantity,
     parse_price_yen,
+    parse_single_final_price_yen,
+    pending_purchase_path,
     resolve_purchase_target,
+    validate_payment_confirmation,
+    write_pending_purchase,
 )
+
+
+VALID_PAYMENT_PANEL = (
+    "お支払い情報\n"
+    "インターノット会員権\n"
+    "数量：1\n"
+    "クレジットカード/デビットカード\n"
+    "**** 1234\n"
+    "合計：JP¥610\n"
+    "支払いに進む"
+)
+
+
+class FakePlaywrightManager:
+    def __init__(self, playwright) -> None:
+        self.playwright = playwright
+
+    async def __aenter__(self):
+        return self.playwright
+
+    async def __aexit__(self, exc_type, exc, traceback) -> bool:
+        return False
+
+
+class ExecutePurchaseHarness:
+    def __init__(
+        self,
+        *,
+        panel_text: str = VALID_PAYMENT_PANEL,
+        wait_side_effect=None,
+        completion_text: str = "お支払いが完了しました。\n注文番号：ORDER_123456",
+        pay_error: Exception | None = None,
+        quantity_error: Exception | None = None,
+        pending_error: Exception | None = None,
+        payment_method_error: Exception | None = None,
+    ) -> None:
+        self.events: list[str] = []
+        self.page = MagicMock()
+        self.page.goto = AsyncMock()
+        self.context = MagicMock()
+        self.context.pages = [self.page]
+        self.context.close = AsyncMock()
+        self.context.new_page = AsyncMock(return_value=self.page)
+        self.launch_context = AsyncMock(return_value=self.context)
+        self.playwright = SimpleNamespace(
+            chromium=SimpleNamespace(launch_persistent_context=self.launch_context)
+        )
+        self.manager = FakePlaywrightManager(self.playwright)
+
+        async def detail_click() -> None:
+            self.events.append("detail_click")
+
+        async def pay_click() -> None:
+            self.events.append("pay_click")
+            if pay_error is not None:
+                raise pay_error
+
+        async def quantity_guard(*args, **kwargs) -> None:
+            self.events.append("quantity_guard")
+            if quantity_error is not None:
+                raise quantity_error
+
+        def payment_guard(**kwargs):
+            self.events.append("payment_guard")
+            return validate_payment_confirmation(**kwargs)
+
+        def pending_write(path, payload) -> None:
+            self.events.append(f"pending:{payload['status']}")
+            if pending_error is not None:
+                raise pending_error
+            write_pending_purchase(path, payload)
+
+        self.detail_button = MagicMock()
+        self.detail_button.click = AsyncMock(side_effect=detail_click)
+        self.pay_button = MagicMock()
+        self.pay_button.click = AsyncMock(side_effect=pay_click)
+        self.wait = AsyncMock(side_effect=wait_side_effect)
+        self.quantity_guard = AsyncMock(side_effect=quantity_guard)
+        self.payment_method_guard = AsyncMock(side_effect=payment_method_error)
+        self.panel_reader = AsyncMock(side_effect=[panel_text, panel_text])
+        self.body_reader = AsyncMock(
+            side_effect=[
+                "チャージアカウント\nUID:\n1300542742\nニックネーム：\ntest-user\n",
+                completion_text,
+            ]
+        )
+        self.stack = ExitStack()
+        self.factory = self.stack.enter_context(
+            patch("hoyo_store_purchase.async_playwright", return_value=self.manager)
+        )
+        self.stack.enter_context(
+            patch("hoyo_store_purchase.ensure_japanese_ui", new=AsyncMock())
+        )
+        self.stack.enter_context(
+            patch("hoyo_store_purchase.login_if_needed", new=AsyncMock())
+        )
+        self.stack.enter_context(patch("hoyo_store_purchase._wait_until", new=self.wait))
+        self.stack.enter_context(patch("hoyo_store_purchase._body_text", new=self.body_reader))
+        self.stack.enter_context(
+            patch("hoyo_store_purchase.open_product_list", new=AsyncMock())
+        )
+        self.stack.enter_context(
+            patch("hoyo_store_purchase.open_product_detail", new=AsyncMock())
+        )
+        self.stack.enter_context(
+            patch("hoyo_store_purchase.ensure_quantity_one", new=self.quantity_guard)
+        )
+        self.stack.enter_context(
+            patch(
+                "hoyo_store_purchase.find_visible_button",
+                new=AsyncMock(
+                    side_effect=[
+                        (self.detail_button, "購入 JP¥610"),
+                        (self.pay_button, "支払いに進む"),
+                    ]
+                ),
+            )
+        )
+        self.stack.enter_context(
+            patch(
+                "hoyo_store_purchase.ensure_payment_method",
+                new=self.payment_method_guard,
+            )
+        )
+        self.stack.enter_context(
+            patch(
+                "hoyo_store_purchase.extract_payment_panel_text",
+                new=self.panel_reader,
+            )
+        )
+        self.stack.enter_context(
+            patch("hoyo_store_purchase.validate_payment_confirmation", side_effect=payment_guard)
+        )
+        self.stack.enter_context(
+            patch("hoyo_store_purchase.write_pending_purchase", side_effect=pending_write)
+        )
+        self.stack.enter_context(
+            patch(
+                "hoyo_store_purchase._save_screenshot",
+                new=AsyncMock(return_value=Path("/tmp/mock-hoyo.png")),
+            )
+        )
+        self.stack.enter_context(
+            patch(
+                "hoyo_store_purchase._save_json",
+                new=AsyncMock(return_value=Path("/tmp/mock-hoyo.json")),
+            )
+        )
+
+    async def run(self, *, user_data_dir: Path, dry_run: bool = False):
+        return await execute_purchase(
+            resolve_purchase_target("マンスリーパス"),
+            user_data_dir=user_data_dir,
+            headless=True,
+            timeout_ms=1_000,
+            price_cap_yen=DEFAULT_PRICE_CAP_YEN,
+            payment_method=DEFAULT_PAYMENT_METHOD,
+            dry_run=dry_run,
+        )
+
+    def close(self) -> None:
+        self.stack.close()
 
 
 class HoyoStorePurchaseTests(unittest.TestCase):
@@ -47,6 +229,80 @@ class HoyoStorePurchaseTests(unittest.TestCase):
     def test_parse_price_yen_prefers_last_jpy_value(self) -> None:
         self.assertEqual(parse_price_yen("JP¥2,700\nJP¥2,480"), 2480)
         self.assertEqual(parse_price_yen("価格\n2,480\n合計\nJP¥2,480"), 2480)
+
+    def test_parse_single_final_price_requires_unambiguous_payment_amount(self) -> None:
+        self.assertEqual(parse_single_final_price_yen("合計\nJP¥610"), 610)
+        self.assertEqual(
+            parse_single_final_price_yen("商品価格 JP¥700\n合計 JP¥610"),
+            610,
+        )
+        with self.assertRaisesRegex(HoyoStorePurchaseError, "複数金額"):
+            parse_single_final_price_yen("JP¥610\nJP¥620")
+        with self.assertRaisesRegex(HoyoStorePurchaseError, "取得できません"):
+            parse_single_final_price_yen("価格は画面で確認")
+
+    def test_validate_payment_confirmation_checks_every_money_guard(self) -> None:
+        confirmation = validate_payment_confirmation(
+            panel_text=VALID_PAYMENT_PANEL,
+            canonical_name=MONTHLY_PASS_NAME,
+            detail_price_yen=610,
+            max_price_yen=DEFAULT_PRICE_CAP_YEN,
+        )
+        self.assertEqual(confirmation.price_yen, 610)
+        self.assertEqual(confirmation.quantity, 1)
+        self.assertTrue(confirmation.saved_card_present)
+
+        invalid_panels = {
+            "商品": VALID_PAYMENT_PANEL.replace(MONTHLY_PASS_NAME, "モノクローム ×60"),
+            "金額": VALID_PAYMENT_PANEL.replace("JP¥610", "JP¥620"),
+            "数量": VALID_PAYMENT_PANEL.replace("数量：1", "数量：2"),
+            "数量を一意": VALID_PAYMENT_PANEL.replace("数量：1\n", ""),
+            "保存済みカード": VALID_PAYMENT_PANEL.replace("**** 1234\n", ""),
+        }
+        for expected_message, panel_text in invalid_panels.items():
+            with self.subTest(expected_message=expected_message):
+                with self.assertRaisesRegex(HoyoStorePurchaseError, expected_message):
+                    validate_payment_confirmation(
+                        panel_text=panel_text,
+                        canonical_name=MONTHLY_PASS_NAME,
+                        detail_price_yen=610,
+                        max_price_yen=DEFAULT_PRICE_CAP_YEN,
+                    )
+
+    def test_parse_payment_quantity_rejects_ambiguous_quantity(self) -> None:
+        self.assertEqual(parse_payment_quantity("数量：1"), 1)
+        with self.assertRaisesRegex(HoyoStorePurchaseError, "一意"):
+            parse_payment_quantity("数量：1\n購入数量：1")
+
+    def test_extract_order_reference_requires_one_reference(self) -> None:
+        self.assertEqual(extract_order_reference("注文番号：ORDER_123456"), "ORDER_123456")
+        with self.assertRaisesRegex(HoyoStorePurchaseError, "一意"):
+            extract_order_reference("お支払いが完了しました。")
+
+    def test_pending_purchase_round_trip_blocks_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = pending_purchase_path(Path(tmp_dir))
+            payload = {
+                "schema_version": 1,
+                "status": "unknown_after_submit",
+                "canonical_name": MONTHLY_PASS_NAME,
+            }
+            write_pending_purchase(path, payload)
+
+            self.assertEqual(load_pending_purchase(path), payload)
+            with self.assertRaisesRegex(
+                HoyoStorePurchaseOutcomeUnknown, "再購入を禁止"
+            ):
+                assert_no_pending_purchase(path)
+
+    def test_pending_purchase_malformed_file_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = pending_purchase_path(Path(tmp_dir))
+            path.write_text("not-json", encoding="utf-8")
+            with self.assertRaisesRegex(
+                HoyoStorePurchaseOutcomeUnknown, "自動購入を停止"
+            ):
+                load_pending_purchase(path)
 
     def test_enforce_price_cap_rejects_over_cap(self) -> None:
         with self.assertRaisesRegex(HoyoStorePurchaseError, "価格上限"):
@@ -84,6 +340,181 @@ class HoyoStorePurchaseTests(unittest.TestCase):
         args = parser.parse_args(["マンスリーパス", "--headed", "--execute"])
         self.assertFalse(args.headless)
         self.assertTrue(args.execute)
+
+
+class HoyoStorePurchaseAsyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ensure_quantity_one_sets_and_verifies_single_control(self) -> None:
+        page = MagicMock()
+        page.evaluate = AsyncMock(return_value={"status": "ok", "value": "1"})
+        await ensure_quantity_one(page)
+        page.evaluate.assert_awaited_once()
+
+        for result in (
+            {"status": "ok", "value": "2"},
+            {"status": "missing", "count": 0},
+            {"status": "ambiguous", "count": 2},
+        ):
+            with self.subTest(result=result):
+                page.evaluate = AsyncMock(return_value=result)
+                with self.assertRaises(HoyoStorePurchaseError):
+                    await ensure_quantity_one(page)
+
+    async def test_execute_clicks_only_after_all_guards_and_pending_checkpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            user_data_dir = Path(tmp_dir)
+            harness = ExecutePurchaseHarness()
+            try:
+                result = await harness.run(user_data_dir=user_data_dir)
+            finally:
+                harness.close()
+
+            self.assertEqual(result.outcome, "confirmed")
+            self.assertEqual(result.order_reference, "ORDER_123456")
+            self.assertEqual(result.price_yen, 610)
+            self.assertEqual(
+                harness.events,
+                [
+                    "quantity_guard",
+                    "detail_click",
+                    "payment_guard",
+                    "payment_guard",
+                    "pending:submitting",
+                    "pay_click",
+                    "pending:confirmed",
+                ],
+            )
+            harness.pay_button.click.assert_awaited_once()
+            harness.context.close.assert_awaited_once()
+            self.assertFalse(pending_purchase_path(user_data_dir).exists())
+
+    async def test_execute_guard_failures_never_click_payment(self) -> None:
+        cases = (
+            (
+                "price mismatch",
+                VALID_PAYMENT_PANEL.replace("JP¥610", "JP¥620"),
+                None,
+            ),
+            (
+                "quantity unknown",
+                VALID_PAYMENT_PANEL.replace("数量：1\n", ""),
+                None,
+            ),
+            (
+                "quantity ui changed",
+                VALID_PAYMENT_PANEL,
+                HoyoStorePurchaseError("quantity UI changed"),
+            ),
+        )
+        for name, panel_text, quantity_error in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp_dir:
+                user_data_dir = Path(tmp_dir)
+                harness = ExecutePurchaseHarness(
+                    panel_text=panel_text,
+                    quantity_error=quantity_error,
+                )
+                try:
+                    with self.assertRaises(HoyoStorePurchaseError):
+                        await harness.run(user_data_dir=user_data_dir)
+                finally:
+                    harness.close()
+
+                harness.pay_button.click.assert_not_awaited()
+                harness.context.close.assert_awaited_once()
+                self.assertFalse(pending_purchase_path(user_data_dir).exists())
+
+    async def test_payment_method_or_checkpoint_failure_never_clicks_payment(self) -> None:
+        cases = (
+            {
+                "name": "payment method",
+                "payment_method_error": HoyoStorePurchaseError("payment method changed"),
+            },
+            {
+                "name": "pending checkpoint",
+                "pending_error": OSError("disk full"),
+            },
+        )
+        for case in cases:
+            with self.subTest(name=case["name"]), tempfile.TemporaryDirectory() as tmp_dir:
+                user_data_dir = Path(tmp_dir)
+                harness = ExecutePurchaseHarness(
+                    pending_error=case.get("pending_error"),
+                    payment_method_error=case.get("payment_method_error"),
+                )
+                try:
+                    with self.assertRaises((HoyoStorePurchaseError, OSError)):
+                        await harness.run(user_data_dir=user_data_dir)
+                finally:
+                    harness.close()
+
+                harness.pay_button.click.assert_not_awaited()
+                harness.context.close.assert_awaited_once()
+                self.assertFalse(pending_purchase_path(user_data_dir).exists())
+
+    async def test_post_submit_failures_are_unknown_and_block_retry(self) -> None:
+        cases = (
+            {
+                "name": "timeout",
+                "wait_side_effect": [
+                    None,
+                    None,
+                    HoyoStorePurchaseError("completion timeout"),
+                ],
+            },
+            {
+                "name": "connection break",
+                "pay_error": RuntimeError("connection lost"),
+            },
+            {
+                "name": "completion dom changed",
+                "completion_text": "お支払いが完了しました。",
+            },
+        )
+        for case in cases:
+            with self.subTest(name=case["name"]), tempfile.TemporaryDirectory() as tmp_dir:
+                user_data_dir = Path(tmp_dir)
+                harness = ExecutePurchaseHarness(
+                    wait_side_effect=case.get("wait_side_effect"),
+                    completion_text=case.get(
+                        "completion_text",
+                        "お支払いが完了しました。\n注文番号：ORDER_123456",
+                    ),
+                    pay_error=case.get("pay_error"),
+                )
+                try:
+                    with self.assertRaisesRegex(
+                        HoyoStorePurchaseOutcomeUnknown, "再購入せず"
+                    ):
+                        await harness.run(user_data_dir=user_data_dir)
+
+                    pending_path = pending_purchase_path(user_data_dir)
+                    pending = json.loads(pending_path.read_text(encoding="utf-8"))
+                    self.assertEqual(pending["status"], "unknown_after_submit")
+                    launch_count = harness.factory.call_count
+                    with self.assertRaisesRegex(
+                        HoyoStorePurchaseOutcomeUnknown, "再購入を禁止"
+                    ):
+                        await harness.run(user_data_dir=user_data_dir)
+                    self.assertEqual(harness.factory.call_count, launch_count)
+                finally:
+                    harness.close()
+
+                harness.pay_button.click.assert_awaited_once()
+                harness.context.close.assert_awaited_once()
+
+    async def test_dry_run_never_creates_pending_or_clicks_payment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            user_data_dir = Path(tmp_dir)
+            harness = ExecutePurchaseHarness()
+            try:
+                result = await harness.run(user_data_dir=user_data_dir, dry_run=True)
+            finally:
+                harness.close()
+
+            self.assertEqual(result.outcome, "dry_run")
+            self.assertEqual(result.order_reference, "")
+            harness.pay_button.click.assert_not_awaited()
+            self.assertFalse(pending_purchase_path(user_data_dir).exists())
+            harness.context.close.assert_awaited_once()
 
 
 if __name__ == "__main__":
