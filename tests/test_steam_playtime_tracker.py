@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import io
 import json
+import os
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -449,22 +452,57 @@ class SteamPlaytimeTrackerTests(unittest.TestCase):
             games=[],
         )
         with tempfile.TemporaryDirectory() as tmp_dir:
-            with patch(
-                "steam_playtime_tracker.SteamOwnedGamesClient.fetch_snapshot",
-                return_value=snapshot,
-            ) as fetch:
-                exit_code = main(
-                    [
-                        "76561198000000000",
-                        "--output-dir",
-                        tmp_dir,
-                        "--api-key",
-                        "secret",
-                    ]
-                )
+            with patch.dict(os.environ, {"STEAM_WEB_API_KEY": "secret"}):
+                with patch(
+                    "steam_playtime_tracker.SteamOwnedGamesClient.fetch_snapshot",
+                    return_value=snapshot,
+                ) as fetch:
+                    exit_code = main(
+                        [
+                            "76561198000000000",
+                            "--output-dir",
+                            tmp_dir,
+                        ]
+                    )
 
         self.assertEqual(exit_code, 0)
         fetch.assert_called_once()
+        self.assertEqual(fetch.call_args.kwargs["api_key"], "secret")
+
+    def test_cli_parser_does_not_store_env_secret_in_namespace_or_help(self) -> None:
+        with patch.dict(os.environ, {"STEAM_WEB_API_KEY": "namespace-secret"}):
+            parser = steam_playtime_tracker.build_argument_parser()
+            args = parser.parse_args(["76561198000000000"])
+
+        self.assertNotIn("api_key", vars(args))
+        self.assertNotIn("namespace-secret", repr(args))
+        self.assertNotIn("--api-key", parser.format_help())
+
+    def test_removed_cli_api_key_is_rejected_without_echoing_secret(self) -> None:
+        for argv in (
+            ["76561198000000000", "--api-key", "argv-secret"],
+            ["76561198000000000", "--api-key=argv-secret"],
+        ):
+            with self.subTest(argv=argv):
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit):
+                        main(argv)
+
+                error_output = stderr.getvalue()
+                self.assertNotIn("argv-secret", error_output)
+                self.assertIn("STEAM_WEB_API_KEY", error_output)
+
+    def test_main_missing_api_key_error_only_points_to_safe_input(self) -> None:
+        stderr = io.StringIO()
+        with patch.dict(os.environ, {"STEAM_WEB_API_KEY": ""}):
+            with redirect_stderr(stderr):
+                with self.assertRaises(SystemExit):
+                    main(["76561198000000000"])
+
+        error_output = stderr.getvalue()
+        self.assertIn("STEAM_WEB_API_KEY", error_output)
+        self.assertNotIn("--api-key", error_output)
 
     def test_parse_steam_ids(self) -> None:
         steam_ids = parse_steam_ids(

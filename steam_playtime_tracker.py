@@ -5,6 +5,7 @@ import csv
 import datetime as dt
 import json
 import os
+import sys
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -1266,11 +1267,6 @@ def build_argument_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("steam_ids", nargs="+", help="記録対象の SteamID64")
     parser.add_argument(
-        "--api-key",
-        default=os.getenv("STEAM_WEB_API_KEY", ""),
-        help="Steam Web API key。未指定時は STEAM_WEB_API_KEY を使います。",
-    )
-    parser.add_argument(
         "--output-dir",
         type=Path,
         default=Path(
@@ -1327,13 +1323,29 @@ def build_argument_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _reject_cli_secret_arguments(
+    parser: argparse.ArgumentParser,
+    argv: list[str],
+) -> None:
+    if any(
+        argument == "--api-key" or argument.startswith("--api-key=")
+        for argument in argv
+    ):
+        parser.error(
+            "--api-key は秘密情報をprocess argvへ露出するため廃止しました。"
+            "STEAM_WEB_API_KEY を使用してください。"
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_argument_parser()
-    args = parser.parse_args(argv)
+    effective_argv = list(sys.argv[1:] if argv is None else argv)
+    _reject_cli_secret_arguments(parser, effective_argv)
+    args = parser.parse_args(effective_argv)
 
-    api_key = args.api_key.strip()
+    api_key = (os.getenv("STEAM_WEB_API_KEY") or "").strip()
     if not api_key:
-        parser.error("--api-key または STEAM_WEB_API_KEY が必要です。")
+        parser.error("STEAM_WEB_API_KEY が必要です。")
     if args.raw_retention_days < 1:
         parser.error("--raw-retention-days は1以上で指定してください。")
     if args.aggregate_retention_days < 1:
