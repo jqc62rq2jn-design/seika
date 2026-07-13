@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 from dataclasses import dataclass
@@ -11,6 +12,10 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from json_state_backup import JsonStateFileTooLargeError, backup_corrupt_json_file, read_json_state_text
+
+
+_YEAR_PROGRESS_NONCE_PERSON = b"seika-year-v1"
+_MAX_DISCORD_NONCE = (1 << 63) - 1
 
 
 @dataclass(frozen=True)
@@ -51,6 +56,21 @@ def build_year_progress_message(snapshot: YearProgressSnapshot) -> str:
     return template.format(year=snapshot.year, percent=snapshot.milestone_percent)
 
 
+def build_year_progress_nonce(
+    *,
+    year: int,
+    milestone_percent: int,
+    channel_id: int,
+) -> int:
+    payload = f"{year}:{milestone_percent}:{channel_id}".encode("utf-8")
+    digest = hashlib.blake2b(
+        payload,
+        digest_size=8,
+        person=_YEAR_PROGRESS_NONCE_PERSON,
+    ).digest()
+    return (int.from_bytes(digest, "big") & _MAX_DISCORD_NONCE) or 1
+
+
 def compute_next_aligned_check_time(now: datetime, interval_seconds: int) -> datetime:
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
@@ -82,6 +102,7 @@ class YearProgressService:
         self.state_path = Path(state_path).expanduser()
         self.task: asyncio.Task | None = None
         self.started = False
+        self._dirty_state: dict[str, Any] | None = None
 
     async def start(self) -> None:
         if not self.enabled:
@@ -136,7 +157,7 @@ class YearProgressService:
         if snapshot.milestone_percent < 5:
             return False
 
-        state, corrupted_state = self._load_state()
+        state, corrupted_state = self._load_effective_state()
         state_year = int(state.get("year", 0) or 0)
         state_milestone = int(state.get("milestone_percent", 0) or 0)
         if corrupted_state:
@@ -179,7 +200,15 @@ class YearProgressService:
                 channel = self.discord_client.get_channel(channel_id)
                 if channel is None:
                     channel = await self.discord_client.fetch_channel(channel_id)
-                await channel.send(message)
+                await channel.send(
+                    message,
+                    nonce=build_year_progress_nonce(
+                        year=snapshot.year,
+                        milestone_percent=snapshot.milestone_percent,
+                        channel_id=channel_id,
+                    ),
+                    enforce_nonce=True,
+                )
                 sent_channel_ids.add(channel_id)
             except Exception:
                 self.logger.exception(
@@ -192,7 +221,16 @@ class YearProgressService:
         if sent_channel_ids == prior_sent_channel_ids:
             return False
 
-        self._save_state(snapshot, sent_channel_ids=sent_channel_ids)
+        if not self._save_state(snapshot, sent_channel_ids=sent_channel_ids):
+            self.logger.error(
+                "[year_progress] notification delivered but state is not durable "
+                "year=%s milestone=%s channels=%s/%s",
+                snapshot.year,
+                snapshot.milestone_percent,
+                len(sent_channel_ids),
+                len(self.channel_ids),
+            )
+            return False
         self.logger.info(
             "[year_progress] notified year=%s milestone=%s channels=%s/%s",
             snapshot.year,
@@ -243,12 +281,21 @@ class YearProgressService:
             return {}, True
         return dict(data), False
 
+    def _load_effective_state(self) -> tuple[dict[str, Any], bool]:
+        if self._dirty_state is None:
+            return self._load_state()
+
+        dirty_state = dict(self._dirty_state)
+        if self._write_state_payload(dirty_state):
+            self._dirty_state = None
+        return dirty_state, False
+
     def _save_state(
         self,
         snapshot: YearProgressSnapshot,
         *,
         sent_channel_ids: set[int] | tuple[int, ...] | list[int],
-    ) -> None:
+    ) -> bool:
         payload = {
             "year": snapshot.year,
             "milestone_percent": snapshot.milestone_percent,
@@ -261,14 +308,29 @@ class YearProgressService:
             ),
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
+        if self._write_state_payload(payload):
+            self._dirty_state = None
+            return True
+        self._dirty_state = payload
+        return False
+
+    def _write_state_payload(self, payload: dict[str, Any]) -> bool:
+        tmp_path = self.state_path.with_suffix(f"{self.state_path.suffix}.tmp")
         try:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
-            self.state_path.write_text(
+            tmp_path.write_text(
                 json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
             )
+            tmp_path.replace(self.state_path)
         except OSError:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
             self.logger.exception("[year_progress] failed to write state path=%s", self.state_path)
+            return False
+        return True
 
     def _extract_sent_channel_ids(self, state: dict[str, Any]) -> set[int]:
         raw = state.get("sent_channel_ids")
