@@ -247,15 +247,19 @@ class SeikaRestartNotifier:
 
     async def _save(self, data: dict[str, dict[str, Any]]) -> None:
         def _write() -> None:
+            tmp_path = self._notice_path.with_name(f".{self._notice_path.name}.tmp")
             try:
                 self._notice_path.parent.mkdir(parents=True, exist_ok=True)
-                tmp_path = self._notice_path.with_name(f".{self._notice_path.name}.tmp")
                 tmp_path.write_text(
                     json.dumps(data, ensure_ascii=False, sort_keys=True),
                     encoding="utf-8",
                 )
                 tmp_path.replace(self._notice_path)
             except OSError:
-                return
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
 
         await asyncio.to_thread(_write)

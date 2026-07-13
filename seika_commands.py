@@ -778,19 +778,48 @@ class SeikaCommandHandlers:
         destination = "channel" if interaction.channel_id else "dm"
         channel_id = interaction.channel_id if destination == "channel" else None
 
-        await self.deps.seika_restart_notifier.mark_scheduled(
-            request_id=request_id,
-            destination=destination,
-            user_id=interaction.user.id,
-            channel_id=channel_id,
-        )
+        try:
+            await self.deps.seika_restart_notifier.mark_scheduled(
+                request_id=request_id,
+                destination=destination,
+                user_id=interaction.user.id,
+                channel_id=channel_id,
+            )
+        except Exception:
+            self.deps.logger.exception(
+                "[restart] failed to persist schedule request_id=%s service=%s",
+                request_id,
+                self.deps.seika_service_name,
+            )
+            self.deps.record_audit(
+                user_id=interaction.user.id,
+                command="/seika restart",
+                result="error",
+                detail="restart notice persistence failed; schedule skipped",
+            )
+            await interaction.followup.send(
+                "再起動状態を保存できなかったため、再起動は予約していません。運用ログを確認してください。",
+                ephemeral=False,
+            )
+            return
+
+        async def clear_scheduled_notice() -> None:
+            try:
+                await self.deps.seika_restart_notifier.mark_finished(request_id)
+            except Exception:
+                self.deps.logger.exception(
+                    "[restart] failed to clear schedule request_id=%s service=%s",
+                    request_id,
+                    self.deps.seika_service_name,
+                )
+
         try:
             ok, detail = await schedule_service_restart(
                 service_name=self.deps.seika_service_name,
                 delay_seconds=self.deps.seika_restart_delay_seconds,
             )
         except Exception as exc:
-            await self.deps.seika_restart_notifier.mark_finished(request_id)
+            await clear_scheduled_notice()
             self.deps.logger.exception(
                 "[restart] schedule raised request_id=%s service=%s",
                 request_id,
@@ -802,7 +831,7 @@ class SeikaCommandHandlers:
             )
             return
         if not ok:
-            await self.deps.seika_restart_notifier.mark_finished(request_id)
+            await clear_scheduled_notice()
             self.deps.logger.error(
                 "[restart] schedule failed request_id=%s service=%s detail=%s",
                 request_id,

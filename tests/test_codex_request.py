@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import tempfile
 import unittest
+from pathlib import Path
 
 from codex_exec import CodexExecConfig, CodexExecResult
 from codex_request import run_codex_request, validate_codex_prompt
+from codex_restart_notifier import CodexRestartNotifier
 
 
 class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
@@ -753,3 +757,69 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(started_ids), 1)
         self.assertEqual(finished_ids, started_ids)
         self.assertTrue(started_ids[0])
+
+    async def test_run_codex_request_keeps_restart_notice_when_final_send_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            notice_path = Path(tmpdir) / "codex_notices.json"
+            notifier = CodexRestartNotifier(str(notice_path))
+            lock = object()
+            released: list[tuple[str, object]] = []
+            finished_ids: list[str] = []
+
+            async def send_text(_text: str) -> None:
+                raise RuntimeError("send boom")
+
+            async def try_acquire(_thread_key: str) -> object:
+                return lock
+
+            async def release(thread_key: str, acquired: object) -> None:
+                released.append((thread_key, acquired))
+
+            async def exec_runner(**_kwargs: object) -> CodexExecResult:
+                return CodexExecResult(
+                    run_id="run-send-failure",
+                    ok=True,
+                    final_message="done",
+                    progress_message_count=0,
+                    progress_agent_message_count=0,
+                    return_code=0,
+                    timed_out=False,
+                )
+
+            async def on_started(request_id: str) -> None:
+                await notifier.mark_started(
+                    request_id=request_id,
+                    source="dm_codex",
+                    user_id=1,
+                    destination="dm",
+                )
+
+            async def on_finished(request_id: str) -> None:
+                finished_ids.append(request_id)
+                await notifier.mark_finished(request_id)
+
+            with self.assertRaisesRegex(RuntimeError, "send boom"):
+                await run_codex_request(
+                    log_key="test",
+                    user_id=1,
+                    prompt="hello",
+                    thread_key="user:1",
+                    lock_busy_message="busy",
+                    send_text=send_text,
+                    split_message=lambda text, _: [text],
+                    max_reply_chars=1800,
+                    output_mode="stream",
+                    lock_try_acquire=try_acquire,
+                    lock_release=release,
+                    exec_config=self.config,
+                    logger=self.logger,
+                    exec_runner=exec_runner,
+                    on_started=on_started,
+                    on_finished=on_finished,
+                )
+
+            saved = json.loads(notice_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(next(iter(saved.values()))["source"], "dm_codex")
+            self.assertEqual(finished_ids, [])
+            self.assertEqual(released, [("user:1", lock)])
