@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fcntl
 import json
 import os
 import re
@@ -12,7 +13,8 @@ import time
 from dataclasses import asdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from external_command_limits import OSASCRIPT_TIMEOUT_SECONDS
@@ -351,9 +353,113 @@ def _is_alarm_process(pid: int) -> bool:
     return _alarm_process_script_path() in command
 
 
-def _write_pid(pid_path: Path) -> None:
+@dataclass(frozen=True)
+class _AlarmPidRecord:
+    pid: int
+    owner_token: str
+
+
+@dataclass
+class _AlarmPidLease:
+    pid_path: Path
+    lock_handle: TextIO
+    record: _AlarmPidRecord
+    released: bool = False
+
+    def release(self) -> None:
+        if self.released:
+            return
+        try:
+            if _read_alarm_pid_record(self.pid_path) == self.record:
+                _cleanup_pid(self.pid_path)
+        finally:
+            try:
+                fcntl.flock(self.lock_handle.fileno(), fcntl.LOCK_UN)
+            finally:
+                self.lock_handle.close()
+                self.released = True
+
+
+_PID_RECORD_PATTERN = re.compile(r"^pid=(\d+)\s+token=([0-9a-f]{32})$")
+
+
+def _alarm_lock_path(pid_path: Path) -> Path:
+    return pid_path.with_name(pid_path.name + ".lock")
+
+
+def _parse_alarm_pid_record(raw: str) -> _AlarmPidRecord | None:
+    normalized = raw.strip()
+    if normalized.isdigit():
+        pid = int(normalized)
+        return _AlarmPidRecord(pid=pid, owner_token="") if pid > 0 else None
+    match = _PID_RECORD_PATTERN.fullmatch(normalized)
+    if match is None:
+        return None
+    pid = int(match.group(1))
+    if pid <= 0:
+        return None
+    return _AlarmPidRecord(pid=pid, owner_token=match.group(2))
+
+
+def _read_alarm_pid_record(pid_path: Path) -> _AlarmPidRecord | None:
+    try:
+        raw = read_local_text(pid_path, max_bytes=PID_TEXT_MAX_BYTES)
+    except (FileNotFoundError, OSError, UnicodeDecodeError, LocalTextFileTooLargeError):
+        return None
+    return _parse_alarm_pid_record(raw)
+
+
+def _write_alarm_pid_record(pid_path: Path, record: _AlarmPidRecord) -> None:
     pid_path.parent.mkdir(parents=True, exist_ok=True)
-    pid_path.write_text(str(os.getpid()), encoding="utf-8")
+    payload = f"pid={record.pid} token={record.owner_token}\n"
+    temp_path = pid_path.with_name(f".{pid_path.name}.{record.owner_token}.tmp")
+    try:
+        with temp_path.open("x", encoding="utf-8") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        temp_path.replace(pid_path)
+    finally:
+        try:
+            temp_path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _try_lock_alarm_file(lock_handle: TextIO) -> bool:
+    try:
+        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+def _open_alarm_lock(pid_path: Path) -> TextIO:
+    lock_path = _alarm_lock_path(pid_path)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    return lock_path.open("a+", encoding="utf-8")
+
+
+def _acquire_alarm_pid_lease(pid_path: Path) -> _AlarmPidLease:
+    lock_handle = _open_alarm_lock(pid_path)
+    if not _try_lock_alarm_file(lock_handle):
+        lock_handle.close()
+        existing = _read_alarm_pid_record(pid_path)
+        suffix = f": pid={existing.pid}" if existing is not None else ""
+        raise ShiftHAlarmError(f"すでにアラームが動作中です{suffix}")
+
+    try:
+        existing = _read_alarm_pid_record(pid_path)
+        if existing is not None and _is_alarm_process(existing.pid):
+            raise ShiftHAlarmError(f"すでにアラームが動作中です: pid={existing.pid}")
+
+        record = _AlarmPidRecord(pid=os.getpid(), owner_token=uuid4().hex)
+        _write_alarm_pid_record(pid_path, record)
+    except Exception:
+        fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+        lock_handle.close()
+        raise
+    return _AlarmPidLease(pid_path=pid_path, lock_handle=lock_handle, record=record)
 
 
 def _cleanup_pid(pid_path: Path) -> None:
@@ -363,41 +469,46 @@ def _cleanup_pid(pid_path: Path) -> None:
         return
 
 
-def _read_pid_text(pid_path: Path) -> str | None:
-    try:
-        return read_local_text(pid_path, max_bytes=PID_TEXT_MAX_BYTES).strip()
-    except FileNotFoundError:
-        return None
-    except (OSError, UnicodeDecodeError, LocalTextFileTooLargeError):
-        _cleanup_pid(pid_path)
-        return ""
-
-
 def stop_alarm_process(pid_path: Path) -> bool:
-    pid_text = _read_pid_text(pid_path)
-    if pid_text is None:
+    if not pid_path.exists():
         return False
-    if not pid_text.isdigit():
-        _cleanup_pid(pid_path)
-        return False
-    pid = int(pid_text)
-    if not _is_alarm_process(pid):
-        _cleanup_pid(pid_path)
-        return False
-    os.kill(pid, signal.SIGTERM)
-    return True
+    lock_handle = _open_alarm_lock(pid_path)
+    lock_acquired = _try_lock_alarm_file(lock_handle)
+    try:
+        record = _read_alarm_pid_record(pid_path)
+        if lock_acquired:
+            # New-format owners hold the sidecar lock for their full lifetime. If the
+            # lock is free, their record is stale even when the PID has been reused.
+            if record is not None and not record.owner_token and _is_alarm_process(record.pid):
+                os.kill(record.pid, signal.SIGTERM)
+                return True
+            _cleanup_pid(pid_path)
+            return False
+
+        if record is None or not record.owner_token:
+            return False
+        if not _is_alarm_process(record.pid):
+            return False
+        if _read_alarm_pid_record(pid_path) != record:
+            return False
+        if _try_lock_alarm_file(lock_handle):
+            lock_acquired = True
+            if _read_alarm_pid_record(pid_path) == record:
+                _cleanup_pid(pid_path)
+            return False
+        if _read_alarm_pid_record(pid_path) != record:
+            return False
+        os.kill(record.pid, signal.SIGTERM)
+        return True
+    finally:
+        if lock_acquired:
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+        lock_handle.close()
 
 
 def run_alarm_loop(config: ShiftHAlarmConfig) -> int:
     pid_path = Path(config.pid_path)
-    if pid_path.exists():
-        try:
-            existing_pid = int(_read_pid_text(pid_path) or "")
-        except ValueError:
-            existing_pid = 0
-        if existing_pid and _is_alarm_process(existing_pid):
-            raise ShiftHAlarmError(f"すでにアラームが動作中です: pid={existing_pid}")
-        _cleanup_pid(pid_path)
+    pid_lease = _acquire_alarm_pid_lease(pid_path)
 
     stop_requested = False
 
@@ -405,20 +516,21 @@ def run_alarm_loop(config: ShiftHAlarmConfig) -> int:
         nonlocal stop_requested
         stop_requested = True
 
-    signal.signal(signal.SIGTERM, _handle_stop)
-    signal.signal(signal.SIGINT, _handle_stop)
-
-    _write_pid(pid_path)
-    started_at = time.monotonic()
-    previous_volume = apply_alarm_volume(config)
-    _display_notification(config.notification_title, config.notification_body)
-    dialog_process = _start_stop_dialog(
-        title=config.notification_title,
-        message=DEFAULT_STOP_DIALOG_MESSAGE,
-        button=DEFAULT_STOP_DIALOG_BUTTON,
-    )
-
+    previous_volume: VolumeSettings | None = None
+    dialog_process: subprocess.Popen[bytes] | None = None
     try:
+        signal.signal(signal.SIGTERM, _handle_stop)
+        signal.signal(signal.SIGINT, _handle_stop)
+
+        started_at = time.monotonic()
+        previous_volume = apply_alarm_volume(config)
+        _display_notification(config.notification_title, config.notification_body)
+        dialog_process = _start_stop_dialog(
+            title=config.notification_title,
+            message=DEFAULT_STOP_DIALOG_MESSAGE,
+            button=DEFAULT_STOP_DIALOG_BUTTON,
+        )
+
         while not stop_requested:
             dialog_requested_stop, dialog_process = _consume_stop_dialog_result(dialog_process)
             if dialog_requested_stop:
@@ -458,9 +570,11 @@ def run_alarm_loop(config: ShiftHAlarmConfig) -> int:
                     break
                 time.sleep(0.2)
     finally:
-        _terminate_process(dialog_process)
-        restore_output_volume(previous_volume)
-        _cleanup_pid(pid_path)
+        try:
+            _terminate_process(dialog_process)
+            restore_output_volume(previous_volume)
+        finally:
+            pid_lease.release()
 
     return 0
 
