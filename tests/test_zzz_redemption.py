@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import tempfile
@@ -508,6 +509,56 @@ class ZZZRedemptionStateTests(unittest.TestCase):
             self.assertEqual(store.state["known_codes"], ["PROMEIA"])
             self.assertEqual(store.state["code_results"]["PROMEIA"]["status"], "already_redeemed")
 
+    def test_success_notification_state_transitions_after_delivery(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = JsonStateStore(Path(tmp_dir) / "zzz_redemption_state.json")
+
+            self.assertTrue(store.queue_success_notification("PROMEIΑ"))
+            self.assertFalse(store.queue_success_notification("PROMEIA"))
+            self.assertEqual(store.pending_success_notification_codes(), ["PROMEIA"])
+
+            store.mark_success_notification_failed("PROMEIA", error="HTTPException")
+            pending = store.state["success_notifications"]["PROMEIA"]
+            self.assertEqual(pending["status"], "pending")
+            self.assertEqual(pending["attempts"], 1)
+            self.assertEqual(pending["last_error"], "HTTPException")
+
+            store.mark_success_notification_sent("PROMEIA")
+            self.assertEqual(store.pending_success_notification_codes(), [])
+            self.assertEqual(
+                store.state["success_notifications"]["PROMEIA"]["status"],
+                "sent",
+            )
+            self.assertFalse(store.queue_success_notification("PROMEIA"))
+
+    def test_legacy_success_result_is_migrated_as_already_notified(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "zzz_redemption_state.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 3,
+                        "known_codes": ["PROMEIA"],
+                        "code_results": {
+                            "PROMEIA": {
+                                "status": "success",
+                                "updated_at": "2026-03-21T12:00:00+00:00",
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            store = JsonStateStore(path)
+
+            self.assertEqual(store.state["schema_version"], 4)
+            self.assertEqual(store.pending_success_notification_codes(), [])
+            self.assertEqual(
+                store.state["success_notifications"]["PROMEIA"]["status"],
+                "sent",
+            )
+
     def test_schedule_retry_respects_due_time(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             store = JsonStateStore(Path(tmp_dir) / "zzz_redemption_state.json")
@@ -820,6 +871,107 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
                 "交換コードを入力しました。交換コード：ZZZFREE100"
             )
             self.assertTrue(state_store.is_known("ZZZFREE100"))
+            self.assertEqual(
+                state_store.state["success_notifications"]["ZZZFREE100"]["status"],
+                "sent",
+            )
+
+    async def test_success_notification_retries_after_send_failure_and_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "zzz_redemption_state.json"
+            state_store = JsonStateStore(state_path)
+            state_store.set_bootstrapped(True)
+            config = self._build_config(state_path=state_path, bootstrap_silent=False)
+            failed_channel = SimpleNamespace(
+                send=AsyncMock(side_effect=RuntimeError("discord unavailable"))
+            )
+            source = SimpleNamespace(
+                fetch_source_text=AsyncMock(return_value="code: ZZZFREE100")
+            )
+            redeemer = SimpleNamespace(
+                redeem_code=AsyncMock(
+                    return_value=SimpleNamespace(success=True, status="success")
+                )
+            )
+            monitor = ZZZRedemptionMonitor(
+                _DummyDiscordClient(failed_channel),
+                config,
+                source,
+                redeemer,
+                state_store,
+            )
+
+            await monitor.check_feed()
+
+            redeemer.redeem_code.assert_awaited_once_with("ZZZFREE100")
+            self.assertTrue(state_store.is_known("ZZZFREE100"))
+            self.assertEqual(
+                state_store.state["success_notifications"]["ZZZFREE100"]["status"],
+                "pending",
+            )
+
+            restarted_store = JsonStateStore(state_path)
+            sent_channel = SimpleNamespace(send=AsyncMock())
+            restarted_redeemer = SimpleNamespace(redeem_code=AsyncMock())
+            restarted_monitor = ZZZRedemptionMonitor(
+                _DummyDiscordClient(sent_channel),
+                config,
+                SimpleNamespace(fetch_source_text=AsyncMock(return_value="")),
+                restarted_redeemer,
+                restarted_store,
+            )
+
+            await restarted_monitor.check_feed()
+            await restarted_monitor.check_feed()
+
+            restarted_redeemer.redeem_code.assert_not_awaited()
+            sent_channel.send.assert_awaited_once_with(
+                "交換コードを入力しました。交換コード：ZZZFREE100"
+            )
+            self.assertEqual(
+                restarted_store.state["success_notifications"]["ZZZFREE100"]["status"],
+                "sent",
+            )
+            reloaded_store = JsonStateStore(state_path)
+            self.assertEqual(
+                reloaded_store.state["success_notifications"]["ZZZFREE100"]["status"],
+                "sent",
+            )
+
+    async def test_success_notification_stays_pending_while_channel_is_paused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "zzz_redemption_state.json"
+            state_store = JsonStateStore(state_path)
+            state_store.queue_success_notification("ZZZFREE100")
+            state_store.save(force=True)
+            config = self._build_config(state_path=state_path, bootstrap_silent=False)
+            discord_channel = SimpleNamespace(send=AsyncMock())
+            enabled = False
+            monitor = ZZZRedemptionMonitor(
+                _DummyDiscordClient(discord_channel),
+                config,
+                SimpleNamespace(fetch_source_text=AsyncMock(return_value="")),
+                SimpleNamespace(redeem_code=AsyncMock()),
+                state_store,
+                notify_allowed_resolver=lambda _: enabled,
+            )
+
+            await monitor.check_feed()
+
+            discord_channel.send.assert_not_awaited()
+            self.assertEqual(
+                state_store.state["success_notifications"]["ZZZFREE100"]["status"],
+                "pending",
+            )
+
+            enabled = True
+            await monitor.check_feed()
+
+            discord_channel.send.assert_awaited_once()
+            self.assertEqual(
+                state_store.state["success_notifications"]["ZZZFREE100"]["status"],
+                "sent",
+            )
 
     async def test_submitted_status_schedules_retry_without_marking_known(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

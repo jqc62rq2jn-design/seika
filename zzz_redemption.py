@@ -585,12 +585,13 @@ class JsonStateStore:
 
     def _default_state(self) -> dict[str, Any]:
         return {
-            "schema_version": 3,
+            "schema_version": 4,
             "bootstrapped": False,
             "known_codes": [],
             "retry_codes": {},
             "code_results": {},
             "processed_posts": {},
+            "success_notifications": {},
         }
 
     def _load(self) -> dict[str, Any]:
@@ -604,7 +605,26 @@ class JsonStateStore:
             loaded["code_results"] = {}
         if not isinstance(loaded.get("processed_posts"), dict):
             loaded["processed_posts"] = {}
-        loaded["schema_version"] = 3
+        if not isinstance(loaded.get("success_notifications"), dict):
+            loaded["success_notifications"] = {}
+        try:
+            schema_version = int(loaded.get("schema_version", 0) or 0)
+        except (TypeError, ValueError):
+            schema_version = 0
+        if schema_version < 4:
+            notifications = loaded["success_notifications"]
+            for raw_code, raw_result in loaded["code_results"].items():
+                if not isinstance(raw_result, dict) or raw_result.get("status") != "success":
+                    continue
+                code = normalize_code_token(str(raw_code))
+                if not code or code in notifications:
+                    continue
+                notifications[code] = {
+                    "status": "sent",
+                    "migrated_from_legacy": True,
+                    "sent_at": clean_env(str(raw_result.get("updated_at", "") or "")),
+                }
+        loaded["schema_version"] = 4
         return loaded
 
     def is_bootstrapped(self) -> bool:
@@ -639,6 +659,86 @@ class JsonStateStore:
     def mark_known_many(self, codes: list[str], *, status: str = "known") -> None:
         for code in codes:
             self.mark_known(code, status=status)
+
+    def queue_success_notification(self, code: str) -> bool:
+        code = normalize_code_token(code)
+        if not code:
+            return False
+        notifications = dict(self.state.setdefault("success_notifications", {}))
+        existing = notifications.get(code)
+        if isinstance(existing, dict) and existing.get("status") in {"pending", "sent"}:
+            return False
+        notifications[code] = {
+            "status": "pending",
+            "queued_at": _isoformat(utc_now()),
+            "attempts": 0,
+            "last_error": "",
+        }
+        self.state["success_notifications"] = notifications
+        self.dirty = True
+        return True
+
+    def pending_success_notification_codes(self) -> list[str]:
+        notifications = self.state.setdefault("success_notifications", {})
+        return [
+            normalize_code_token(str(code))
+            for code, entry in notifications.items()
+            if isinstance(entry, dict)
+            and entry.get("status") == "pending"
+            and normalize_code_token(str(code))
+        ]
+
+    def mark_success_notification_failed(self, code: str, *, error: str) -> None:
+        code = normalize_code_token(code)
+        notifications = dict(self.state.setdefault("success_notifications", {}))
+        entry = notifications.get(code)
+        if not isinstance(entry, dict) or entry.get("status") != "pending":
+            return
+        updated = dict(entry)
+        try:
+            attempts = int(updated.get("attempts", 0) or 0)
+        except (TypeError, ValueError):
+            attempts = 0
+        updated.update(
+            {
+                "attempts": attempts + 1,
+                "last_attempt_at": _isoformat(utc_now()),
+                "last_error": clean_env(error)[:200],
+            }
+        )
+        notifications[code] = updated
+        self.state["success_notifications"] = notifications
+        self.dirty = True
+
+    def mark_success_notification_sent(self, code: str) -> None:
+        code = normalize_code_token(code)
+        notifications = dict(self.state.setdefault("success_notifications", {}))
+        entry = notifications.get(code)
+        if not isinstance(entry, dict) or entry.get("status") != "pending":
+            return
+        updated = dict(entry)
+        updated.update(
+            {
+                "status": "sent",
+                "sent_at": _isoformat(utc_now()),
+                "last_error": "",
+            }
+        )
+        notifications[code] = updated
+        while len(notifications) > self.max_known_codes:
+            removable_code = next(
+                (
+                    candidate_code
+                    for candidate_code, candidate in notifications.items()
+                    if isinstance(candidate, dict) and candidate.get("status") == "sent"
+                ),
+                None,
+            )
+            if removable_code is None:
+                break
+            notifications.pop(removable_code, None)
+        self.state["success_notifications"] = notifications
+        self.dirty = True
 
     def has_terminal_result(self, code: str) -> bool:
         code = normalize_code_token(code)
@@ -1452,6 +1552,7 @@ class ZZZRedemptionMonitor:
                 self.logger.exception("[zzz_redemption] monitor loop failed")
 
     async def check_feed(self) -> None:
+        soft_errors = await self._deliver_pending_success_notifications()
         try:
             posts = await self._fetch_source_posts()
         except Exception as exc:
@@ -1520,10 +1621,9 @@ class ZZZRedemptionMonitor:
                         len(codes),
                         ",".join(codes[:10]),
                     )
-                self._note_success()
+                self._note_success(soft_errors=soft_errors)
                 return
 
-        soft_errors: list[str] = []
         now = utc_now()
         for index, code in enumerate(codes):
             legacy_recheck = (
@@ -1565,11 +1665,13 @@ class ZZZRedemptionMonitor:
             )
             if result.success:
                 self.state_store.mark_known(code, status=result.status)
-                try:
-                    await self._notify_success(code)
-                except Exception as exc:
-                    self.logger.exception("[zzz_redemption] failed to notify success code=%s", code)
-                    soft_errors.append(f"{code}:notify_failed:{type(exc).__name__}")
+                self.state_store.queue_success_notification(code)
+                # Persist the redemption result and outbox record before the
+                # external send so a restart cannot lose the notification.
+                self.state_store.save(force=True)
+                soft_errors.extend(
+                    await self._deliver_pending_success_notifications(codes=[code])
+                )
             elif result.status in {"already_redeemed", "invalid"}:
                 self.state_store.mark_known(code, status=result.status)
             elif result.status == "submitted":
@@ -1638,17 +1740,50 @@ class ZZZRedemptionMonitor:
         self.last_error = f"{type(exc).__name__}: {exc}"
         self.last_error_at = utc_now()
 
-    async def _notify_success(self, code: str) -> None:
+    async def _deliver_pending_success_notifications(
+        self,
+        *,
+        codes: list[str] | None = None,
+    ) -> list[str]:
+        pending = self.state_store.pending_success_notification_codes()
+        if codes is not None:
+            requested = {normalize_code_token(code) for code in codes}
+            pending = [code for code in pending if code in requested]
+        soft_errors: list[str] = []
+        for code in pending:
+            try:
+                sent = await self._notify_success(code)
+            except Exception as exc:
+                self.logger.exception(
+                    "[zzz_redemption] failed to notify success code=%s",
+                    code,
+                )
+                self.state_store.mark_success_notification_failed(
+                    code,
+                    error=type(exc).__name__,
+                )
+                self.state_store.save(force=True)
+                soft_errors.append(f"{code}:notify_failed:{type(exc).__name__}")
+                continue
+            if not sent:
+                soft_errors.append(f"{code}:notify_deferred")
+                continue
+            self.state_store.mark_success_notification_sent(code)
+            self.state_store.save(force=True)
+        return soft_errors
+
+    async def _notify_success(self, code: str) -> bool:
         if self.notify_allowed_resolver is not None and not self.notify_allowed_resolver(
             self.config.notify_channel_id
         ):
-            return
+            return False
         channel = self.discord_client.get_channel(self.config.notify_channel_id)
         if channel is None:
             channel = await self.discord_client.fetch_channel(self.config.notify_channel_id)
         await channel.send(
             f"交換コードを入力しました。交換コード：{code}"[:DISCORD_MESSAGE_MAX_LENGTH]
         )
+        return True
 
 
 def create_browser_context(playwright, config: MonitorConfig):
