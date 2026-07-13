@@ -33,12 +33,12 @@
 ## SSH接続（ローカルから）
 
 ```bash
-./ops/oracle-always-free/ssh_to_vm.sh
+./ops/oracle-always-free/ssh_to_vm.sh ubuntu@<PUBLIC_IP> ~/.ssh/seika-vm.key
 ```
 
-- 既定接続先: `ubuntu@161.33.201.103`
-- 既定鍵: `./ssh-key-2026-02-10-3.key`
-- 変更する場合は引数または環境変数で上書きできます。
+- 接続先と秘密鍵pathは両方必須です。repo内の固定値や鍵の自動探索は行いません。
+- 引数を省略する場合は、`SEIKA_VM_HOST` と `SEIKA_SSH_KEY_PATH` を両方明示してください。
+- `ssh_seika.command` を引数なしで開いた場合も、接続先と秘密鍵pathを対話入力します。
 
 ## 最短実行順
 
