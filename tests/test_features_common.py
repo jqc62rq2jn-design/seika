@@ -1,10 +1,19 @@
 from __future__ import annotations
 
+import datetime as dt
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from features.common import send_chat_response, split_chat_response
+from features.common import (
+    record_bot_message_activity,
+    record_human_message_activity,
+    send_chat_response,
+    split_chat_response,
+    summarize_bot_behavior_metrics,
+)
+from seika_state import create_runtime_state
+from tests.test_support import make_config
 
 
 class _TypingContext:
@@ -101,6 +110,52 @@ class SendChatResponseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(typing_context.exit_count, 2)
         self.assertEqual(sleep_mock.await_count, 2)
         sleep_mock.assert_any_await(5.0)
+
+
+class BotBehaviorMetricsTests(unittest.TestCase):
+    def test_split_delivery_counts_each_message_without_creating_internal_reply_samples(self) -> None:
+        state = create_runtime_state(make_config())
+        channel_id = 456
+        now = dt.datetime(2026, 7, 14, 1, 0, tzinfo=dt.timezone.utc)
+        record_human_message_activity(
+            state=state,
+            channel_id=channel_id,
+            message_at=now - dt.timedelta(seconds=2),
+        )
+        record_human_message_activity(
+            state=state,
+            channel_id=channel_id,
+            message_at=now - dt.timedelta(seconds=1),
+        )
+
+        record_bot_message_activity(
+            state=state,
+            channel_id=channel_id,
+            sent_at=now,
+            message_count=3,
+        )
+        summary = summarize_bot_behavior_metrics(
+            state=state,
+            channel_ids={channel_id},
+            now=now,
+        )
+
+        self.assertEqual(summary.total_bot_messages_last_hour, 3)
+        self.assertEqual(summary.channels[0].recent_message_count, 5)
+        self.assertAlmostEqual(summary.recent_bot_ratio or 0.0, 0.6)
+        self.assertEqual(summary.reply_samples, 0)
+
+    def test_zero_message_delivery_does_not_record_activity(self) -> None:
+        state = create_runtime_state(make_config())
+
+        record_bot_message_activity(
+            state=state,
+            channel_id=456,
+            message_count=0,
+        )
+
+        self.assertEqual(list(state.bot_message_timestamps[456]), [])
+        self.assertEqual(list(state.recent_channel_speakers_are_bot[456]), [])
 
 
 if __name__ == "__main__":

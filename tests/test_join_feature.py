@@ -1561,6 +1561,10 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(first_call.kwargs["mention_author"])
         self.assertEqual(message.channel.send.await_args_list[1].args, ("二文。",))
         self.assertEqual(message.channel.send.await_args_list[2].args, ("三文。",))
+        self.assertEqual(len(self.state.bot_message_timestamps[channel_id]), 3)
+        recent_speakers = list(self.state.recent_channel_speakers_are_bot[channel_id])
+        self.assertEqual(recent_speakers[-3:], [True, True, True])
+        self.assertEqual(sum(1 for is_bot in recent_speakers if is_bot), 3)
 
     async def test_handle_direct_mention_reply_to_other_user_references_original_message(self) -> None:
         channel_id = 456

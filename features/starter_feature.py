@@ -780,6 +780,7 @@ class StarterFeature:
                     state=self.state,
                     channel_id=channel_id,
                     sent_at=now_sent,
+                    message_count=len(delivery.messages),
                 )
                 self._log_starter_decision(
                     channel_id=channel_id,

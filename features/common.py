@@ -394,10 +394,14 @@ def record_bot_message_activity(
     channel_id: int,
     sent_at: dt.datetime | None = None,
     reply_window_seconds: int = BOT_REPLY_WINDOW_SECONDS,
+    message_count: int = 1,
 ) -> None:
+    count = max(0, int(message_count))
+    if count == 0:
+        return
     now = sent_at or utc_now()
-    state.recent_channel_speakers_are_bot[channel_id].append(True)
-    state.bot_message_timestamps[channel_id].append(now)
+    state.recent_channel_speakers_are_bot[channel_id].extend(True for _ in range(count))
+    state.bot_message_timestamps[channel_id].extend(now for _ in range(count))
     _prune_old_bot_messages(state=state, channel_id=channel_id, now=now)
     _finalize_expired_pending_bot_reply(
         state=state,
