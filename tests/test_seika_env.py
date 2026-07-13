@@ -7,7 +7,7 @@ from seika_env import load_config
 
 
 class SeikaEnvTests(unittest.TestCase):
-    def test_load_config_uses_default_operator_id(self) -> None:
+    def test_load_config_disables_operator_features_without_allowlist(self) -> None:
         env = {
             "TOKEN": "token",
         }
@@ -15,7 +15,10 @@ class SeikaEnvTests(unittest.TestCase):
             with patch("seika_env.load_dotenv", return_value=True):
                 config = load_config()
 
-        self.assertEqual(config.operator_user_ids, {743527170604924939})
+        self.assertEqual(config.operator_user_ids, set())
+        self.assertEqual(config.target_guild_id, 0)
+        self.assertEqual(config.target_channel_ids, set())
+        self.assertFalse(config.allow_all_talk_channels)
         self.assertTrue(config.codex_exec_enabled)
         self.assertFalse(config.direct_mention_enabled)
         self.assertEqual(config.codex_exec_sandbox, "read-only")
@@ -257,6 +260,57 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.tmdb_user_rate_limit, 2)
         self.assertEqual(config.tmdb_channel_rate_limit, 7)
         self.assertEqual(config.tmdb_global_rate_limit, 19)
+
+    def test_load_config_keeps_valid_operator_ids_and_ignores_invalid_tokens(self) -> None:
+        env = {
+            "TOKEN": "token",
+            "SEIKA_OPERATOR_USER_IDS": "1,invalid,0,-2,3",
+        }
+        with patch.dict("os.environ", env, clear=True):
+            with patch("seika_env.load_dotenv", return_value=True):
+                config = load_config()
+
+        self.assertEqual(config.operator_user_ids, {1, 3})
+
+    def test_load_config_disables_operator_features_when_all_tokens_are_invalid(self) -> None:
+        env = {
+            "TOKEN": "token",
+            "SEIKA_OPERATOR_USER_IDS": "invalid,0,-2",
+        }
+        with patch.dict("os.environ", env, clear=True):
+            with patch("seika_env.load_dotenv", return_value=True):
+                config = load_config()
+
+        self.assertEqual(config.operator_user_ids, set())
+
+    def test_load_config_rejects_invalid_target_ids(self) -> None:
+        env = {
+            "TOKEN": "token",
+            "JOIN_TARGET_GUILD_ID": "invalid",
+            "JOIN_TARGET_CHANNEL_ID": "-1",
+            "JOIN_TARGET_CHANNEL_IDS": "invalid,0,-2",
+        }
+        with patch.dict("os.environ", env, clear=True):
+            with patch("seika_env.load_dotenv", return_value=True):
+                config = load_config()
+
+        self.assertEqual(config.target_guild_id, 0)
+        self.assertEqual(config.target_channel_ids, set())
+        self.assertFalse(config.allow_all_talk_channels)
+
+    def test_load_config_parses_explicit_all_talk_channels_opt_in(self) -> None:
+        env = {
+            "TOKEN": "token",
+            "JOIN_TARGET_GUILD_ID": "123",
+            "JOIN_ALLOW_ALL_TALK_CHANNELS": "true",
+        }
+        with patch.dict("os.environ", env, clear=True):
+            with patch("seika_env.load_dotenv", return_value=True):
+                config = load_config()
+
+        self.assertEqual(config.target_guild_id, 123)
+        self.assertEqual(config.target_channel_ids, set())
+        self.assertTrue(config.allow_all_talk_channels)
 
     def test_load_config_downgrades_danger_full_access_without_explicit_allow(self) -> None:
         env = {

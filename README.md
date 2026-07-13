@@ -205,6 +205,9 @@ daemon はその設定を読みながらバックグラウンドで待機しま�
 - `JOIN_TARGET_GUILD_ID`
 - `JOIN_TARGET_CHANNEL_ID`
 - `JOIN_TARGET_CHANNEL_IDS`
+- `JOIN_ALLOW_ALL_TALK_CHANNELS` (`true`/`false`, default: `false`)
+  - `JOIN_TARGET_GUILD_ID` は必須。channel ID が空の場合、未指定のままでは guild 内 talk を停止する
+  - `true` は指定 guild の全 channel で受動的な talk を許可する明示 opt-in。starter には channel ID の列挙が必要
 - `JOIN_PROBABILITY`
 - `JOIN_MENTION_BOOST`
 - `JOIN_COOLDOWN_SECONDS`
@@ -253,7 +256,7 @@ daemon はその設定を読みながらバックグラウンドで待機しま�
 
 - `SEIKA_OPERATOR_USER_IDS`
   - カンマ区切りで Discord ユーザーIDを指定
-  - デフォルト: `743527170604924939`
+  - 未設定または有効なIDがない場合、operator 専用機能は停止する
 
 ## Instance / Leader Lock Env Vars
 

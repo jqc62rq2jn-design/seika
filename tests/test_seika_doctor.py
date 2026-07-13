@@ -15,7 +15,10 @@ from tests.test_support import make_config
 class SeikaDoctorTests(unittest.TestCase):
     def _config(self, tmp_dir: str) -> SimpleNamespace:
         return SimpleNamespace(
+            target_guild_id=456,
             target_channel_ids={123},
+            allow_all_talk_channels=False,
+            operator_user_ids={789},
             codex_exec_enabled=True,
             codex_exec_sandbox="read-only",
             codex_exec_model="gpt-5.4",
@@ -46,6 +49,43 @@ class SeikaDoctorTests(unittest.TestCase):
         by_name = {check.name: check for check in checks}
         self.assertEqual(by_name["codex.binary"].level, "ERROR")
         self.assertIn("codex.model", by_name)
+
+    def test_generate_doctor_checks_errors_when_talk_scope_and_operators_are_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = self._config(tmp_dir)
+            config.target_guild_id = 0
+            config.target_channel_ids = set()
+            config.operator_user_ids = set()
+
+            checks = generate_doctor_checks(
+                config,
+                x_feed_started=False,
+                which=lambda _: "/usr/bin/codex",
+                run_command=lambda _cmd, _timeout: (0, "ok", ""),
+            )
+
+        by_name = {check.name: check for check in checks}
+        self.assertEqual(by_name["config.target_guild"].level, "ERROR")
+        self.assertEqual(by_name["config.target_channels"].level, "ERROR")
+        self.assertEqual(by_name["config.operators"].level, "ERROR")
+
+    def test_generate_doctor_checks_warns_for_explicit_all_channels(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = self._config(tmp_dir)
+            config.target_channel_ids = set()
+            config.allow_all_talk_channels = True
+
+            checks = generate_doctor_checks(
+                config,
+                x_feed_started=False,
+                which=lambda _: "/usr/bin/codex",
+                run_command=lambda _cmd, _timeout: (0, "ok", ""),
+            )
+
+        by_name = {check.name: check for check in checks}
+        self.assertEqual(by_name["config.target_guild"].level, "OK")
+        self.assertEqual(by_name["config.target_channels"].level, "WARN")
+        self.assertEqual(by_name["config.operators"].level, "OK")
 
     def test_generate_doctor_checks_reports_codex_login_warn(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

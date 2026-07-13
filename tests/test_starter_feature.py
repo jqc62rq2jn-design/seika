@@ -229,6 +229,18 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
             dt.datetime.min.replace(tzinfo=dt.timezone.utc),
         )
 
+    async def test_maybe_start_skips_when_target_guild_is_missing(self) -> None:
+        self.feature.config = replace(self.config, target_guild_id=0)
+        self.state.last_human_message_at[456] = dt.datetime.now(
+            dt.timezone.utc
+        ) - dt.timedelta(seconds=200)
+
+        sent = await self.feature.maybe_start(456)
+
+        self.assertFalse(sent)
+        self.channel.send.assert_not_awaited()
+        self.assertEqual(self.conversation_agent.requests, [])
+
     async def test_maybe_start_counts_usage_when_send_fails(self) -> None:
         channel_id = 456
         now = dt.datetime.now(dt.timezone.utc)

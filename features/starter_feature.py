@@ -16,6 +16,7 @@ from conversation_agent import (
     usage_tokens_from_reply,
 )
 from features.common import format_prompt_chat_transcript
+from features.common import is_explicit_talk_channel
 from features.common import talk_call_block_reason
 from features.common import prompt_safe_model_text
 from features.common import record_bot_message_activity
@@ -496,6 +497,8 @@ class StarterFeature:
     async def seed_last_human_activity(self) -> None:
         now = utc_now()
         for channel_id in sorted(self.config.target_channel_ids):
+            if not is_explicit_talk_channel(self.config, channel_id):
+                continue
             channel = self.discord_client.get_channel(channel_id)
             if channel is None:
                 try:
@@ -520,6 +523,8 @@ class StarterFeature:
             self.state.last_human_message_at[channel_id] = last_seen
 
     async def maybe_start(self, channel_id: int) -> bool:
+        if not is_explicit_talk_channel(self.config, channel_id):
+            return False
         anchor = self.starter_count_anchor(channel_id)
         if anchor is None:
             return False

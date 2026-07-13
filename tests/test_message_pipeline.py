@@ -83,6 +83,13 @@ class MessagePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.link_feature.handle_message.assert_not_called()
         self.join_feature.handle_message.assert_not_called()
 
+    async def test_pipeline_skips_starter_when_target_guild_is_missing(self) -> None:
+        self.pipeline.config = make_config(target_guild_id=0, target_channel_ids={456})
+
+        await self.pipeline.handle_starter_tick(456)
+
+        self.starter_feature.maybe_start.assert_not_awaited()
+
     async def test_pipeline_stops_when_mention_codex_handler_handles_message(self) -> None:
         message = self._build_message(content="<@999> 状態を確認")
         self.mention_codex_handler = AsyncMock(return_value=True)

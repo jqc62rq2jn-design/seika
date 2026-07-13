@@ -6,6 +6,7 @@ import discord
 
 from features.common import (
     in_target_scope,
+    is_explicit_talk_channel,
     is_low_signal,
     normalize_text,
     record_human_message_activity,
@@ -133,6 +134,8 @@ class MessagePipeline:
         await self.join_feature.handle_message(message, channel_id)
 
     async def handle_starter_tick(self, channel_id: int) -> None:
+        if not is_explicit_talk_channel(self.config, channel_id):
+            return
         if not self._feature_allowed(channel_id, "starter"):
             return
         if self.state.feature_paused.get("starter", False):
