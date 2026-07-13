@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import tempfile
 import unittest
 from pathlib import Path
@@ -45,7 +46,8 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("--json", command)
         self.assertIn("--model", command)
         self.assertIn("gpt-5.3-codex", command)
-        self.assertEqual(command[-1], "hello")
+        self.assertEqual(command[-1], "-")
+        self.assertNotIn("hello", command)
 
     def test_build_resume_command_includes_thread_id(self) -> None:
         config = CodexExecConfig(
@@ -65,7 +67,8 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("resume", command)
         self.assertIn("--json", command)
         self.assertIn("thread-123", command)
-        self.assertEqual(command[-1], "hello")
+        self.assertEqual(command[-1], "-")
+        self.assertNotIn("hello", command)
 
     def test_build_exec_command_includes_images_when_present(self) -> None:
         config = CodexExecConfig(
@@ -387,6 +390,92 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(result.ok)
         self.assertEqual(result.usage_tokens, 150)
+
+    async def test_run_codex_exec_sends_prompt_via_stdin_not_process_argv(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = CodexExecConfig(
+                workspace="/tmp/workspace",
+                sandbox="read-only",
+                model="",
+                timeout_seconds=30,
+                max_reply_chars=1800,
+                thread_state_path=str(Path(tmp_dir) / "threads.json"),
+            )
+            secret_prompt = "private conversation sentinel 8f4d2c"
+            code = """
+import json
+import os
+import subprocess
+import sys
+
+prompt = sys.stdin.read()
+process_command = subprocess.check_output(
+    ["ps", "-o", "command=", "-p", str(os.getpid())],
+    text=True,
+).strip()
+payload = json.dumps(
+    {"argv": sys.argv, "process_command": process_command, "stdin": prompt}
+)
+print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": payload}}))
+"""
+            logger = logging.getLogger("tests.codex_exec.prompt_privacy")
+
+            with (
+                self.assertLogs(logger, level="INFO") as captured_logs,
+                patch(
+                    "codex_exec._build_exec_command",
+                    return_value=["python3", "-c", code, "-"],
+                ),
+            ):
+                result = await run_codex_exec(
+                    prompt=secret_prompt,
+                    config=config,
+                    logger=logger,
+                )
+
+        self.assertTrue(result.ok)
+        observed = json.loads(result.final_message)
+        self.assertEqual(observed["stdin"], secret_prompt)
+        self.assertNotIn(secret_prompt, observed["argv"])
+        self.assertNotIn(secret_prompt, observed["process_command"])
+        self.assertNotIn(secret_prompt, "\n".join(captured_logs.output))
+
+    async def test_run_codex_exec_masks_prompt_repeated_in_failure_stderr(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = CodexExecConfig(
+                workspace="/tmp/workspace",
+                sandbox="read-only",
+                model="",
+                timeout_seconds=30,
+                max_reply_chars=1800,
+                thread_state_path=str(Path(tmp_dir) / "threads.json"),
+            )
+            secret_prompt = "private failure sentinel 412ab9"
+            code = """
+import sys
+
+sys.stderr.write(sys.stdin.read())
+sys.exit(2)
+"""
+            logger = logging.getLogger("tests.codex_exec.prompt_failure_privacy")
+
+            with (
+                self.assertLogs(logger, level="WARNING") as captured_logs,
+                patch(
+                    "codex_exec._build_exec_command",
+                    return_value=["python3", "-c", code, "-"],
+                ),
+            ):
+                result = await run_codex_exec(
+                    prompt=secret_prompt,
+                    config=config,
+                    logger=logger,
+                )
+
+        self.assertFalse(result.ok)
+        combined_logs = "\n".join(captured_logs.output)
+        self.assertNotIn(secret_prompt, combined_logs)
+        self.assertIn("[codex prompt redacted]", combined_logs)
 
     async def test_run_codex_exec_progress_includes_started_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -26,6 +26,7 @@ TASK_HANDOFF_RATIO = 2.0 / 3.0
 TASK_HANDOFF_NOTICE = (
     "[handoff] 実行時間が上限の2/3に達したため、残タスク整理モードへ移行します。"
 )
+CODEX_PROMPT_REDACTION = "[codex prompt redacted]"
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,19 @@ def _read_tail(path: Path, max_chars: int = 1200) -> str:
     return text[-max_chars:]
 
 
+def _mask_codex_diagnostic(text: str, prompt: str) -> str:
+    """Mask a prompt if a failed CLI invocation repeats it in stderr."""
+    safe_text = mask_sensitive_ids(text)
+    candidates = {prompt, prompt.strip()}
+    escaped_prompt = json.dumps(prompt, ensure_ascii=False)[1:-1]
+    if escaped_prompt:
+        candidates.add(escaped_prompt)
+    for candidate in sorted(candidates, key=len, reverse=True):
+        if candidate:
+            safe_text = safe_text.replace(candidate, CODEX_PROMPT_REDACTION)
+    return safe_text
+
+
 @contextmanager
 def _temporary_directory(*, prefix: str):
     try:
@@ -151,7 +165,9 @@ def _build_exec_command(
     for image_path in image_paths:
         if image_path:
             command.extend(["--image", image_path])
-    command.append(prompt)
+    # Keep the prompt out of process argv. Codex treats ``-`` as an explicit
+    # request to read the prompt from stdin.
+    command.append("-")
     return command
 
 
@@ -179,7 +195,9 @@ def _build_resume_command(
         if image_path:
             command.extend(["--image", image_path])
     command.append(thread_id)
-    command.append(prompt)
+    # Keep the prompt out of process argv. Codex resume supports stdin when
+    # the prompt argument is ``-``.
+    command.append("-")
     return command
 
 
@@ -526,6 +544,7 @@ def _select_initial_command(
 async def _run_codex_phase(
     *,
     command: list[str],
+    prompt: str,
     stderr_path: Path,
     timeout_seconds: int,
     on_agent_message: Callable[[str], Awaitable[None]] | None,
@@ -533,6 +552,7 @@ async def _run_codex_phase(
 ) -> tuple[int, bool, str, str, int, int, int | None]:
     return await _run_command(
         command,
+        stdin_text=prompt,
         stderr_path=stderr_path,
         timeout_seconds=timeout_seconds,
         on_agent_message=on_agent_message,
@@ -559,7 +579,7 @@ async def _retry_resume_as_exec_if_needed(
         return result
 
     stderr_tail = _read_tail(stderr_path)
-    safe_stderr_tail = mask_sensitive_ids(stderr_tail)
+    safe_stderr_tail = _mask_codex_diagnostic(stderr_tail, prompt)
     if stderr_tail:
         logger.warning(
             "[codex] resume failed run_id=%s thread_id=%s code=%s stderr_tail=%s",
@@ -581,6 +601,7 @@ async def _retry_resume_as_exec_if_needed(
             if image_paths
             else _build_exec_command(prompt, config)
         ),
+        prompt=prompt,
         stderr_path=stderr_path,
         timeout_seconds=first_phase_timeout,
         on_agent_message=on_agent_message,
@@ -635,6 +656,7 @@ async def _run_task_handoff_if_needed(
         except Exception:
             logger.warning("[codex] handoff callback failed", exc_info=True)
 
+    handoff_prompt = _build_task_handoff_prompt()
     (
         handoff_return_code,
         handoff_timed_out,
@@ -646,18 +668,19 @@ async def _run_task_handoff_if_needed(
     ) = await _run_codex_phase(
         command=(
             _build_resume_command(
-                _build_task_handoff_prompt(),
+                handoff_prompt,
                 handoff_thread_id,
                 config,
                 image_paths=image_paths,
             )
             if image_paths
             else _build_resume_command(
-                _build_task_handoff_prompt(),
+                handoff_prompt,
                 handoff_thread_id,
                 config,
             )
         ),
+        prompt=handoff_prompt,
         stderr_path=stderr_path,
         timeout_seconds=second_phase_timeout,
         on_agent_message=on_agent_message,
@@ -685,6 +708,7 @@ async def _run_task_handoff_if_needed(
 async def _run_command(
     command: list[str],
     *,
+    stdin_text: str,
     stderr_path: Path,
     timeout_seconds: int,
     on_process_started: Callable[[int], None] | None = None,
@@ -704,6 +728,7 @@ async def _run_command(
                 on_process_started=on_process_started,
                 logger=active_logger,
             )
+            await _write_process_stdin(process, stdin_text)
             timed_out = await _read_process_stream(
                 process=process,
                 started_at=started_at,
@@ -743,6 +768,7 @@ async def _start_codex_process(
 ) -> asyncio.subprocess.Process:
     process = await asyncio.create_subprocess_exec(
         *command,
+        stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=stderr_file,
     )
@@ -752,6 +778,22 @@ async def _start_codex_process(
         except Exception:
             logger.debug("[codex] on_process_started failed", exc_info=True)
     return process
+
+
+async def _write_process_stdin(process: asyncio.subprocess.Process, text: str) -> None:
+    """Send a Codex prompt through a private pipe and close it to signal EOF."""
+    assert process.stdin is not None
+    try:
+        process.stdin.write(text.encode("utf-8"))
+        await process.stdin.drain()
+    except (BrokenPipeError, ConnectionResetError):
+        # The child can exit before consuming stdin (for example, on an
+        # unsupported option). Its return code and stderr remain authoritative.
+        pass
+    finally:
+        process.stdin.close()
+        with contextlib.suppress(Exception):
+            await process.stdin.wait_closed()
 
 
 def _remaining_timeout(started_at: float, timeout_seconds: int) -> float:
@@ -911,6 +953,7 @@ async def run_codex_exec(
                 usage_tokens,
             ) = await _run_codex_phase(
                 command=command,
+                prompt=prompt,
                 stderr_path=stderr_path,
                 timeout_seconds=first_phase_timeout,
                 on_agent_message=on_agent_message,
@@ -1008,7 +1051,7 @@ async def run_codex_exec(
 
         if return_code != 0:
             stderr_tail = _read_tail(stderr_path)
-            safe_stderr_tail = mask_sensitive_ids(stderr_tail)
+            safe_stderr_tail = _mask_codex_diagnostic(stderr_tail, prompt)
             if stderr_tail:
                 active_logger.warning(
                     "[codex] failed run_id=%s code=%s stderr_tail=%s",
