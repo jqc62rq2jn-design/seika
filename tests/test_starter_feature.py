@@ -536,6 +536,7 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.channel.send.await_args_list), 2)
         self.assertEqual(self.channel.send.await_args_list[0].args, ("一文。",))
         self.assertEqual(self.channel.send.await_args_list[1].args, ("二文。",))
+        self.assertEqual(len(self.state.bot_message_timestamps[channel_id]), 2)
 
     async def test_maybe_start_skips_when_codex_exec_disabled(self) -> None:
         channel_id = 456

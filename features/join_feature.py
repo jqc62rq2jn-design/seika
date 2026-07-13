@@ -595,6 +595,7 @@ class JoinFeature:
         sent_at: dt.datetime | None = None,
         feature_name: str | None = None,
         reset_join_streak: bool = False,
+        message_count: int = 1,
     ) -> None:
         now_sent = sent_at or utc_now()
         self.state.last_bot_activity_at[channel_id] = now_sent
@@ -609,6 +610,7 @@ class JoinFeature:
             state=self.state,
             channel_id=channel_id,
             sent_at=now_sent,
+            message_count=message_count,
         )
 
     def _record_direct_reply_trigger(
@@ -811,7 +813,11 @@ class JoinFeature:
             reply_text,
             max_chars=300,
         )
-        self._mark_bot_message_sent(channel_id, feature_name="join")
+        self._mark_bot_message_sent(
+            channel_id,
+            feature_name="join",
+            message_count=len(delivery.messages),
+        )
         self._remember_bot_reply(
             user_id=author_id,
             user_name=author_name,
@@ -1637,7 +1643,10 @@ class JoinFeature:
                     fallback,
                     max_chars=300,
                 )
-                self._mark_bot_message_sent(channel_id)
+                self._mark_bot_message_sent(
+                    channel_id,
+                    message_count=len(delivery.messages),
+                )
                 self._remember_bot_reply(
                     user_id=author_id,
                     user_name=author_name,
@@ -1681,7 +1690,10 @@ class JoinFeature:
                     fallback,
                     max_chars=300,
                 )
-                self._mark_bot_message_sent(channel_id)
+                self._mark_bot_message_sent(
+                    channel_id,
+                    message_count=len(delivery.messages),
+                )
                 self._remember_bot_reply(
                     user_id=author_id,
                     user_name=author_name,
@@ -1722,7 +1734,10 @@ class JoinFeature:
                     fallback,
                     max_chars=300,
                 )
-                self._mark_bot_message_sent(channel_id)
+                self._mark_bot_message_sent(
+                    channel_id,
+                    message_count=len(delivery.messages),
+                )
                 self._remember_bot_reply(
                     user_id=author_id,
                     user_name=author_name,
@@ -1758,7 +1773,10 @@ class JoinFeature:
                     fallback,
                     max_chars=300,
                 )
-                self._mark_bot_message_sent(channel_id)
+                self._mark_bot_message_sent(
+                    channel_id,
+                    message_count=len(delivery.messages),
+                )
                 self._remember_bot_reply(
                     user_id=author_id,
                     user_name=author_name,
@@ -1813,7 +1831,11 @@ class JoinFeature:
                         reply_text,
                         max_chars=300,
                     )
-                    self._mark_bot_message_sent(channel_id, feature_name="join")
+                    self._mark_bot_message_sent(
+                        channel_id,
+                        feature_name="join",
+                        message_count=len(delivery.messages),
+                    )
                     self._remember_bot_reply(
                         user_id=author_id,
                         user_name=author_name,
@@ -1852,7 +1874,11 @@ class JoinFeature:
                         fallback,
                         max_chars=300,
                     )
-                    self._mark_bot_message_sent(channel_id, feature_name="join")
+                    self._mark_bot_message_sent(
+                        channel_id,
+                        feature_name="join",
+                        message_count=len(delivery.messages),
+                    )
                     self._remember_bot_reply(
                         user_id=author_id,
                         user_name=author_name,
@@ -1986,7 +2012,10 @@ class JoinFeature:
                     fallback,
                     max_chars=300,
                 )
-                self._mark_bot_message_sent(channel_id)
+                self._mark_bot_message_sent(
+                    channel_id,
+                    message_count=len(delivery.messages),
+                )
                 self._remember_bot_reply(
                     user_id=author_id,
                     user_name=author_name,
@@ -2027,7 +2056,10 @@ class JoinFeature:
                     fallback,
                     max_chars=300,
                 )
-                self._mark_bot_message_sent(channel_id)
+                self._mark_bot_message_sent(
+                    channel_id,
+                    message_count=len(delivery.messages),
+                )
                 self._remember_bot_reply(
                     user_id=author_id,
                     user_name=author_name,
@@ -2063,7 +2095,10 @@ class JoinFeature:
                     fallback,
                     max_chars=300,
                 )
-                self._mark_bot_message_sent(channel_id)
+                self._mark_bot_message_sent(
+                    channel_id,
+                    message_count=len(delivery.messages),
+                )
                 self._remember_bot_reply(
                     user_id=author_id,
                     user_name=author_name,
@@ -2145,7 +2180,11 @@ class JoinFeature:
                         reply_text,
                         max_chars=300,
                     )
-                    self._mark_bot_message_sent(channel_id, feature_name="join")
+                    self._mark_bot_message_sent(
+                        channel_id,
+                        feature_name="join",
+                        message_count=len(delivery.messages),
+                    )
                     self._remember_bot_reply(
                         user_id=author_id,
                         user_name=author_name,
@@ -2187,7 +2226,10 @@ class JoinFeature:
                             fallback,
                             max_chars=300,
                         )
-                        self._mark_bot_message_sent(channel_id)
+                        self._mark_bot_message_sent(
+                            channel_id,
+                            message_count=len(delivery.messages),
+                        )
                         self._remember_bot_reply(
                             user_id=author_id,
                             user_name=author_name,
@@ -2441,6 +2483,7 @@ class JoinFeature:
                     channel_id,
                     feature_name="join",
                     reset_join_streak=True,
+                    message_count=len(delivery.messages),
                 )
                 self._remember_bot_reply(
                     user_id=getattr(getattr(message, "author", None), "id", None),
