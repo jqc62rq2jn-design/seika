@@ -3,9 +3,11 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import re
 import subprocess
 from dataclasses import dataclass
 from typing import Any, Mapping
+from uuid import uuid4
 
 from external_command_limits import OSASCRIPT_TIMEOUT_SECONDS
 from kintai_automation import choose_hhmm
@@ -196,7 +198,11 @@ def render_calendar_sync_applescript(
     *,
     target_month: str,
     calendar_name: str = DEFAULT_CALENDAR_NAME,
+    transaction_token: str | None = None,
 ) -> str:
+    token = transaction_token or uuid4().hex
+    if re.fullmatch(r"[0-9a-f]{32}", token) is None:
+        raise ShiftCalendarSyncError("Calendar同期transaction tokenが不正です。")
     month_start = dt.datetime.strptime(f"{target_month}-01 00:00", "%Y-%m-%d %H:%M")
     if month_start.month == 12:
         next_month_start = month_start.replace(year=month_start.year + 1, month=1)
@@ -209,19 +215,25 @@ def render_calendar_sync_applescript(
         else "set targetCal to first calendar whose writable is true"
     )
     marker = f"target_month={target_month}"
+    transaction_marker = f"{MARKER_PREFIX}-staging|token={token}"
     event_blocks: list[str] = []
     for index, event in enumerate(events, start=1):
         start_var = f"eventStart{index}"
         end_var = f"eventEnd{index}"
+        staged_var = f"stagedEvent{index}"
+        staging_description = f"{transaction_marker}|{event.description}"
+        final_description = f"{event.description}|sync_token={token}"
         event_blocks.extend(
             (
                 _render_applescript_date(start_var, event.start_at),
                 _render_applescript_date(end_var, event.end_at),
                 (
                     "tell targetCal\n"
-                    f"    make new event with properties {{summary:{_applescript_quote(event.title)}, start date:{start_var}, end date:{end_var}, description:{_applescript_quote(event.description)}}}\n"
+                    f"    set {staged_var} to make new event with properties {{summary:{_applescript_quote(event.title)}, start date:{start_var}, end date:{end_var}, description:{_applescript_quote(staging_description)}}}\n"
                     "end tell"
                 ),
+                f"copy {staged_var} to end of stagedEvents",
+                f"copy {_applescript_quote(final_description)} to end of finalDescriptions",
                 "set createdCount to createdCount + 1",
             )
         )
@@ -232,11 +244,18 @@ def render_calendar_sync_applescript(
         "    if targetCal is missing value then error \"書き込み可能なカレンダーが見つかりません。\"",
         f"    set markerPrefix to {_applescript_quote(MARKER_PREFIX)}",
         f"    set monthMarker to {_applescript_quote(marker)}",
+        f"    set transactionMarker to {_applescript_quote(transaction_marker)}",
         _render_applescript_date("rangeStart", month_start),
         _render_applescript_date("rangeEnd", next_month_start),
         "    set existingEvents to every event of targetCal",
         "    set eventsToDelete to {}",
+        "    set oldSnapshots to {}",
+        "    set deletedSnapshots to {}",
+        "    set stagedEvents to {}",
+        "    set finalDescriptions to {}",
         "    set deletedCount to 0",
+        "    set createdCount to 0",
+        f"    set expectedCount to {len(events)}",
         "    repeat with existingEvent in existingEvents",
         "        set eventStartDate to start date of existingEvent",
         "        if eventStartDate is less than rangeStart or eventStartDate is greater than or equal to rangeEnd then",
@@ -249,19 +268,117 @@ def render_calendar_sync_applescript(
         "        end try",
         "        if descText is not \"\" and (offset of markerPrefix in descText) is 1 and descText contains monthMarker then",
         "            copy existingEvent to end of eventsToDelete",
+        "            set oldSummary to summary of existingEvent",
+        "            copy start date of existingEvent to oldStart",
+        "            copy end date of existingEvent to oldEnd",
+        "            copy {oldSummary, oldStart, oldEnd, descText} to end of oldSnapshots",
         "        end if",
         "        end if",
         "    end repeat",
-        "    repeat with existingEvent in eventsToDelete",
-        "        delete existingEvent",
-        "        set deletedCount to deletedCount + 1",
-        "    end repeat",
-        "    set createdCount to 0",
+        "    try",
         *event_blocks,
+        "        if createdCount is not expectedCount then error \"staging event count mismatch\"",
+        "        set verifiedCount to 0",
+        "        repeat with stagedEventRef in stagedEvents",
+        "            set stagedEvent to contents of stagedEventRef",
+        "            set stagedDescription to description of stagedEvent",
+        "            if stagedDescription contains transactionMarker then set verifiedCount to verifiedCount + 1",
+        "        end repeat",
+        "        if verifiedCount is not expectedCount then error \"staging event verification failed\"",
+        "        repeat with eventIndex from 1 to expectedCount",
+        "            set stagedEvent to item eventIndex of stagedEvents",
+        "            set description of stagedEvent to item eventIndex of finalDescriptions",
+        "        end repeat",
+        "        set promotedCount to 0",
+        "        repeat with eventIndex from 1 to expectedCount",
+        "            set stagedEvent to item eventIndex of stagedEvents",
+        "            if description of stagedEvent is item eventIndex of finalDescriptions then set promotedCount to promotedCount + 1",
+        "        end repeat",
+        "        if promotedCount is not expectedCount then error \"staging event promotion failed\"",
+        "        repeat with existingIndex from 1 to count of eventsToDelete",
+        "            set existingEvent to item existingIndex of eventsToDelete",
+        "            delete existingEvent",
+        "            copy item existingIndex of oldSnapshots to end of deletedSnapshots",
+        "            set deletedCount to deletedCount + 1",
+        "        end repeat",
         '    return "calendar=" & (name of targetCal) & "|deleted=" & deletedCount & "|created=" & createdCount',
+        "    on error originalMessage number originalNumber",
+        "        set rollbackFailed to false",
+        "        set restoredCount to 0",
+        "        repeat with oldSnapshotRef in deletedSnapshots",
+        "            try",
+        "                set oldSnapshot to contents of oldSnapshotRef",
+        "                set oldSummary to item 1 of oldSnapshot",
+        "                set oldStart to item 2 of oldSnapshot",
+        "                set oldEnd to item 3 of oldSnapshot",
+        "                set oldDescription to item 4 of oldSnapshot",
+        "                tell targetCal",
+        "                    make new event with properties {summary:oldSummary, start date:oldStart, end date:oldEnd, description:oldDescription}",
+        "                end tell",
+        "                set restoredCount to restoredCount + 1",
+        "            on error",
+        "                set rollbackFailed to true",
+        "            end try",
+        "        end repeat",
+        "        if restoredCount is not (count of deletedSnapshots) then set rollbackFailed to true",
+        "        if rollbackFailed is false then",
+        "            repeat with stagedEventRef in stagedEvents",
+        "                try",
+        "                    set stagedEvent to contents of stagedEventRef",
+        "                    delete stagedEvent",
+        "                on error",
+        "                    set rollbackFailed to true",
+        "                end try",
+        "            end repeat",
+        "        end if",
+        "        if rollbackFailed then",
+        "            error \"calendar sync failed; rollback=failed; original=\" & originalMessage number originalNumber",
+        "        else",
+        "            error \"calendar sync failed; rollback=ok; original=\" & originalMessage number originalNumber",
+        "        end if",
+        "    end try",
         "end tell",
     ]
     return "\n".join(body)
+
+
+def render_calendar_staging_cleanup_applescript(
+    *,
+    transaction_token: str,
+    calendar_name: str = DEFAULT_CALENDAR_NAME,
+) -> str:
+    if re.fullmatch(r"[0-9a-f]{32}", transaction_token) is None:
+        raise ShiftCalendarSyncError("Calendar同期transaction tokenが不正です。")
+    select_calendar = (
+        f'set targetCal to first calendar whose name is {_applescript_quote(calendar_name)} and writable is true'
+        if calendar_name
+        else "set targetCal to first calendar whose writable is true"
+    )
+    transaction_marker = f"{MARKER_PREFIX}-staging|token={transaction_token}"
+    return "\n".join(
+        (
+            'tell application "Calendar"',
+            f"    {select_calendar}",
+            "    if targetCal is missing value then error \"書き込み可能なカレンダーが見つかりません。\"",
+            f"    set transactionMarker to {_applescript_quote(transaction_marker)}",
+            "    set stagedEvents to {}",
+            "    repeat with existingEvent in every event of targetCal",
+            "        try",
+            "            set descText to description of existingEvent",
+            "        on error",
+            "            set descText to \"\"",
+            "        end try",
+            "        if descText contains transactionMarker then copy existingEvent to end of stagedEvents",
+            "    end repeat",
+            "    set cleanupCount to 0",
+            "    repeat with stagedEvent in stagedEvents",
+            "        delete stagedEvent",
+            "        set cleanupCount to cleanupCount + 1",
+            "    end repeat",
+            '    return "cleaned=" & cleanupCount',
+            "end tell",
+        )
+    )
 
 
 def _parse_sync_result(stdout: str, *, target_month: str, dry_run: bool, events: tuple[ShiftCalendarEvent, ...]) -> ShiftCalendarSyncResult:
@@ -279,6 +396,31 @@ def _parse_sync_result(stdout: str, *, target_month: str, dry_run: bool, events:
         dry_run=dry_run,
         events=events,
     )
+
+
+def _cleanup_staged_calendar_events(
+    *,
+    transaction_token: str,
+    calendar_name: str,
+) -> tuple[bool, str]:
+    cleanup_script = render_calendar_staging_cleanup_applescript(
+        transaction_token=transaction_token,
+        calendar_name=calendar_name,
+    )
+    try:
+        completed = subprocess.run(
+            ["osascript", "-e", cleanup_script],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=OSASCRIPT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "staging cleanup timed out"
+    if completed.returncode != 0:
+        detail = (completed.stderr or "").strip() or str(completed.returncode)
+        return False, f"staging cleanup failed: {detail}"
+    return True, ""
 
 
 def sync_shift_month_to_calendar(
@@ -304,7 +446,13 @@ def sync_shift_month_to_calendar(
             events=events,
         )
 
-    script = render_calendar_sync_applescript(events, target_month=resolved_month, calendar_name=calendar_name)
+    transaction_token = uuid4().hex
+    script = render_calendar_sync_applescript(
+        events,
+        target_month=resolved_month,
+        calendar_name=calendar_name,
+        transaction_token=transaction_token,
+    )
     try:
         completed = subprocess.run(
             ["osascript", "-e", script],
@@ -314,11 +462,40 @@ def sync_shift_month_to_calendar(
             timeout=OSASCRIPT_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired as exc:
-        raise ShiftCalendarSyncError("Calendar 連携がタイムアウトしました。") from exc
+        cleanup_ok, cleanup_error = _cleanup_staged_calendar_events(
+            transaction_token=transaction_token,
+            calendar_name=calendar_name,
+        )
+        cleanup_detail = (
+            "staging cleanupは完了しました。"
+            if cleanup_ok
+            else f"staging cleanupも失敗しました: {cleanup_error}"
+        )
+        raise ShiftCalendarSyncError(
+            f"Calendar 連携がタイムアウトしました。{cleanup_detail}"
+        ) from exc
     if completed.returncode != 0:
         stderr = (completed.stderr or "").strip()
-        raise ShiftCalendarSyncError(f"Calendar 連携に失敗しました: {stderr or completed.returncode}")
-    return _parse_sync_result(completed.stdout, target_month=resolved_month, dry_run=False, events=events)
+        cleanup_ok, cleanup_error = _cleanup_staged_calendar_events(
+            transaction_token=transaction_token,
+            calendar_name=calendar_name,
+        )
+        cleanup_detail = "" if cleanup_ok else f"; {cleanup_error}"
+        raise ShiftCalendarSyncError(
+            f"Calendar 連携に失敗しました: {stderr or completed.returncode}{cleanup_detail}"
+        )
+    result = _parse_sync_result(
+        completed.stdout,
+        target_month=resolved_month,
+        dry_run=False,
+        events=events,
+    )
+    if result.created_count != len(events):
+        raise ShiftCalendarSyncError(
+            "Calendar 連携の作成件数が一致しません。"
+            f" expected={len(events)} actual={result.created_count}"
+        )
+    return result
 
 
 def build_argument_parser() -> argparse.ArgumentParser:

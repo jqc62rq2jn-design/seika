@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from shift_calendar_sync import MARKER_PREFIX
@@ -17,12 +18,26 @@ from shift_calendar_sync import sync_shift_month_to_calendar
 
 
 class ShiftCalendarSyncTests(unittest.TestCase):
+    TRANSACTION_TOKEN = "d" * 32
+
     def _write_temp_schedule(self, payload: dict[str, object]) -> str:
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         path = Path(tmp_dir.name) / "shift_schedule.json"
         path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         return str(path)
+
+    def _write_single_event_schedule(self) -> str:
+        return self._write_temp_schedule(
+            {
+                "target_month": "2026-05",
+                "owner": "Shoto",
+                "shift_templates": {
+                    "H": {"label": "20:00-08:00", "start_time": "2000", "end_time": "3200"},
+                },
+                "entries": [{"date": "2026-05-01", "shift": "H"}],
+            }
+        )
 
     def test_build_shift_calendar_events_supports_same_day_and_overnight(self) -> None:
         month = {
@@ -66,6 +81,38 @@ class ShiftCalendarSyncTests(unittest.TestCase):
         self.assertIn("シフトH", script)
         self.assertIn("target_month=2026-05", script)
         self.assertIn("createdCount", script)
+
+    def test_render_calendar_sync_stages_and_verifies_before_deleting_old_events(self) -> None:
+        month = {
+            "target_month": "2026-05",
+            "owner": "Shoto",
+            "shift_templates": {
+                "H": {"label": "20:00-08:00", "start_time": "2000", "end_time": "3200"},
+            },
+            "entries": [
+                {"date": "2026-05-01", "shift": "H"},
+                {"date": "2026-05-02", "shift": "H"},
+            ],
+        }
+        events = build_shift_calendar_events(month, source_path="ops/kintai/shift_schedule.json")
+        script = render_calendar_sync_applescript(
+            events,
+            target_month="2026-05",
+            transaction_token=self.TRANSACTION_TOKEN,
+        )
+
+        create_second = script.index("set stagedEvent2 to make new event")
+        verify = script.index("if verifiedCount is not expectedCount")
+        promote = script.index("set description of stagedEvent to item eventIndex of finalDescriptions")
+        delete_old = script.index("repeat with existingIndex from 1 to count of eventsToDelete")
+        restore_old = script.index("repeat with oldSnapshotRef in deletedSnapshots")
+        delete_staged_after_restore = script.index("if rollbackFailed is false then")
+        self.assertLess(create_second, verify)
+        self.assertLess(verify, promote)
+        self.assertLess(promote, delete_old)
+        self.assertLess(delete_old, restore_old)
+        self.assertLess(restore_old, delete_staged_after_restore)
+        self.assertIn(f"{MARKER_PREFIX}-staging|token={self.TRANSACTION_TOKEN}", script)
 
     def test_sync_shift_month_to_calendar_dry_run_uses_requested_month(self) -> None:
         schedule_path = self._write_temp_schedule(
@@ -112,22 +159,16 @@ class ShiftCalendarSyncTests(unittest.TestCase):
         self.assertEqual(args.schedule, "ops/kintai/shift_schedule.json")
 
     def test_sync_shift_month_to_calendar_parses_osascript_result(self) -> None:
-        schedule_path = self._write_temp_schedule(
-            {
-                "target_month": "2026-05",
-                "owner": "Shoto",
-                "shift_templates": {
-                    "H": {"label": "20:00-08:00", "start_time": "2000", "end_time": "3200"},
-                },
-                "entries": [{"date": "2026-05-01", "shift": "H"}],
-            }
-        )
+        schedule_path = self._write_single_event_schedule()
         completed = type(
             "Completed",
             (),
-            {"returncode": 0, "stdout": "calendar=カレンダー|deleted=1|created=2\n", "stderr": ""},
+            {"returncode": 0, "stdout": "calendar=カレンダー|deleted=1|created=1\n", "stderr": ""},
         )()
-        with patch("shift_calendar_sync.subprocess.run", return_value=completed):
+        with (
+            patch("shift_calendar_sync.uuid4", return_value=SimpleNamespace(hex=self.TRANSACTION_TOKEN)),
+            patch("shift_calendar_sync.subprocess.run", return_value=completed),
+        ):
             result = sync_shift_month_to_calendar(
                 schedule_path,
                 target_month="2026-05",
@@ -135,9 +176,9 @@ class ShiftCalendarSyncTests(unittest.TestCase):
             )
         self.assertEqual(result.calendar_name, "カレンダー")
         self.assertEqual(result.deleted_count, 1)
-        self.assertEqual(result.created_count, 2)
+        self.assertEqual(result.created_count, 1)
 
-    def test_sync_shift_month_to_calendar_raises_on_osascript_timeout(self) -> None:
+    def test_create_second_event_failure_rolls_back_before_reporting(self) -> None:
         schedule_path = self._write_temp_schedule(
             {
                 "target_month": "2026-05",
@@ -145,19 +186,90 @@ class ShiftCalendarSyncTests(unittest.TestCase):
                 "shift_templates": {
                     "H": {"label": "20:00-08:00", "start_time": "2000", "end_time": "3200"},
                 },
-                "entries": [{"date": "2026-05-01", "shift": "H"}],
+                "entries": [
+                    {"date": "2026-05-01", "shift": "H"},
+                    {"date": "2026-05-02", "shift": "H"},
+                ],
             }
         )
-        with patch(
-            "shift_calendar_sync.subprocess.run",
-            side_effect=subprocess.TimeoutExpired(cmd=["osascript"], timeout=10),
+        primary_failure = SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr="calendar sync failed; rollback=ok; original=create event 2 failed",
+        )
+        cleanup_success = SimpleNamespace(returncode=0, stdout="cleaned=0\n", stderr="")
+        with (
+            patch("shift_calendar_sync.uuid4", return_value=SimpleNamespace(hex=self.TRANSACTION_TOKEN)),
+            patch(
+                "shift_calendar_sync.subprocess.run",
+                side_effect=[primary_failure, cleanup_success],
+            ) as run_mock,
         ):
-            with self.assertRaisesRegex(ShiftCalendarSyncError, "タイムアウト"):
+            with self.assertRaisesRegex(ShiftCalendarSyncError, "rollback=ok"):
                 sync_shift_month_to_calendar(
                     schedule_path,
                     target_month="2026-05",
                     dry_run=False,
                 )
+
+        self.assertEqual(run_mock.call_count, 2)
+        primary_script = run_mock.call_args_list[0].args[0][2]
+        cleanup_script = run_mock.call_args_list[1].args[0][2]
+        self.assertIn("set stagedEvent2 to make new event", primary_script)
+        self.assertIn(f"token={self.TRANSACTION_TOKEN}", cleanup_script)
+
+    def test_sync_timeout_runs_staging_cleanup_before_raising(self) -> None:
+        schedule_path = self._write_single_event_schedule()
+        cleanup_success = SimpleNamespace(returncode=0, stdout="cleaned=1\n", stderr="")
+        with (
+            patch("shift_calendar_sync.uuid4", return_value=SimpleNamespace(hex=self.TRANSACTION_TOKEN)),
+            patch(
+                "shift_calendar_sync.subprocess.run",
+                side_effect=[
+                    subprocess.TimeoutExpired(cmd=["osascript"], timeout=10),
+                    cleanup_success,
+                ],
+            ) as run_mock,
+        ):
+            with self.assertRaisesRegex(ShiftCalendarSyncError, "staging cleanupは完了"):
+                sync_shift_month_to_calendar(
+                    schedule_path,
+                    target_month="2026-05",
+                    dry_run=False,
+                )
+
+        self.assertEqual(run_mock.call_count, 2)
+        cleanup_script = run_mock.call_args_list[1].args[0][2]
+        self.assertIn(f"{MARKER_PREFIX}-staging|token={self.TRANSACTION_TOKEN}", cleanup_script)
+
+    def test_rollback_failure_and_cleanup_failure_are_both_reported(self) -> None:
+        schedule_path = self._write_single_event_schedule()
+        primary_failure = SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr="calendar sync failed; rollback=failed; original=delete failed",
+        )
+        cleanup_failure = SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr="cleanup denied",
+        )
+        with (
+            patch("shift_calendar_sync.uuid4", return_value=SimpleNamespace(hex=self.TRANSACTION_TOKEN)),
+            patch(
+                "shift_calendar_sync.subprocess.run",
+                side_effect=[primary_failure, cleanup_failure],
+            ),
+        ):
+            with self.assertRaises(ShiftCalendarSyncError) as raised:
+                sync_shift_month_to_calendar(
+                    schedule_path,
+                    target_month="2026-05",
+                    dry_run=False,
+                )
+
+        self.assertIn("rollback=failed", str(raised.exception))
+        self.assertIn("staging cleanup failed: cleanup denied", str(raised.exception))
 
 
 if __name__ == "__main__":
