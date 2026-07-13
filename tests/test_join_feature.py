@@ -1075,6 +1075,79 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         send_arg = message.channel.send.await_args.args[0]
         self.assertIn("辞書登録は読みと語句の両方が必要", send_arg)
 
+    async def test_dictionary_registration_uses_injected_policy_to_deny_config_operator(self) -> None:
+        channel_id = 456
+        self.config = replace(self.config, operator_user_ids={123})
+        self.feature.config = self.config
+        self.feature._is_operator = lambda _user_id: False
+        message = self._build_message(channel_id=channel_id)
+        message.content = "<@999> 「テスト」を「てすと」で辞書登録して"
+        self.dictionary_registration_client.prepared = PreparedDictionaryRegistration(
+            intent_detected=True,
+            reading="てすと",
+            surface="テスト",
+        )
+
+        with self.assertLogs("features.join_feature", level="WARNING") as logs:
+            with patch.object(
+                self.feature,
+                "generate_direct_reply",
+                new=AsyncMock(return_value=("権限外の通常応答", 0)),
+            ):
+                handled = await self.feature.handle_direct_mention_reply(
+                    message,
+                    prompt_text="「テスト」を「てすと」で辞書登録して",
+                )
+
+        self.assertTrue(handled)
+        self.assertEqual(self.dictionary_registration_client.register_calls, [])
+        self.assertIn("authorization denied", "\n".join(logs.output))
+
+    async def test_dictionary_registration_uses_injected_policy_to_allow_command_operator(self) -> None:
+        channel_id = 456
+        self.config = replace(self.config, operator_user_ids=set())
+        self.feature.config = self.config
+        self.feature._is_operator = lambda user_id: user_id == 123
+        message = self._build_message(channel_id=channel_id)
+        message.content = "<@999> 「テスト」を「てすと」で辞書登録して"
+        self.dictionary_registration_client.prepared = PreparedDictionaryRegistration(
+            intent_detected=True,
+            reading="てすと",
+            surface="テスト",
+        )
+        self.dictionary_registration_client.result = DictionaryRegistrationResult(
+            status="success",
+            reading="てすと",
+            surface="テスト",
+        )
+
+        with self.assertLogs("features.join_feature", level="INFO") as logs:
+            handled = await self.feature.handle_direct_mention_reply(
+                message,
+                prompt_text="「テスト」を「てすと」で辞書登録して",
+            )
+
+        self.assertTrue(handled)
+        self.assertEqual(len(self.dictionary_registration_client.register_calls), 1)
+        self.assertIn("authorization allowed", "\n".join(logs.output))
+
+    def test_dictionary_registration_reply_warns_when_clipboard_restore_fails(self) -> None:
+        text = self.feature._dictionary_registration_reply_text(
+            prepared=PreparedDictionaryRegistration(
+                intent_detected=True,
+                reading="てすと",
+                surface="テスト",
+            ),
+            result=DictionaryRegistrationResult(
+                status="failed",
+                reading="てすと",
+                surface="テスト",
+                detail="clipboard_restore_failed",
+            ),
+        )
+
+        self.assertIn("クリップボードも復元できなかった", text)
+
     async def test_generate_join_uses_conversation_agent(self) -> None:
         channel_id = 456
         context = deque(

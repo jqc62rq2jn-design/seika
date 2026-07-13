@@ -6,6 +6,7 @@ import logging
 import random
 import re
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import discord
@@ -98,6 +99,7 @@ class JoinFeature:
         talk_memory: TalkMemoryStore | None = None,
         tmdb_availability_client: TmdbAvailabilityClient | None = None,
         dictionary_registration_client: DictionaryRegistrationClient | None = None,
+        is_operator: Callable[[int], bool] | None = None,
     ) -> None:
         self.config = config
         self.state = state
@@ -116,6 +118,9 @@ class JoinFeature:
         )
         self.dictionary_registration_client = (
             dictionary_registration_client or DictionaryRegistrationClient(logger=self.logger)
+        )
+        self._is_operator = is_operator or (
+            lambda user_id: user_id in self.config.operator_user_ids
         )
 
     def _is_mentioned(self, message: discord.Message) -> bool:
@@ -747,6 +752,11 @@ class JoinFeature:
             )
         if result.status == "unsupported":
             return "この環境では辞書登録できないみたい。macOS 上で実行してね。"
+        if result.detail == "clipboard_restore_failed":
+            return (
+                "辞書登録に失敗し、元のクリップボードも復元できなかったよ。"
+                "大事な内容が残っているか確認してね。"
+            )
         return (
             "辞書登録に失敗したかも。"
             "システム設定を触っていたり、別のモーダルが開いていたら閉じてからもう一度頼んで。"
@@ -764,14 +774,24 @@ class JoinFeature:
         author_name: str,
         prompt_text: str,
     ) -> bool:
-        if author_id not in self.config.operator_user_ids:
-            return False
         prepared = await self.dictionary_registration_client.prepare_request_for_message(
             message,
             prompt_text=prompt_text,
         )
         if not prepared.intent_detected:
             return False
+        if author_id is None or not self._is_operator(author_id):
+            self.logger.warning(
+                "[dictionary_registration] authorization denied channel=%s user_id=%s",
+                channel_id,
+                author_id,
+            )
+            return False
+        self.logger.info(
+            "[dictionary_registration] authorization allowed channel=%s user_id=%s",
+            channel_id,
+            author_id,
+        )
         async with maybe_typing(channel):
             result = await self.dictionary_registration_client.register_prepared_request(prepared)
         reply_text = self._dictionary_registration_reply_text(
