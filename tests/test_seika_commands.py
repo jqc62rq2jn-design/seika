@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from seika_commands import SeikaCommandDeps, SeikaCommandHandlers
 from seika_doctor import DoctorCheck
 from seika_state import create_runtime_state
+from sensitive_masking import SECRET_MASK_TOKEN
 from tests.test_support import make_config
 
 
@@ -145,6 +146,19 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
             result="ok",
             detail="verbose=False public=False",
         )
+
+    async def test_status_masks_prefixed_secret_values(self) -> None:
+        handler, deps = self._build_handler()
+        interaction = _FakeInteraction(user_id=1, channel_id=10)
+        deps.kintai_auto_run_service.status_line = lambda feature_state=None: (
+            f"kintai_auto_run: {feature_state or 'running'} OPENAI_API_KEY=dummy-value"
+        )
+
+        await handler.status(interaction)
+
+        sent_text = interaction.response.send_message.await_args.args[0]
+        self.assertNotIn("dummy-value", sent_text)
+        self.assertIn(f"OPENAI_API_KEY={SECRET_MASK_TOKEN}", sent_text)
 
     async def test_doctor_public_mode_uses_non_ephemeral_followups(self) -> None:
         handler, deps = self._build_handler()
@@ -299,14 +313,20 @@ class SeikaCommandsTests(unittest.IsolatedAsyncioTestCase):
 
         with patch(
             "seika_commands.PixivMonitorConfig.from_env",
-            side_effect=ValueError("PIXIV_TARGET_USER_IDS が空です。"),
+            side_effect=ValueError("PIXIV_TARGET_USER_IDS が空です。 OPENAI_API_KEY=dummy-value"),
         ):
             await handler.link(interaction, feed="pixiv")
 
         interaction.response.defer.assert_awaited_once_with(ephemeral=False, thinking=True)
         interaction.followup.send.assert_awaited_once_with(
-            "pixiv_feed の監視リンクを読み取れませんでした。詳細: PIXIV_TARGET_USER_IDS が空です。",
+            f"pixiv_feed の監視リンクを読み取れませんでした。詳細: "
+            f"PIXIV_TARGET_USER_IDS が空です。 OPENAI_API_KEY={SECRET_MASK_TOKEN}",
             ephemeral=False,
+        )
+        deps.logger.warning.assert_called_once_with(
+            "[command] link config load failed feed=%s: %s",
+            "pixiv",
+            f"PIXIV_TARGET_USER_IDS が空です。 OPENAI_API_KEY={SECRET_MASK_TOKEN}",
         )
         deps.record_audit.assert_not_called()
 

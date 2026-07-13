@@ -455,7 +455,10 @@ class SeikaCommandHandlers:
             result="ok",
             detail=f"verbose={verbose} public={public}",
         )
-        await interaction.response.send_message("\n".join(status_lines), ephemeral=not public)
+        await interaction.response.send_message(
+            mask_sensitive_ids("\n".join(status_lines)),
+            ephemeral=not public,
+        )
 
     async def usage(self, interaction: discord.Interaction) -> None:
         if not await self.deps.ensure_operator(interaction):
@@ -873,9 +876,10 @@ class SeikaCommandHandlers:
         try:
             feature_name, urls = self._build_feed_links(feed)
         except Exception as exc:
-            self.deps.logger.warning("[command] link config load failed feed=%s: %s", feed, exc)
+            safe_error = mask_sensitive_ids(str(exc))
+            self.deps.logger.warning("[command] link config load failed feed=%s: %s", feed, safe_error)
             await interaction.followup.send(
-                f"{self._link_feed_feature_name(feed)} の監視リンクを読み取れませんでした。詳細: {mask_sensitive_ids(str(exc))}",
+                f"{self._link_feed_feature_name(feed)} の監視リンクを読み取れませんでした。詳細: {safe_error}",
                 ephemeral=False,
             )
             return
