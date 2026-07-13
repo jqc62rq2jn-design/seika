@@ -562,6 +562,11 @@ security add-generic-password -a smtp_password -s seika-icloud-smtp -w
 
 - `/seika status`: 既定は `ephemeral`。`public=true` を付けた時だけチャンネル公開で表示し、その場合は ID / path / sandbox 詳細を要約します。
 - `/seika doctor`: 既定は `ephemeral`。`public=true` を付けた時だけチャンネル公開で表示し、その場合は診断詳細を要約します。
+- 破損JSONの `.broken.*` 証跡はstate pathごとに最新5件・10 MiB、
+  同一ディレクトリ配下全体で100件・30日・50 MiBまで保持します。
+  新しく退避した1件は当該pruneで保護され、
+  削除理由とbytesはログへ記録されます。`/seika doctor` の
+  `state.broken_backups` は上限の80%到達時に `WARN` を返します。
 - `/seika status`: 稼働状態と当日トークン使用量（実行中の Git branch / HEAD / dirty 状態を含む）
 - `/seika pause <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|cover_feed|coveredge_feed|apple_newsroom_feed|white_house_feed|openai_release_feed|zzz_redemption>`: 指定機能を停止
 - `/seika resume <join|starter|year_progress|x_feed|pixiv_feed|youtube_feed|cover_feed|coveredge_feed|apple_newsroom_feed|white_house_feed|openai_release_feed|zzz_redemption>`: 指定機能を再開

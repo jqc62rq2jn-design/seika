@@ -10,6 +10,14 @@ from typing import Callable
 from feed_health import FEED_FEATURES, FeedHealthSnapshot
 from features.common import BOT_REPLY_WINDOW_SECONDS
 from features.common import summarize_bot_behavior_metrics
+from json_state_backup import (
+    BROKEN_BACKUP_MAX_AGE_DAYS,
+    BROKEN_BACKUP_MAX_BYTES_PER_PATH,
+    BROKEN_BACKUP_MAX_PER_PATH,
+    BROKEN_BACKUP_MAX_TOTAL_BYTES,
+    BROKEN_BACKUP_MAX_TOTAL_COUNT,
+    collect_broken_backup_usage,
+)
 from seika_env import first_env
 from seika_status import detect_feed_lock_state
 
@@ -76,6 +84,33 @@ def generate_doctor_checks(
     run_command: Callable[[list[str], int], tuple[int, str, str]] = _run_command,
 ) -> list[DoctorCheck]:
     checks: list[DoctorCheck] = []
+
+    backup_roots = {
+        Path(str(getattr(config, attribute))).parent
+        for attribute in (
+            "codex_exec_thread_state_path",
+            "usage_file",
+            "runtime_state_path",
+            "year_progress_state_path",
+            "kintai_auto_run_state_path",
+        )
+        if getattr(config, attribute, "")
+    }
+    broken_backup_usage = collect_broken_backup_usage(backup_roots)
+    checks.append(
+        DoctorCheck(
+            "WARN" if broken_backup_usage.warning else "OK",
+            "state.broken_backups",
+            (
+                f"count={broken_backup_usage.count}/{BROKEN_BACKUP_MAX_TOTAL_COUNT} "
+                f"bytes={broken_backup_usage.total_bytes}/{BROKEN_BACKUP_MAX_TOTAL_BYTES} "
+                f"oldest_age_days={broken_backup_usage.oldest_age_days}/{BROKEN_BACKUP_MAX_AGE_DAYS} "
+                f"max_per_path={broken_backup_usage.max_per_source_count}/{BROKEN_BACKUP_MAX_PER_PATH} "
+                f"max_bytes_per_path={broken_backup_usage.max_per_source_bytes}/"
+                f"{BROKEN_BACKUP_MAX_BYTES_PER_PATH}"
+            ),
+        )
+    )
 
     bot_token = first_env("JOIN_TOKEN", "TOKEN")
     checks.append(

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from sensitive_masking import mask_sensitive_ids
-from json_state_backup import JSON_STATE_MAX_BYTES
+from json_state_backup import JSON_STATE_MAX_BYTES, prune_broken_backups_best_effort
 
 VALID_SANDBOX_MODES = {"read-only", "workspace-write", "danger-full-access"}
 # Keep the handoff path dormant until we need it again for shorter/unstable Codex runtimes.
@@ -228,6 +228,7 @@ def _backup_corrupt_thread_state(path: Path, raw: str) -> Path:
         path,
         backup_path,
     )
+    prune_broken_backups_best_effort(path.parent, protected_path=backup_path)
     return backup_path
 
 
@@ -248,6 +249,7 @@ def _backup_thread_state_file(path: Path) -> Path:
         path,
         backup_path,
     )
+    prune_broken_backups_best_effort(path.parent, protected_path=backup_path)
     return backup_path
 
 

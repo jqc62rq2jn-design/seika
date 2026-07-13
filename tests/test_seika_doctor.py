@@ -80,6 +80,29 @@ class SeikaDoctorTests(unittest.TestCase):
         self.assertEqual(by_name["file.thread_state_dir"].level, "OK")
         self.assertEqual(by_name["file.usage_dir"].level, "OK")
 
+    def test_generate_doctor_checks_warns_for_broken_backup_usage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = self._config(tmp_dir)
+            data_dir = Path(tmp_dir) / "data"
+            data_dir.mkdir(parents=True)
+            for index in range(4):
+                backup = data_dir / (
+                    f"threads.json.broken.2026030{index + 1}T000000.000000Z"
+                )
+                backup.write_text("broken", encoding="utf-8")
+
+            checks = generate_doctor_checks(
+                config,
+                x_feed_started=False,
+                which=lambda _: "/usr/bin/codex",
+                run_command=lambda _cmd, _timeout: (0, "ok", ""),
+            )
+
+        by_name = {check.name: check for check in checks}
+        self.assertEqual(by_name["state.broken_backups"].level, "WARN")
+        self.assertIn("count=4/100", by_name["state.broken_backups"].detail)
+        self.assertIn("max_per_path=4/5", by_name["state.broken_backups"].detail)
+
     def test_generate_doctor_checks_includes_runtime_bot_metrics(self) -> None:
         config = make_config()
         state = create_runtime_state(config)

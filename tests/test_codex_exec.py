@@ -16,6 +16,7 @@ from codex_exec import (
     reset_saved_thread_id,
     run_codex_exec,
 )
+from json_state_backup import BROKEN_BACKUP_MAX_PER_PATH
 
 
 class CodexExecTests(unittest.IsolatedAsyncioTestCase):
@@ -195,6 +196,26 @@ class CodexExecTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(backups), 1)
             self.assertEqual(backups[0].read_text(encoding="utf-8"), "{broken")
             self.assertEqual(json.loads(thread_state_path.read_text(encoding="utf-8")), {})
+
+    def test_corrupt_thread_state_backups_are_retained_with_shared_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            thread_state_path = Path(tmp_dir) / "threads.json"
+            for index in range(BROKEN_BACKUP_MAX_PER_PATH + 2):
+                thread_state_path.write_text(f"{{broken-{index}", encoding="utf-8")
+                self.assertEqual(
+                    read_saved_thread_id(
+                        thread_state_path=str(thread_state_path),
+                        thread_key="channel:123",
+                    ),
+                    "",
+                )
+
+            backups = list(Path(tmp_dir).glob("threads.json.broken.*"))
+            self.assertEqual(len(backups), BROKEN_BACKUP_MAX_PER_PATH)
+            self.assertIn(
+                "{broken-6",
+                {backup.read_text(encoding="utf-8") for backup in backups},
+            )
 
     def test_read_saved_thread_id_backs_up_oversized_thread_state_without_full_parse(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
