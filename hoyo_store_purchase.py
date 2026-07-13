@@ -3,11 +3,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import re
 import unicodedata
 from dataclasses import asdict
 from dataclasses import dataclass
 from datetime import datetime
+from datetime import timezone
 from pathlib import Path
 from typing import Any
 
@@ -73,10 +75,28 @@ DIRECT_ALLOWED_PRODUCTS = {
 MONOCHROME_PRODUCTS = {name for name in DIRECT_ALLOWED_PRODUCTS if name.startswith("モノクローム")}
 JPY_PATTERN = re.compile(r"JP¥\s*([0-9][0-9,]*)")
 CARD_MASK_PATTERN = re.compile(r"\*{4}\s*\d{4}")
+PAYMENT_QUANTITY_PATTERN = re.compile(
+    r"(?:購入)?数量\s*[:：]?\s*(?:[xX×]\s*)?([0-9]+)"
+)
+FINAL_PRICE_PATTERN = re.compile(
+    r"(?:合計|お支払い金額|支払い額|支払額|請求額)"
+    r".{0,30}?JP¥\s*([0-9][0-9,]*)",
+    re.IGNORECASE | re.DOTALL,
+)
+ORDER_REFERENCE_PATTERN = re.compile(
+    r"(?:注文番号|注文ID|オーダーID|取引ID|決済ID)\s*[:：]?\s*([A-Za-z0-9_-]{6,64})",
+    re.IGNORECASE,
+)
+PENDING_PURCHASE_FILENAME = ".seika-hoyo-purchase-pending.json"
+PENDING_PURCHASE_MAX_BYTES = 64 * 1024
 
 
 class HoyoStorePurchaseError(RuntimeError):
     pass
+
+
+class HoyoStorePurchaseOutcomeUnknown(HoyoStorePurchaseError):
+    """決済submit後の成否を安全に確定できない状態。"""
 
 
 @dataclass(frozen=True)
@@ -94,6 +114,14 @@ class AccountSummary:
 
 
 @dataclass(frozen=True)
+class PaymentConfirmation:
+    canonical_name: str
+    price_yen: int
+    quantity: int
+    saved_card_present: bool
+
+
+@dataclass(frozen=True)
 class PurchaseResult:
     requested_name: str
     canonical_name: str
@@ -104,6 +132,8 @@ class PurchaseResult:
     account_nickname: str
     dry_run: bool
     saved_card_present: bool
+    outcome: str
+    order_reference: str
     artifacts: dict[str, str]
 
 
@@ -184,6 +214,140 @@ def parse_price_yen(text: str) -> int:
     if digit_lines:
         return digit_lines[-1]
     raise HoyoStorePurchaseError("価格を抽出できませんでした。")
+
+
+def parse_single_final_price_yen(text: str) -> int:
+    labeled_matches = FINAL_PRICE_PATTERN.findall(text or "")
+    if len(labeled_matches) > 1:
+        raise HoyoStorePurchaseError("お支払い情報に最終金額が複数表示されています。")
+    if len(labeled_matches) == 1:
+        return int(labeled_matches[0].replace(",", ""))
+
+    all_matches = JPY_PATTERN.findall(text or "")
+    if len(all_matches) != 1:
+        if not all_matches:
+            raise HoyoStorePurchaseError("お支払い情報から最終金額を取得できませんでした。")
+        raise HoyoStorePurchaseError(
+            "お支払い情報に複数金額があり、最終金額を一意に特定できません。"
+        )
+    return int(all_matches[0].replace(",", ""))
+
+
+def parse_payment_quantity(text: str) -> int:
+    matches = PAYMENT_QUANTITY_PATTERN.findall(text or "")
+    if len(matches) != 1:
+        raise HoyoStorePurchaseError("お支払い情報から数量を一意に取得できませんでした。")
+    return int(matches[0])
+
+
+def validate_payment_confirmation(
+    *,
+    panel_text: str,
+    canonical_name: str,
+    detail_price_yen: int,
+    max_price_yen: int,
+) -> PaymentConfirmation:
+    normalized_lines = {
+        normalize_product_name(line)
+        for line in (panel_text or "").splitlines()
+        if normalize_product_name(line)
+    }
+    if canonical_name not in normalized_lines:
+        raise HoyoStorePurchaseError(
+            f"お支払い情報パネルで対象商品 `{canonical_name}` を一意に確認できませんでした。"
+        )
+
+    payment_price_yen = parse_single_final_price_yen(panel_text)
+    if detail_price_yen <= 0 or payment_price_yen <= 0:
+        raise HoyoStorePurchaseError("商品価格は1円以上でなければなりません。")
+    if payment_price_yen != detail_price_yen:
+        raise HoyoStorePurchaseError(
+            "商品詳細とお支払い情報の金額が一致しません: "
+            f"detail=JP¥{detail_price_yen:,} payment=JP¥{payment_price_yen:,}"
+        )
+    enforce_price_cap(
+        canonical_name=canonical_name,
+        price_yen=payment_price_yen,
+        max_price_yen=max_price_yen,
+    )
+
+    quantity = parse_payment_quantity(panel_text)
+    if quantity != 1:
+        raise HoyoStorePurchaseError(f"購入数量が1ではありません: {quantity}")
+    saved_card_present = bool(CARD_MASK_PATTERN.search(panel_text))
+    if not saved_card_present:
+        raise HoyoStorePurchaseError("保存済みカードを確認できませんでした。")
+    return PaymentConfirmation(
+        canonical_name=canonical_name,
+        price_yen=payment_price_yen,
+        quantity=quantity,
+        saved_card_present=saved_card_present,
+    )
+
+
+def extract_order_reference(text: str) -> str:
+    matches = ORDER_REFERENCE_PATTERN.findall(text or "")
+    references = list(dict.fromkeys(matches))
+    if len(references) != 1:
+        raise HoyoStorePurchaseError("購入完了画面から注文参照を一意に取得できませんでした。")
+    return references[0]
+
+
+def pending_purchase_path(user_data_dir: Path) -> Path:
+    return user_data_dir / PENDING_PURCHASE_FILENAME
+
+
+def load_pending_purchase(path: Path) -> dict[str, Any] | None:
+    if not path.exists():
+        return None
+    try:
+        if path.stat().st_size > PENDING_PURCHASE_MAX_BYTES:
+            raise HoyoStorePurchaseOutcomeUnknown(
+                f"保留中の決済記録が大きすぎるため自動購入を停止します: {path}"
+            )
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except HoyoStorePurchaseOutcomeUnknown:
+        raise
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HoyoStorePurchaseOutcomeUnknown(
+            f"保留中の決済記録を安全に読めないため自動購入を停止します: {path}"
+        ) from exc
+    if not isinstance(payload, dict):
+        raise HoyoStorePurchaseOutcomeUnknown(
+            f"保留中の決済記録が不正なため自動購入を停止します: {path}"
+        )
+    return payload
+
+
+def assert_no_pending_purchase(path: Path) -> None:
+    pending = load_pending_purchase(path)
+    if pending is None:
+        return
+    status = str(pending.get("status", "unknown"))
+    canonical_name = str(pending.get("canonical_name", "unknown"))
+    order_reference = str(pending.get("order_reference", ""))
+    reference_note = f" order_reference={order_reference}" if order_reference else ""
+    raise HoyoStorePurchaseOutcomeUnknown(
+        "前回決済の照合が完了していないため再購入を禁止します: "
+        f"status={status} item={canonical_name}{reference_note} path={path}"
+    )
+
+
+def write_pending_purchase(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        temp_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.chmod(temp_path, 0o600)
+        temp_path.replace(path)
+    finally:
+        try:
+            temp_path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def enforce_price_cap(*, canonical_name: str, price_yen: int, max_price_yen: int) -> None:
@@ -434,6 +598,65 @@ async def ensure_payment_method(page: Page, *, payment_method: str) -> None:
     raise HoyoStorePurchaseError(f"支払い方法 `{payment_method}` を選択できませんでした。")
 
 
+async def ensure_quantity_one(page: Page) -> None:
+    result = await page.evaluate(
+        """() => {
+            const controls = [...document.querySelectorAll('input, select')].filter((element) => {
+                const attributes = [
+                    element.getAttribute('name'),
+                    element.getAttribute('id'),
+                    element.getAttribute('class'),
+                    element.getAttribute('aria-label'),
+                    element.getAttribute('data-testid'),
+                ].filter(Boolean).join(' ').toLowerCase();
+                if (/quantity|purchase[-_ ]?count|product[-_ ]?count/.test(attributes)) {
+                    return true;
+                }
+                let node = element.parentElement;
+                for (let depth = 0; node && depth < 3; depth += 1, node = node.parentElement) {
+                    if ((node.innerText || '').includes('数量')) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+            if (controls.length !== 1) {
+                return {status: controls.length ? 'ambiguous' : 'missing', count: controls.length};
+            }
+            const control = controls[0];
+            if (control.disabled || control.readOnly) {
+                return {status: 'readonly'};
+            }
+            if (control.tagName === 'SELECT') {
+                const option = [...control.options].find((item) => item.value === '1' || item.text.trim() === '1');
+                if (!option) {
+                    return {status: 'no-one-option'};
+                }
+                control.value = option.value;
+            } else {
+                const setter = Object.getOwnPropertyDescriptor(
+                    window.HTMLInputElement.prototype,
+                    'value',
+                )?.set;
+                if (!setter) {
+                    return {status: 'unsupported'};
+                }
+                setter.call(control, '1');
+            }
+            control.dispatchEvent(new Event('input', {bubbles: true}));
+            control.dispatchEvent(new Event('change', {bubbles: true}));
+            return {status: 'ok', value: String(control.value)};
+        }"""
+    )
+    if not isinstance(result, dict) or result.get("status") != "ok":
+        status = result.get("status", "invalid") if isinstance(result, dict) else "invalid"
+        raise HoyoStorePurchaseError(f"数量UIを1へ設定できませんでした: {status}")
+    if str(result.get("value", "")).strip() != "1":
+        raise HoyoStorePurchaseError(
+            f"数量UIが1ではありません: {result.get('value', 'unknown')}"
+        )
+
+
 async def extract_payment_panel_text(page: Page) -> str:
     submit_button = page.locator("button", has_text="支払いに進む").first
     if await submit_button.count() == 0:
@@ -466,6 +689,10 @@ async def execute_purchase(
     payment_method: str,
     dry_run: bool,
 ) -> PurchaseResult:
+    pending_path = pending_purchase_path(user_data_dir)
+    if not dry_run:
+        assert_no_pending_purchase(pending_path)
+
     async with async_playwright() as playwright:
         context = await playwright.chromium.launch_persistent_context(
             user_data_dir=str(user_data_dir),
@@ -492,6 +719,7 @@ async def execute_purchase(
             artifacts["before_product_select"] = str(before_list)
 
             await open_product_detail(page, target.canonical_name)
+            await ensure_quantity_one(page)
             detail_button, detail_button_label = await find_visible_button(
                 page,
                 lambda text: "購入" in text and "JP¥" in text,
@@ -514,53 +742,104 @@ async def execute_purchase(
             )
             await ensure_payment_method(page, payment_method=payment_method)
             payment_panel_text = await extract_payment_panel_text(page)
-            if target.canonical_name not in payment_panel_text:
-                raise HoyoStorePurchaseError(
-                    f"お支払い情報パネルに対象商品 `{target.canonical_name}` が見つかりませんでした。"
-                )
-            saved_card_present = bool(CARD_MASK_PATTERN.search(payment_panel_text))
-            if not saved_card_present:
-                raise HoyoStorePurchaseError("保存済みカードを確認できませんでした。")
-            try:
-                payment_price_yen = parse_price_yen(payment_panel_text)
-            except HoyoStorePurchaseError:
-                payment_price_yen = detail_price_yen
-            enforce_price_cap(
+            confirmation = validate_payment_confirmation(
+                panel_text=payment_panel_text,
                 canonical_name=target.canonical_name,
-                price_yen=payment_price_yen,
+                detail_price_yen=detail_price_yen,
                 max_price_yen=price_cap_yen,
             )
 
             before_submit = await _save_screenshot(page, "hoyo_store_before_payment_submit")
             artifacts["before_payment_submit"] = str(before_submit)
 
+            order_reference = ""
+            outcome = "dry_run"
             if not dry_run:
+                # DOM変更や操作後の値変化を取りこぼさないよう、click直前に全guardを再確認する。
+                await ensure_payment_method(page, payment_method=payment_method)
+                final_panel_text = await extract_payment_panel_text(page)
+                confirmation = validate_payment_confirmation(
+                    panel_text=final_panel_text,
+                    canonical_name=target.canonical_name,
+                    detail_price_yen=detail_price_yen,
+                    max_price_yen=price_cap_yen,
+                )
                 pay_button, _ = await find_visible_button(
                     page,
                     lambda text: "支払いに進む" in text,
                 )
-                await pay_button.click()
-                await _wait_until(
-                    lambda: page.locator("text=お支払いが完了しました。").count(),
-                    timeout_ms=max(timeout_ms, 45_000),
-                    error_message="購入完了画面を確認できませんでした。",
-                )
-                after_submit = await _save_screenshot(page, "hoyo_store_after_payment_submit")
-                artifacts["after_payment_submit"] = str(after_submit)
+                pending_payload = {
+                    "schema_version": 1,
+                    "status": "submitting",
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "canonical_name": target.canonical_name,
+                    "price_yen": confirmation.price_yen,
+                    "quantity": confirmation.quantity,
+                    "account_uid": account.uid,
+                    "payment_method": payment_method,
+                    "order_reference": "",
+                }
+                # この記録が永続化できなければ、clickは絶対に行わない。
+                write_pending_purchase(pending_path, pending_payload)
+                try:
+                    await pay_button.click()
+                    await _wait_until(
+                        lambda: page.locator("text=お支払いが完了しました。").count(),
+                        timeout_ms=max(timeout_ms, 45_000),
+                        error_message="購入完了画面を確認できませんでした。",
+                    )
+                    completion_text = await _body_text(page)
+                    order_reference = extract_order_reference(completion_text)
+                except Exception as exc:
+                    unknown_payload = {
+                        **pending_payload,
+                        "status": "unknown_after_submit",
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                        "error_type": type(exc).__name__,
+                    }
+                    try:
+                        write_pending_purchase(pending_path, unknown_payload)
+                    except OSError:
+                        # submitting記録が残っているため、再実行防止自体は維持される。
+                        pass
+                    raise HoyoStorePurchaseOutcomeUnknown(
+                        "決済submit後の結果を確認できませんでした。"
+                        f"再購入せず、注文履歴等を照合してください: {pending_path}"
+                    ) from exc
+
+                confirmed_payload = {
+                    **pending_payload,
+                    "status": "confirmed",
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "order_reference": order_reference,
+                }
+                write_pending_purchase(pending_path, confirmed_payload)
+                try:
+                    after_submit = await _save_screenshot(
+                        page, "hoyo_store_after_payment_submit"
+                    )
+                    artifacts["after_payment_submit"] = str(after_submit)
+                except Exception as exc:
+                    artifacts["after_payment_submit_error"] = type(exc).__name__
+                outcome = "confirmed"
             else:
-                dry_run_shot = await _save_screenshot(page, "hoyo_store_dry_run_ready_to_submit")
+                dry_run_shot = await _save_screenshot(
+                    page, "hoyo_store_dry_run_ready_to_submit"
+                )
                 artifacts["dry_run_ready_to_submit"] = str(dry_run_shot)
 
             result = PurchaseResult(
                 requested_name=target.requested_name,
                 canonical_name=target.canonical_name,
                 detail_button_label=detail_button_label,
-                price_yen=payment_price_yen,
+                price_yen=confirmation.price_yen,
                 payment_method=payment_method,
                 account_uid=account.uid,
                 account_nickname=account.nickname,
                 dry_run=dry_run,
-                saved_card_present=saved_card_present,
+                saved_card_present=confirmation.saved_card_present,
+                outcome=outcome,
+                order_reference=order_reference,
                 artifacts=artifacts,
             )
             result_json = await _save_json(
@@ -568,7 +847,7 @@ async def execute_purchase(
                 asdict(result),
             )
             artifacts["result_json"] = str(result_json)
-            return PurchaseResult(
+            final_result = PurchaseResult(
                 requested_name=result.requested_name,
                 canonical_name=result.canonical_name,
                 detail_button_label=result.detail_button_label,
@@ -578,10 +857,26 @@ async def execute_purchase(
                 account_nickname=result.account_nickname,
                 dry_run=result.dry_run,
                 saved_card_present=result.saved_card_present,
+                outcome=result.outcome,
+                order_reference=result.order_reference,
                 artifacts=artifacts,
             )
+            if not dry_run:
+                try:
+                    pending_path.unlink()
+                except OSError as exc:
+                    raise HoyoStorePurchaseError(
+                        "購入は確認済みですが保留記録を消せません。"
+                        f"再購入せず手動確認してください: order_reference={order_reference} "
+                        f"path={pending_path}"
+                    ) from exc
+            return final_result
         finally:
-            await context.close()
+            try:
+                await context.close()
+            except Exception:
+                # cleanup失敗で決済結果や結果不明例外を上書きしない。
+                pass
 
 
 def build_argument_parser() -> argparse.ArgumentParser:
@@ -658,6 +953,8 @@ def main(argv: list[str] | None = None) -> int:
                 "account_nickname": result.account_nickname,
                 "dry_run": result.dry_run,
                 "saved_card_present": result.saved_card_present,
+                "outcome": result.outcome,
+                "order_reference": result.order_reference,
                 "artifacts": result.artifacts,
             },
             ensure_ascii=False,
