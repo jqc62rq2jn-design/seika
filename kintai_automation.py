@@ -2609,11 +2609,13 @@ async def run_kintai_automation(
 
                         did_closing_approval = True
 
+                # Without a closing decision, all daily assignments were already processed above.
+                # Only split and resume assignments here when a closing phase actually existed.
                 should_process_post_closing_assignments = bool(
-                    post_closing_assignments
+                    closing_decision is not None
+                    and post_closing_assignments
                     and (
-                        closing_decision is None
-                        or did_closing_approval
+                        did_closing_approval
                         or closing_state == "approved"
                         or not skip_daily_assignment
                     )
