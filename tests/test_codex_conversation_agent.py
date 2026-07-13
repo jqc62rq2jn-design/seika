@@ -5,7 +5,11 @@ from unittest.mock import AsyncMock, patch
 
 from codex_conversation_agent import CodexConversationAgent
 from codex_exec import CodexExecConfig, CodexExecResult
-from conversation_agent import ConversationAgentRequest, ConversationImageInput
+from conversation_agent import (
+    ConversationAgentRequest,
+    ConversationImageInput,
+    usage_tokens_from_reply,
+)
 
 
 class CodexConversationAgentTests(unittest.IsolatedAsyncioTestCase):
@@ -42,6 +46,7 @@ class CodexConversationAgentTests(unittest.IsolatedAsyncioTestCase):
                     progress_agent_message_count=0,
                     return_code=0,
                     timed_out=False,
+                    usage_tokens=321,
                 )
             ),
         ) as run_codex_exec:
@@ -66,7 +71,9 @@ class CodexConversationAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply.text, "そろそろ昼だし、軽く雑談したくなるね")
         self.assertEqual(reply.backend, "codex_exec:gpt-5.4")
         self.assertEqual(reply.thread_id, "thread-abc")
-        self.assertEqual(reply.usage_note, "run_id=run-1234")
+        self.assertEqual(reply.usage_note, "run_id=run-1234 tokens=321")
+        self.assertEqual(reply.usage_tokens, 321)
+        self.assertEqual(usage_tokens_from_reply(reply), 321)
 
     async def test_generate_reply_returns_empty_text_on_failure(self) -> None:
         with patch(
@@ -80,6 +87,7 @@ class CodexConversationAgentTests(unittest.IsolatedAsyncioTestCase):
                     progress_agent_message_count=0,
                     return_code=2,
                     timed_out=False,
+                    usage_tokens=17,
                 )
             ),
         ):
@@ -88,7 +96,30 @@ class CodexConversationAgentTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(reply.text, "")
         self.assertEqual(reply.thread_id, "thread-abc")
-        self.assertEqual(reply.usage_note, "run_id=run-fail return_code=2")
+        self.assertEqual(reply.usage_note, "run_id=run-fail tokens=17 return_code=2")
+        self.assertEqual(reply.usage_tokens, 17)
+
+    async def test_generate_reply_marks_unavailable_usage_as_unknown(self) -> None:
+        with patch(
+            "codex_conversation_agent.run_codex_exec",
+            new=AsyncMock(
+                return_value=CodexExecResult(
+                    run_id="run-unknown",
+                    ok=True,
+                    final_message="返答",
+                    progress_message_count=0,
+                    progress_agent_message_count=0,
+                    return_code=0,
+                    timed_out=False,
+                )
+            ),
+        ):
+            with patch("codex_conversation_agent.read_saved_thread_id", return_value=""):
+                reply = await self.agent.generate_reply(self.request)
+
+        self.assertEqual(reply.usage_note, "run_id=run-unknown tokens=unknown")
+        self.assertIsNone(reply.usage_tokens)
+        self.assertEqual(usage_tokens_from_reply(reply), 0)
 
     async def test_generate_reply_includes_memory_sections_when_present(self) -> None:
         request = ConversationAgentRequest(

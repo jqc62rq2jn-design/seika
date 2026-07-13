@@ -241,6 +241,53 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             dt.datetime.min.replace(tzinfo=dt.timezone.utc),
         )
 
+    async def test_handle_message_counts_usage_when_send_fails(self) -> None:
+        channel_id = 456
+        self.state.messages_since_join[channel_id] = 2
+        self.state.recent_messages[channel_id].extend(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello"},
+                {"author_id": 2, "author_name": "b", "text": "world"},
+            ]
+        )
+        message = self._build_message(channel_id=channel_id)
+        message.channel.send.side_effect = RuntimeError("send failed")
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            with patch.object(
+                self.feature,
+                "generate_join",
+                new=AsyncMock(return_value=("joined", 42)),
+            ):
+                sent = await self.feature.handle_message(message, channel_id)
+
+        self.assertFalse(sent)
+        self.assertEqual(self.usage.tokens_used_today(), 42)
+
+    async def test_handle_message_succeeds_when_usage_persistence_reports_failure(self) -> None:
+        channel_id = 456
+        self.state.messages_since_join[channel_id] = 2
+        self.state.recent_messages[channel_id].extend(
+            [
+                {"author_id": 1, "author_name": "a", "text": "hello"},
+                {"author_id": 2, "author_name": "b", "text": "world"},
+            ]
+        )
+        message = self._build_message(channel_id=channel_id)
+
+        with patch("features.join_feature.random.random", return_value=0.0):
+            with patch.object(
+                self.feature,
+                "generate_join",
+                new=AsyncMock(return_value=("joined", 42)),
+            ):
+                with patch.object(self.usage, "add_tokens", return_value=False) as add_tokens:
+                    sent = await self.feature.handle_message(message, channel_id)
+
+        self.assertTrue(sent)
+        message.channel.send.assert_awaited_once_with("joined")
+        add_tokens.assert_called_once_with(42)
+
     def test_evaluate_join_decision_mention_bonus_increases_score(self) -> None:
         channel_id = 456
         self.state.messages_since_join[channel_id] = 4
@@ -696,7 +743,8 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             text="joined",
             backend="fake",
             thread_id="thread-join",
-            usage_note="tokens=42",
+            usage_note="run_id=join-structured",
+            usage_tokens=42,
         )
 
         text, used_tokens = await self.feature.generate_join(
@@ -1070,7 +1118,8 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
             text="reply",
             backend="codex_exec:gpt-5.4",
             thread_id="thread-direct",
-            usage_note="tokens=7",
+            usage_note="run_id=direct-structured",
+            usage_tokens=7,
         )
 
         text, used_tokens = await self.feature.generate_direct_reply(
@@ -1630,6 +1679,45 @@ class JoinFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.usage.tokens_used_today(), 24)
         send_arg = message.channel.send.await_args.args[0]
         self.assertTrue(bool(send_arg))
+
+    async def test_handle_direct_mention_reply_counts_usage_when_send_fails(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.content = "<@999> こんにちは"
+        message.channel.send.side_effect = RuntimeError("send failed")
+
+        with patch.object(
+            self.feature,
+            "generate_direct_reply",
+            new=AsyncMock(return_value=("了解", 24)),
+        ):
+            handled = await self.feature.handle_direct_mention_reply(
+                message,
+                prompt_text="こんにちは",
+            )
+
+        self.assertFalse(handled)
+        self.assertEqual(self.usage.tokens_used_today(), 24)
+
+    async def test_handle_direct_mention_reply_sends_when_usage_persistence_reports_failure(self) -> None:
+        channel_id = 456
+        message = self._build_message(channel_id=channel_id)
+        message.content = "<@999> こんにちは"
+
+        with patch.object(
+            self.feature,
+            "generate_direct_reply",
+            new=AsyncMock(return_value=("了解", 24)),
+        ):
+            with patch.object(self.usage, "add_tokens", return_value=False) as add_tokens:
+                handled = await self.feature.handle_direct_mention_reply(
+                    message,
+                    prompt_text="こんにちは",
+                )
+
+        self.assertTrue(handled)
+        message.channel.send.assert_awaited_once_with("了解")
+        add_tokens.assert_called_once_with(24)
 
     async def test_handle_message_counts_tokens_even_when_join_generation_is_empty(self) -> None:
         channel_id = 456

@@ -213,7 +213,8 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
             text="starter text",
             backend="codex_exec:gpt-5.4",
             thread_id="thread-1",
-            usage_note="tokens=55",
+            usage_note="run_id=starter-structured",
+            usage_tokens=55,
         )
 
         with patch("features.starter_feature.random.random", return_value=0.0):
@@ -227,6 +228,47 @@ class StarterFeatureTests(unittest.IsolatedAsyncioTestCase):
             self.state.starter_talk_last_activity_at[channel_id],
             dt.datetime.min.replace(tzinfo=dt.timezone.utc),
         )
+
+    async def test_maybe_start_counts_usage_when_send_fails(self) -> None:
+        channel_id = 456
+        now = dt.datetime.now(dt.timezone.utc)
+        self.state.last_human_message_at[channel_id] = now - dt.timedelta(seconds=200)
+        self.state.recent_messages[channel_id].append(
+            {"author_id": 1, "author_name": "alice", "text": "hello", "created_at": now}
+        )
+        self.channel.send.side_effect = RuntimeError("send failed")
+        self.conversation_agent.reply = ConversationAgentReply(
+            text="starter text",
+            backend="codex_exec:gpt-5.4",
+            usage_note="tokens=55",
+        )
+
+        with patch("features.starter_feature.random.random", return_value=0.0):
+            sent = await self.feature.maybe_start(channel_id)
+
+        self.assertFalse(sent)
+        self.assertEqual(self.usage.tokens_used_today(), 55)
+
+    async def test_maybe_start_sends_when_usage_persistence_reports_failure(self) -> None:
+        channel_id = 456
+        now = dt.datetime.now(dt.timezone.utc)
+        self.state.last_human_message_at[channel_id] = now - dt.timedelta(seconds=200)
+        self.state.recent_messages[channel_id].append(
+            {"author_id": 1, "author_name": "alice", "text": "hello", "created_at": now}
+        )
+        self.conversation_agent.reply = ConversationAgentReply(
+            text="starter text",
+            backend="codex_exec:gpt-5.4",
+            usage_note="tokens=55",
+        )
+
+        with patch("features.starter_feature.random.random", return_value=0.0):
+            with patch.object(self.usage, "add_tokens", return_value=False) as add_tokens:
+                sent = await self.feature.maybe_start(channel_id)
+
+        self.assertTrue(sent)
+        self.channel.send.assert_awaited_once_with("starter text")
+        add_tokens.assert_called_once_with(55)
 
     async def test_maybe_start_counts_usage_across_rejected_and_selected_candidates(self) -> None:
         channel_id = 456

@@ -1776,6 +1776,8 @@ class JoinFeature:
                                 reason="empty_generation",
                                 has_prompt=True,
                             )
+                    if used_tokens > 0:
+                        self.usage_tracker.add_tokens(used_tokens)
                     delivery = await send_chat_response(
                         channel,
                         reply_text,
@@ -1791,8 +1793,6 @@ class JoinFeature:
                         reply_text,
                         max_chars=300,
                     )
-                    if used_tokens > 0:
-                        self.usage_tracker.add_tokens(used_tokens)
                     self._mark_bot_message_sent(channel_id, feature_name="join")
                     self._remember_bot_reply(
                         user_id=author_id,
@@ -2108,6 +2108,8 @@ class JoinFeature:
                                 reason="empty_generation",
                                 has_prompt=True,
                             )
+                    if used_tokens > 0:
+                        self.usage_tracker.add_tokens(used_tokens)
                     delivery = await send_chat_response(
                         channel,
                         reply_text,
@@ -2123,8 +2125,6 @@ class JoinFeature:
                         reply_text,
                         max_chars=300,
                     )
-                    if used_tokens > 0:
-                        self.usage_tracker.add_tokens(used_tokens)
                     self._mark_bot_message_sent(channel_id, feature_name="join")
                     self._remember_bot_reply(
                         user_id=author_id,
@@ -2388,6 +2388,8 @@ class JoinFeature:
                         x_status_context_text=x_status_context_text,
                         tmdb_availability_context_text=tmdb_availability_context_text,
                     )
+                if used_tokens > 0 or join_text:
+                    self.usage_tracker.add_tokens(used_tokens)
                 if join_text:
                     delivery = await send_chat_response(
                         message.channel,
@@ -2401,8 +2403,6 @@ class JoinFeature:
                         typing_between_messages=True,
                     )
                 if not join_text:
-                    if used_tokens > 0:
-                        self.usage_tracker.add_tokens(used_tokens)
                     self._log_join_decision(
                         channel_id=channel_id,
                         decision=decision,
@@ -2413,7 +2413,6 @@ class JoinFeature:
                     )
                     return False
 
-                self.usage_tracker.add_tokens(used_tokens)
                 delivered_text = delivery.combined_text or sanitize_generated_chat_text(
                     join_text,
                     max_chars=300,

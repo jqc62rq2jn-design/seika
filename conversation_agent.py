@@ -42,6 +42,7 @@ class ConversationAgentReply:
     backend: str
     thread_id: str | None = None
     usage_note: str | None = None
+    usage_tokens: int | None = None
 
 
 class ConversationAgentPort(Protocol):
@@ -56,6 +57,12 @@ _USAGE_TOKENS_RE = re.compile(r"(?:^|\s)tokens=(\d+)(?:\s|$)")
 
 
 def usage_tokens_from_reply(reply: ConversationAgentReply) -> int:
+    if (
+        isinstance(reply.usage_tokens, int)
+        and not isinstance(reply.usage_tokens, bool)
+        and reply.usage_tokens >= 0
+    ):
+        return reply.usage_tokens
     usage_note = str(reply.usage_note or "").strip()
     if not usage_note:
         return 0

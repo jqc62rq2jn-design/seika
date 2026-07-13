@@ -47,6 +47,7 @@ class CodexExecResult:
     progress_agent_message_count: int
     return_code: int
     timed_out: bool
+    usage_tokens: int | None = None
 
 
 @dataclass
@@ -55,12 +56,18 @@ class _CommandStreamState:
     messages: list[str] | None = None
     agent_message_count: int = 0
     progress_message_count: int = 0
+    usage_tokens: int | None = None
 
     def __post_init__(self) -> None:
         if self.messages is None:
             self.messages = []
 
-    def build_result(self, *, return_code: int, timed_out: bool) -> tuple[int, bool, str, str, int, int]:
+    def build_result(
+        self,
+        *,
+        return_code: int,
+        timed_out: bool,
+    ) -> tuple[int, bool, str, str, int, int, int | None]:
         return (
             return_code,
             timed_out,
@@ -68,6 +75,7 @@ class _CommandStreamState:
             "\n\n".join(self.messages or []),
             self.progress_message_count,
             self.agent_message_count,
+            self.usage_tokens,
         )
 
 
@@ -395,31 +403,63 @@ def _is_command_item(item: dict[str, object]) -> bool:
     return _has_command_marker(item)
 
 
-def _parse_json_event_line(line: str) -> tuple[str, str, list[str], int]:
+def _nonnegative_int(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _usage_tokens_from_event(payload: dict[str, object]) -> int | None:
+    usage = payload.get("usage")
+    if not isinstance(usage, dict):
+        return None
+
+    total_tokens = _nonnegative_int(usage.get("total_tokens"))
+    if total_tokens is not None:
+        return total_tokens
+
+    input_tokens = _nonnegative_int(usage.get("input_tokens"))
+    output_tokens = _nonnegative_int(usage.get("output_tokens"))
+    if input_tokens is None and output_tokens is None:
+        return None
+    return (input_tokens or 0) + (output_tokens or 0)
+
+
+def _sum_usage_tokens(*values: int | None) -> int | None:
+    known_values = [value for value in values if value is not None]
+    if not known_values:
+        return None
+    return sum(known_values)
+
+
+def _parse_json_event_line(line: str) -> tuple[str, str, list[str], int, int | None]:
     stripped = line.strip()
     if not stripped:
-        return "", "", [], 0
+        return "", "", [], 0, None
     try:
         payload = json.loads(stripped)
     except json.JSONDecodeError:
-        return "", "", [], 0
+        return "", "", [], 0, None
     if not isinstance(payload, dict):
-        return "", "", [], 0
+        return "", "", [], 0, None
 
     event_type = payload.get("type")
+
+    if _is_event_type(event_type, "turn.completed"):
+        return "", "", [], 0, _usage_tokens_from_event(payload)
 
     if _is_event_type(event_type, "thread.started"):
         raw_thread_id = payload.get("thread_id")
         if isinstance(raw_thread_id, str) and raw_thread_id.strip():
-            return raw_thread_id.strip(), "", [], 0
-        return "", "", [], 0
+            return raw_thread_id.strip(), "", [], 0, None
+        return "", "", [], 0, None
 
     if not (_is_event_type(event_type, "item.started") or _is_event_type(event_type, "item.completed")):
-        return "", "", [], 0
+        return "", "", [], 0, None
 
     item = payload.get("item")
     if not isinstance(item, dict):
-        return "", "", [], 0
+        return "", "", [], 0, None
 
     progress_messages: list[str] = []
     item_type = item.get("type")
@@ -434,9 +474,9 @@ def _parse_json_event_line(line: str) -> tuple[str, str, list[str], int]:
         if isinstance(text, str) and text.strip():
             body = text.strip()
             progress_messages.append(body)
-            return "", body, progress_messages, 1
+            return "", body, progress_messages, 1, None
 
-    return "", "", progress_messages, 0
+    return "", "", progress_messages, 0, None
 
 
 def _normalize_exec_config(config: CodexExecConfig) -> tuple[CodexExecConfig, int, int]:
@@ -488,7 +528,7 @@ async def _run_codex_phase(
     timeout_seconds: int,
     on_agent_message: Callable[[str], Awaitable[None]] | None,
     logger: logging.Logger,
-) -> tuple[int, bool, str, str, int, int]:
+) -> tuple[int, bool, str, str, int, int, int | None]:
     return await _run_command(
         command,
         stderr_path=stderr_path,
@@ -506,13 +546,13 @@ async def _retry_resume_as_exec_if_needed(
     first_phase_timeout: int,
     is_resume: bool,
     known_thread_id: str,
-    result: tuple[int, bool, str, str, int, int],
+    result: tuple[int, bool, str, str, int, int, int | None],
     on_agent_message: Callable[[str], Awaitable[None]] | None,
     logger: logging.Logger,
     run_id: str,
     image_paths: tuple[str, ...],
-) -> tuple[int, bool, str, str, int, int]:
-    return_code, timed_out, _, _, _, _ = result
+) -> tuple[int, bool, str, str, int, int, int | None]:
+    return_code, timed_out, _, _, _, _, first_usage_tokens = result
     if not is_resume or timed_out or return_code == 0:
         return result
 
@@ -533,7 +573,7 @@ async def _retry_resume_as_exec_if_needed(
             known_thread_id,
             return_code,
         )
-    return await _run_codex_phase(
+    retry_result = await _run_codex_phase(
         command=(
             _build_exec_command(prompt, config, image_paths=image_paths)
             if image_paths
@@ -544,6 +584,7 @@ async def _retry_resume_as_exec_if_needed(
         on_agent_message=on_agent_message,
         logger=logger,
     )
+    return (*retry_result[:-1], _sum_usage_tokens(first_usage_tokens, retry_result[-1]))
 
 
 async def _run_task_handoff_if_needed(
@@ -557,17 +598,34 @@ async def _run_task_handoff_if_needed(
     second_phase_timeout: int,
     timed_out: bool,
     return_code: int,
+    usage_tokens: int | None,
     config: CodexExecConfig,
     on_agent_message: Callable[[str], Awaitable[None]] | None,
     logger: logging.Logger,
     image_paths: tuple[str, ...],
-) -> tuple[int, bool, str, str, int, int]:
+) -> tuple[int, bool, str, str, int, int, int | None]:
     if not timed_out or second_phase_timeout <= 0:
-        return return_code, timed_out, thread_id, parsed_message, message_count, agent_message_count
+        return (
+            return_code,
+            timed_out,
+            thread_id,
+            parsed_message,
+            message_count,
+            agent_message_count,
+            usage_tokens,
+        )
 
     handoff_thread_id = thread_id or known_thread_id
     if not handoff_thread_id:
-        return return_code, timed_out, thread_id, parsed_message, message_count, agent_message_count
+        return (
+            return_code,
+            timed_out,
+            thread_id,
+            parsed_message,
+            message_count,
+            agent_message_count,
+            usage_tokens,
+        )
 
     if on_agent_message is not None:
         try:
@@ -582,6 +640,7 @@ async def _run_task_handoff_if_needed(
         handoff_parsed_message,
         handoff_message_count,
         handoff_agent_message_count,
+        handoff_usage_tokens,
     ) = await _run_codex_phase(
         command=(
             _build_resume_command(
@@ -604,11 +663,12 @@ async def _run_task_handoff_if_needed(
     )
     message_count += handoff_message_count
     agent_message_count += handoff_agent_message_count
+    usage_tokens = _sum_usage_tokens(usage_tokens, handoff_usage_tokens)
     thread_id = handoff_thread_id_from_result or handoff_thread_id
     if handoff_parsed_message.strip():
         parsed_message = handoff_parsed_message
     if not handoff_timed_out and handoff_return_code == 0:
-        return 0, False, thread_id, parsed_message, message_count, agent_message_count
+        return 0, False, thread_id, parsed_message, message_count, agent_message_count, usage_tokens
     return (
         handoff_return_code,
         handoff_timed_out or timed_out,
@@ -616,6 +676,7 @@ async def _run_task_handoff_if_needed(
         parsed_message,
         message_count,
         agent_message_count,
+        usage_tokens,
     )
 
 
@@ -627,7 +688,7 @@ async def _run_command(
     on_process_started: Callable[[int], None] | None = None,
     on_agent_message: Callable[[str], Awaitable[None]] | None = None,
     logger: logging.Logger | None = None,
-) -> tuple[int, bool, str, str, int, int]:
+) -> tuple[int, bool, str, str, int, int, int | None]:
     active_logger = logger or logging.getLogger(__name__)
     state = _CommandStreamState()
     started_at = asyncio.get_running_loop().time()
@@ -727,7 +788,9 @@ async def _consume_event_line(
     on_agent_message: Callable[[str], Awaitable[None]] | None,
     logger: logging.Logger,
 ) -> None:
-    parsed_thread_id, parsed_message, progress_updates, agent_count = _parse_json_event_line(line)
+    parsed_thread_id, parsed_message, progress_updates, agent_count, usage_tokens = (
+        _parse_json_event_line(line)
+    )
     if parsed_thread_id:
         state.thread_id = parsed_thread_id
     if progress_updates:
@@ -741,6 +804,8 @@ async def _consume_event_line(
         state.messages = state.messages or []
         state.messages.append(parsed_message)
         state.agent_message_count += agent_count
+    if usage_tokens is not None:
+        state.usage_tokens = _sum_usage_tokens(state.usage_tokens, usage_tokens)
 
 
 async def _read_process_stream(
@@ -841,6 +906,7 @@ async def run_codex_exec(
                 parsed_message,
                 message_count,
                 agent_message_count,
+                usage_tokens,
             ) = await _run_codex_phase(
                 command=command,
                 stderr_path=stderr_path,
@@ -872,6 +938,7 @@ async def run_codex_exec(
             parsed_message,
             message_count,
             agent_message_count,
+            usage_tokens,
         ) = await _retry_resume_as_exec_if_needed(
             prompt=prompt,
             config=normalized_config,
@@ -886,6 +953,7 @@ async def run_codex_exec(
                 parsed_message,
                 message_count,
                 agent_message_count,
+                usage_tokens,
             ),
             on_agent_message=on_agent_message,
             logger=active_logger,
@@ -900,6 +968,7 @@ async def run_codex_exec(
             parsed_message,
             message_count,
             agent_message_count,
+            usage_tokens,
         ) = await _run_task_handoff_if_needed(
             known_thread_id=known_thread_id,
             thread_id=thread_id,
@@ -910,6 +979,7 @@ async def run_codex_exec(
             second_phase_timeout=second_phase_timeout,
             timed_out=timed_out,
             return_code=return_code,
+            usage_tokens=usage_tokens,
             config=normalized_config,
             on_agent_message=on_agent_message,
             logger=active_logger,
@@ -931,6 +1001,7 @@ async def run_codex_exec(
                 progress_agent_message_count=agent_message_count,
                 return_code=return_code,
                 timed_out=True,
+                usage_tokens=usage_tokens,
             )
 
         if return_code != 0:
@@ -953,6 +1024,7 @@ async def run_codex_exec(
                 progress_agent_message_count=agent_message_count,
                 return_code=return_code,
                 timed_out=False,
+                usage_tokens=usage_tokens,
             )
 
         if thread_key and thread_id:
@@ -980,4 +1052,5 @@ async def run_codex_exec(
             progress_agent_message_count=agent_message_count,
             return_code=return_code,
             timed_out=False,
+            usage_tokens=usage_tokens,
         )

@@ -26,11 +26,28 @@ class UsageTrackerTests(unittest.TestCase):
             fixed_now = dt.datetime(2026, 2, 10, tzinfo=dt.timezone.utc)
             with patch("usage_tracker.utc_now", return_value=fixed_now):
                 tracker = UsageTracker(str(usage_path), retention_days=90)
-                tracker.add_tokens(12)
+                saved_successfully = tracker.add_tokens(12)
 
+            self.assertTrue(saved_successfully)
             saved = json.loads(usage_path.read_text(encoding="utf-8"))
             self.assertEqual(saved["2026-02-10"]["tokens"], 12)
             self.assertEqual(saved["2026-02-10"]["calls"], 1)
+
+    def test_add_tokens_rolls_back_memory_and_cleans_temp_file_when_replace_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            usage_path = Path(tmpdir) / "reply_usage.json"
+            fixed_now = dt.datetime(2026, 2, 10, tzinfo=dt.timezone.utc)
+            with patch("usage_tracker.utc_now", return_value=fixed_now):
+                tracker = UsageTracker(str(usage_path), retention_days=90)
+                self.assertTrue(tracker.add_tokens(12))
+                with patch.object(Path, "replace", side_effect=OSError("disk full")):
+                    saved_successfully = tracker.add_tokens(8)
+
+            self.assertFalse(saved_successfully)
+            self.assertEqual(tracker.data["2026-02-10"]["tokens"], 12)
+            saved = json.loads(usage_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["2026-02-10"], {"tokens": 12, "calls": 1})
+            self.assertFalse(usage_path.with_suffix(".json.tmp").exists())
 
     def test_prunes_old_entries_on_load(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

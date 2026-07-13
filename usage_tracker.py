@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import json
 import logging
@@ -48,11 +49,18 @@ class UsageTracker:
 
     def _save(self) -> None:
         tmp_path = self.path.with_suffix(f"{self.path.suffix}.tmp")
-        tmp_path.write_text(
-            json.dumps(self.data, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        tmp_path.replace(self.path)
+        try:
+            tmp_path.write_text(
+                json.dumps(self.data, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            tmp_path.replace(self.path)
+        except OSError:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
 
     def _backup_corrupt_file(self) -> None:
         backup_path = backup_corrupt_json_file(self.path)
@@ -92,13 +100,20 @@ class UsageTracker:
         value = entry.get("tokens", 0)
         return int(value) if isinstance(value, int) else 0
 
-    def add_tokens(self, used: int) -> None:
-        self._prune_expired_entries()
-        key = self._today_key()
-        self.data.setdefault(key, {"tokens": 0, "calls": 0})
-        self.data[key]["tokens"] = int(self.data[key].get("tokens", 0)) + max(0, used)
-        self.data[key]["calls"] = int(self.data[key].get("calls", 0)) + 1
-        self._save()
+    def add_tokens(self, used: int) -> bool:
+        previous_data = copy.deepcopy(self.data)
+        try:
+            self._prune_expired_entries()
+            key = self._today_key()
+            self.data.setdefault(key, {"tokens": 0, "calls": 0})
+            self.data[key]["tokens"] = int(self.data[key].get("tokens", 0)) + max(0, used)
+            self.data[key]["calls"] = int(self.data[key].get("calls", 0)) + 1
+            self._save()
+        except OSError:
+            self.data = previous_data
+            self.logger.warning("[usage] failed to persist usage path=%s", self.path, exc_info=True)
+            return False
+        return True
 
     def summarize_window(self, days: int) -> UsageWindowSummary:
         window_days = max(1, int(days))
