@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 import link_translation
 
@@ -165,6 +165,60 @@ class FetchSongLinkJsonSyncTests(unittest.TestCase):
         self.assertEqual(response.read_size, link_translation.MAX_SONG_LINK_RESPONSE_BYTES + 1)
 
 
+class ExtractPlatformUrlTests(unittest.TestCase):
+    def test_accepts_only_canonical_platform_urls(self) -> None:
+        cases = (
+            ("spotify", "https://open.spotify.com/track/abc123"),
+            ("spotify", SPOTIFY_INTL_TRACK_URL),
+            ("appleMusic", APPLE_SONG_URL),
+            ("appleMusic", APPLE_SONG_PATH_URL),
+            ("youtubeMusic", "https://music.youtube.com/watch?v=abc123"),
+        )
+
+        for platform_name, url in cases:
+            with self.subTest(platform=platform_name, url=url):
+                extracted, error = link_translation._extract_platform_url(
+                    {platform_name: {"url": url}},
+                    platform_name,
+                )
+
+                self.assertEqual(extracted, url)
+                self.assertIsNone(error)
+
+    def test_rejects_ambiguous_or_untrusted_platform_urls(self) -> None:
+        cases = (
+            ("spotify", "http://open.spotify.com/track/abc123"),
+            ("spotify", "https://attacker.example/track/abc123"),
+            ("spotify", "https://open.spotify.com.attacker.example/track/abc123"),
+            ("spotify", "https://attacker.example@open.spotify.com/track/abc123"),
+            ("spotify", "https://open.spotify.com@attacker.example/track/abc123"),
+            ("spotify", "https://open.spotify.com./track/abc123"),
+            ("spotify", "https://open.spotify.com:443/track/abc123"),
+            ("spotify", "https://xn--spotify-9za.example/track/abc123"),
+            ("spotify", "https://open.spotify.com/%2F%2Fattacker.example"),
+            ("spotify", "https://open.spotify.com/redirect?url=https://attacker.example"),
+            ("spotify", "https://open.spotify.com\\@attacker.example/track/abc123"),
+            ("spotify", APPLE_SONG_URL),
+            ("appleMusic", "https://music.apple.com.evil.example/us/song/x/123"),
+            ("appleMusic", "https://music.apple.com/us/album/not-a-song/123"),
+            (
+                "youtubeMusic",
+                "https://music.youtube.com/watch?v=abc123&continue=https://attacker.example",
+            ),
+            ("youtubeMusic", "https://music.youtube.com/redirect?v=abc123"),
+        )
+
+        for platform_name, url in cases:
+            with self.subTest(platform=platform_name, url=url):
+                extracted, error = link_translation._extract_platform_url(
+                    {platform_name: {"url": url}},
+                    platform_name,
+                )
+
+                self.assertIsNone(extracted)
+                self.assertIsNotNone(error)
+
+
 class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
     async def test_country_fallback_when_primary_spotify_missing(self) -> None:
         first_payload = {
@@ -205,6 +259,21 @@ class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.spotify_url, "https://open.spotify.com/track/abc123")
         self.assertEqual(result.apple_url, APPLE_SONG_URL)
 
+    async def test_untrusted_platform_url_is_an_invalid_response(self) -> None:
+        payload = {
+            "linksByPlatform": {
+                "spotify": {"url": "https://attacker.example/phishing"},
+            }
+        }
+        with patch(
+            "link_translation._fetch_song_link_json",
+            new=AsyncMock(return_value=(200, payload)),
+        ):
+            result = await link_translation.translate_apple_url(APPLE_SONG_URL)
+
+        self.assertEqual(result.status, "invalid_response")
+        self.assertIsNone(result.spotify_url)
+
     async def test_converted_with_youtube_music_when_spotify_missing_after_all_country_attempts(self) -> None:
         payload = {
             "linksByPlatform": {
@@ -237,7 +306,7 @@ class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
         }
         spotify_payload = {
             "linksByPlatform": {
-                "spotify": {"url": "https://open.spotify.com/track/from-jp"},
+                "spotify": {"url": "https://open.spotify.com/track/fromjp123"},
             }
         }
         with patch(
@@ -247,7 +316,7 @@ class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
             result = await link_translation.translate_apple_url(APPLE_JP_SONG_URL)
 
         self.assertEqual(result.status, "converted")
-        self.assertEqual(result.spotify_url, "https://open.spotify.com/track/from-jp")
+        self.assertEqual(result.spotify_url, "https://open.spotify.com/track/fromjp123")
         self.assertIsNone(result.youtube_music_url)
         self.assertEqual(mock_fetch.await_count, 2)
         self.assertEqual(
@@ -368,7 +437,7 @@ class TranslateAppleUrlTests(unittest.IsolatedAsyncioTestCase):
     async def test_non_timeout_status_does_not_retry_same_country(self) -> None:
         payload = {
             "linksByPlatform": {
-                "spotify": {"url": "https://open.spotify.com/track/fallback-country-order"},
+                "spotify": {"url": "https://open.spotify.com/track/fallbackcountryorder"},
             }
         }
         with patch("link_translation.asyncio.sleep", new=AsyncMock()) as mock_sleep:
@@ -547,7 +616,15 @@ class SendTranslationMessageTests(unittest.IsolatedAsyncioTestCase):
         sent = await link_translation.send_translation_message(channel, result)
 
         self.assertTrue(sent)
-        channel.send.assert_awaited_once_with("https://open.spotify.com/track/abc123")
+        channel.send.assert_awaited_once_with(
+            "https://open.spotify.com/track/abc123",
+            allowed_mentions=ANY,
+        )
+        allowed_mentions = channel.send.await_args.kwargs["allowed_mentions"]
+        self.assertFalse(allowed_mentions.everyone)
+        self.assertFalse(allowed_mentions.users)
+        self.assertFalse(allowed_mentions.roles)
+        self.assertFalse(allowed_mentions.replied_user)
         channel.reply.assert_not_called()
 
     async def test_send_translation_message_does_not_send_for_non_converted(self) -> None:
@@ -580,7 +657,10 @@ class SendTranslationMessageTests(unittest.IsolatedAsyncioTestCase):
         sent = await link_translation.send_translation_message(channel, result)
 
         self.assertTrue(sent)
-        channel.send.assert_awaited_once_with("https://music.youtube.com/watch?v=abc123")
+        channel.send.assert_awaited_once_with(
+            "https://music.youtube.com/watch?v=abc123",
+            allowed_mentions=ANY,
+        )
         channel.reply.assert_not_called()
 
     async def test_send_translation_message_uses_apple_music_when_spotify_missing(self) -> None:
@@ -598,8 +678,37 @@ class SendTranslationMessageTests(unittest.IsolatedAsyncioTestCase):
         sent = await link_translation.send_translation_message(channel, result)
 
         self.assertTrue(sent)
-        channel.send.assert_awaited_once_with(APPLE_SONG_URL)
+        channel.send.assert_awaited_once_with(APPLE_SONG_URL, allowed_mentions=ANY)
         channel.reply.assert_not_called()
+
+    async def test_send_translation_message_rejects_untrusted_urls_defensively(self) -> None:
+        cases = (
+            {"spotify_url": "http://open.spotify.com/track/abc123"},
+            {"apple_music_url": "https://attacker.example/song/123"},
+            {
+                "youtube_music_url": (
+                    "https://music.youtube.com/watch?v=abc123&redirect=https://attacker.example"
+                )
+            },
+        )
+
+        for urls in cases:
+            with self.subTest(urls=urls):
+                channel = AsyncMock()
+                result = link_translation.LinkTranslationResult(
+                    status="converted",
+                    supported_url_count=1,
+                    source_url=APPLE_SONG_URL,
+                    spotify_url=urls.get("spotify_url"),
+                    apple_music_url=urls.get("apple_music_url"),
+                    youtube_music_url=urls.get("youtube_music_url"),
+                    error_detail=None,
+                )
+
+                sent = await link_translation.send_translation_message(channel, result)
+
+                self.assertFalse(sent)
+                channel.send.assert_not_awaited()
 
 
 if __name__ == "__main__":

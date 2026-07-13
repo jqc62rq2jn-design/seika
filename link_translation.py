@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Literal
 from urllib import error, parse, request
 
+from discord_output import send_discord_text
 from http_response_limits import ResponseTooLargeError, read_limited_response
 
 SONG_LINK_API_ENDPOINT = "https://api.song.link/v1-alpha.1/links"
@@ -17,6 +18,30 @@ DEFAULT_FALLBACK_USER_COUNTRY = "US"
 NETWORK_TIMEOUT_RETRY_COUNT = 1
 NETWORK_TIMEOUT_RETRY_DELAY_SECONDS = 0.35
 MAX_SONG_LINK_RESPONSE_BYTES = 512 * 1024
+PLATFORM_ALLOWED_HOSTS = {
+    "spotify": frozenset({"open.spotify.com"}),
+    "appleMusic": frozenset({"music.apple.com"}),
+    "youtubeMusic": frozenset({"music.youtube.com"}),
+}
+REDIRECT_QUERY_KEYS = frozenset(
+    {
+        "continue",
+        "dest",
+        "destination",
+        "next",
+        "redirect",
+        "redirect_uri",
+        "redirect_url",
+        "return",
+        "return_to",
+        "return_url",
+        "target",
+        "to",
+        "url",
+    }
+)
+ENCODED_CONTROL_RE = re.compile(r"%(?:0[0-9a-f]|1[0-9a-f]|7f)", re.IGNORECASE)
+YOUTUBE_MUSIC_VIDEO_ID_RE = re.compile(r"[A-Za-z0-9_-]{6,64}")
 
 LinkTranslationStatus = Literal[
     "no_supported_link",
@@ -90,15 +115,27 @@ async def send_translation_message(
     result: LinkTranslationResult,
 ) -> bool:
     """変換成功時に、返信ではなく通常投稿で共有可能URLを送る。"""
-    share_url = result.spotify_url or result.apple_music_url or result.youtube_music_url
+    platform_name = ""
+    share_url = ""
+    for candidate_platform, candidate_url in (
+        ("spotify", result.spotify_url),
+        ("appleMusic", result.apple_music_url),
+        ("youtubeMusic", result.youtube_music_url),
+    ):
+        if candidate_url:
+            platform_name = candidate_platform
+            share_url = candidate_url
+            break
     if result.status != "converted" or not share_url:
+        return False
+    if _validate_platform_share_url(share_url, platform_name) is not None:
         return False
 
     send_method = getattr(channel, "send", None)
     if not callable(send_method):
         return False
 
-    await send_method(share_url)
+    await send_discord_text(send_method, share_url)
     return True
 
 
@@ -303,7 +340,80 @@ def _extract_platform_url(
     platform_url = platform_url.strip()
     if not platform_url:
         return None, None
+    validation_error = _validate_platform_share_url(platform_url, platform_name)
+    if validation_error is not None:
+        return None, f"song.link {platform_name} url is invalid: {validation_error}"
     return platform_url, None
+
+
+def _validate_platform_share_url(url: str, platform_name: str) -> str | None:
+    allowed_hosts = PLATFORM_ALLOWED_HOSTS.get(platform_name)
+    if allowed_hosts is None:
+        return "unsupported platform"
+
+    candidate = str(url or "")
+    if not candidate or candidate != candidate.strip():
+        return "surrounding whitespace is not allowed"
+    if any(ord(character) < 32 or ord(character) == 127 for character in candidate):
+        return "control characters are not allowed"
+    if "\\" in candidate or ENCODED_CONTROL_RE.search(candidate):
+        return "ambiguous URL encoding is not allowed"
+
+    try:
+        parsed = parse.urlsplit(candidate)
+    except ValueError:
+        return "URL parsing failed"
+    if parsed.scheme.lower() != "https":
+        return "HTTPS is required"
+    if not parsed.netloc:
+        return "host is required"
+    if parsed.username is not None or parsed.password is not None:
+        return "userinfo is not allowed"
+    if "%" in parsed.netloc:
+        return "encoded authority is not allowed"
+    try:
+        port = parsed.port
+    except ValueError:
+        return "port is invalid"
+    if port is not None:
+        return "explicit port is not allowed"
+
+    host = parsed.hostname or ""
+    if not host or not host.isascii():
+        return "ASCII host is required"
+    normalized_host = host.lower()
+    if normalized_host.endswith("."):
+        return "trailing-dot host is not allowed"
+    if any(label.startswith("xn--") for label in normalized_host.split(".")):
+        return "punycode host is not allowed"
+    if normalized_host not in allowed_hosts:
+        return "host is not allowed for platform"
+
+    decoded_path = parse.unquote(parsed.path)
+    if decoded_path.startswith(("//", "\\")):
+        return "network-path representation is not allowed"
+    try:
+        query_items = parse.parse_qsl(parsed.query, keep_blank_values=True)
+    except ValueError:
+        return "query parsing failed"
+    for key, value in query_items:
+        if key.strip().lower() in REDIRECT_QUERY_KEYS:
+            return "redirect query is not allowed"
+        decoded_value = parse.unquote(value).lstrip().lower()
+        if decoded_value.startswith(("http://", "https://", "//", "\\")):
+            return "redirect-like query value is not allowed"
+
+    if platform_name == "spotify" and not is_supported_spotify_track_url(candidate):
+        return "Spotify track path is required"
+    if platform_name == "appleMusic" and not is_supported_apple_song_url(candidate):
+        return "Apple Music song path is required"
+    if platform_name == "youtubeMusic":
+        video_ids = parse.parse_qs(parsed.query).get("v", [])
+        if parsed.path.rstrip("/") != "/watch" or not any(
+            YOUTUBE_MUSIC_VIDEO_ID_RE.fullmatch(video_id) for video_id in video_ids
+        ):
+            return "YouTube Music watch URL is required"
+    return None
 
 
 def _network_status_from_kind(kind: NetworkErrorKind) -> LinkTranslationStatus:
