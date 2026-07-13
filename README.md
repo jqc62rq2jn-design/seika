@@ -481,6 +481,13 @@ security add-generic-password -a login_password -s seika-hoyoverse -w 'your-pass
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
+composition root のcoverage確認:
+
+```bash
+coverage run --branch --source=. --omit='tests/*' -m unittest discover -s tests -p 'test_*.py'
+coverage report --include='seika.py,seika_runtime.py' --show-missing
+```
+
 `x_feed` を含むフル確認:
 
 ```bash
@@ -556,7 +563,8 @@ security add-generic-password -a smtp_password -s seika-icloud-smtp -w
 
 ## Main Files
 
-- `seika.py`: 起動エントリ（Discordイベント配線）
+- `seika.py`: 副作用のない起動エントリ／app factory
+- `seika_runtime.py`: Discordイベント、service、worker、shutdown のcomposition本体
 - `seika_leader_lock.py`: seikaインスタンスの leader lock (`flock`) 管理
 - `codex_job_queue.py`: codexジョブの永続キュー（SQLite）
 - `codex_request.py`: slash/mention/DM 共通の codex 実行フロー（入力検証 + ロック + progress/結果送信）

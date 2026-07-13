@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -214,7 +214,7 @@ class SeikaCommandHandlers:
         @app_commands.describe(channel_id="対象チャンネルID（省略時は現在のチャンネル）")
         async def seika_policy_show(
             interaction: discord.Interaction,
-            channel_id: int | None = None,
+            channel_id: Optional[int] = None,
         ) -> None:
             await self.policy_show(interaction, channel_id=channel_id)
 
@@ -228,9 +228,9 @@ class SeikaCommandHandlers:
         async def seika_policy_set(
             interaction: discord.Interaction,
             feature: PolicyFeatureName,
-            enabled: bool | None = None,
-            mode: Literal["stream", "final-only"] | None = None,
-            channel_id: int | None = None,
+            enabled: Optional[bool] = None,
+            mode: Optional[Literal["stream", "final-only"]] = None,
+            channel_id: Optional[int] = None,
         ) -> None:
             await self.policy_set(
                 interaction,
@@ -247,8 +247,8 @@ class SeikaCommandHandlers:
         )
         async def seika_policy_clear(
             interaction: discord.Interaction,
-            feature: PolicyFeatureName | None = None,
-            channel_id: int | None = None,
+            feature: Optional[PolicyFeatureName] = None,
+            channel_id: Optional[int] = None,
         ) -> None:
             await self.policy_clear(interaction, feature=feature, channel_id=channel_id)
 
@@ -267,7 +267,7 @@ class SeikaCommandHandlers:
         async def seika_codex(
             interaction: discord.Interaction,
             prompt: str,
-            mode: Literal["stream", "final-only"] | None = None,
+            mode: Optional[Literal["stream", "final-only"]] = None,
         ) -> None:
             await self.codex(interaction, prompt=prompt, mode=mode)
 
@@ -309,7 +309,7 @@ class SeikaCommandHandlers:
         )
         async def kintai(
             interaction: discord.Interaction,
-            workplace: app_commands.Choice[str] | None = None,
+            workplace: Optional[app_commands.Choice[str]] = None,
         ) -> None:
             await self.deps.run_kintai_slash(
                 interaction,
@@ -329,7 +329,7 @@ class SeikaCommandHandlers:
         )
         async def kintai_test(
             interaction: discord.Interaction,
-            workplace: app_commands.Choice[str] | None = None,
+            workplace: Optional[app_commands.Choice[str]] = None,
         ) -> None:
             await self.deps.run_kintai_slash(
                 interaction,
