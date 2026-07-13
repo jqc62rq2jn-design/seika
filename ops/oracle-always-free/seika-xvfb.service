@@ -2,14 +2,36 @@
 Description=seika Playwright debug display (Xvfb)
 After=network-online.target
 Wants=network-online.target
+StopWhenUnneeded=yes
 
 [Service]
 Type=simple
 User=__USER__
-ExecStart=/usr/bin/Xvfb __DISPLAY__ -screen 0 1280x720x24 -nolisten tcp -ac
-Restart=always
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
-
+Environment=HOME=__HOME__
+Environment=XAUTHORITY=__XAUTHORITY__
+RuntimeDirectory=seika-gui-debug
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/local/libexec/seika-create-xauthority __XAUTHORITY__ __DISPLAY__
+ExecStart=/usr/bin/Xvfb __DISPLAY__ -screen 0 1280x720x24 -nolisten tcp -auth __XAUTHORITY__
+Restart=no
+RuntimeMaxSec=__MAX_RUNTIME_SECONDS__
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+KeyringMode=private

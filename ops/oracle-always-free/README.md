@@ -16,6 +16,9 @@
 - `legacy/install_systemd_active_standby.sh`: `seika-active.service` / `seika-standby.service` のインストール（互換用・非推奨）
 - `legacy/seika-instance.service`: active/standby 用 systemd ユニットテンプレート
 - `prepare_x_login.sh`: `x_feed.py --prepare-login` 実行ヘルパー
+- `install_playwright_gui_debug.sh`: 認証付き・短時間限定のGUIデバッグ環境をインストール
+- `create_xauthority.sh`: GUIデバッグ開始時に使い捨てのXauthority cookieを生成
+- `seika-xvfb.service` / `seika-openbox.service` / `seika-vnc.service`: 既定無効のGUIデバッグ用unit
 - `run_unit_tests.sh`: VM 上で venv 固定のユニットテスト実行
 - `acceptance_tests.sh`: 受け入れ確認コマンド
 - `backup_runtime_state.sh`: VM から `.env` と `data/` を退避
