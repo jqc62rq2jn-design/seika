@@ -8,6 +8,7 @@ x_feed_state.json
 .playwright/
 /output/
 .venv/
+node_modules/
 .coverage
 data/
 _tmp_keynote_tests/

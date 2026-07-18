@@ -12,13 +12,37 @@ NODESOURCE_SOURCE_FILE="${SCRIPT_DIR}/nodesource-node22.sources"
 NODESOURCE_PREFERENCES_FILE="${SCRIPT_DIR}/nodesource-nodejs.pref"
 BOOTSTRAP_DRY_RUN="${SEIKA_BOOTSTRAP_DRY_RUN:-0}"
 PYTHON_LOCK="${APP_DIR}/requirements-vm.txt"
+CODEX_LOCK_DIR="${SCRIPT_DIR}/codex-cli"
+CODEX_PACKAGE="${CODEX_LOCK_DIR}/package.json"
+CODEX_LOCK="${CODEX_LOCK_DIR}/package-lock.json"
+CODEX_LOCK_SHA256="d68048a1e10ecdfcd56a93bf68ac04caf882735d01c997f66d68c5f09d8a338c"
+CODEX_VERSION="0.98.0"
+CODEX_INSTALL_DIR="/opt/seika-codex-cli"
+
+sha256_file() {
+  local path="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "${path}" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "${path}" | awk '{print $1}'
+  else
+    echo "SHA-256 tool is required for dependency verification." >&2
+    return 1
+  fi
+}
 
 if [[ ! -f "${PYTHON_LOCK}" ]]; then
   echo "reviewed Python dependency lock not found: ${PYTHON_LOCK}" >&2
   exit 1
 fi
-if [[ ! -f "${ENV_EXAMPLE}" || ! -f "${NODESOURCE_SOURCE_FILE}" || ! -f "${NODESOURCE_PREFERENCES_FILE}" ]]; then
+if [[ ! -f "${ENV_EXAMPLE}" || ! -f "${NODESOURCE_SOURCE_FILE}" || ! -f "${NODESOURCE_PREFERENCES_FILE}" || ! -f "${CODEX_PACKAGE}" || ! -f "${CODEX_LOCK}" ]]; then
   echo "bootstrap support file is missing under: ${SCRIPT_DIR}" >&2
+  exit 1
+fi
+
+actual_codex_lock_sha256="$(sha256_file "${CODEX_LOCK}")"
+if [[ "${actual_codex_lock_sha256}" != "${CODEX_LOCK_SHA256}" ]]; then
+  echo "Codex CLI dependency lock digest mismatch; refusing installation." >&2
   exit 1
 fi
 
@@ -49,7 +73,8 @@ if [[ "${BOOTSTRAP_DRY_RUN}" == "1" ]]; then
   fi
   echo "dry-run: would validate NodeSource key fingerprint ${NODESOURCE_KEY_FINGERPRINT}"
   echo "dry-run: install signed Node.js 22 repository from ${NODESOURCE_SOURCE_FILE}"
-  echo "dry-run: install hash-verified Python, Codex CLI, and Playwright dependencies under ${APP_DIR}"
+  echo "dry-run: install Codex CLI ${CODEX_VERSION} from reviewed lock ${CODEX_LOCK_SHA256}"
+  echo "dry-run: install hash-verified Python and Playwright dependencies under ${APP_DIR}"
   exit 0
 fi
 
@@ -135,8 +160,26 @@ fi
 cleanup_nodesource_temp
 trap - EXIT
 
-# Install Codex CLI for /seika codex command.
-sudo npm install -g @openai/codex@0.98.0
+# Install Codex CLI for /seika codex command. npm resolves nothing here: the
+# complete graph comes from the reviewed lock, and dependency lifecycle scripts
+# stay disabled in this root-owned bootstrap.
+sudo install -d -o root -g root -m 0755 "${CODEX_INSTALL_DIR}"
+sudo install -o root -g root -m 0644 "${CODEX_PACKAGE}" "${CODEX_INSTALL_DIR}/package.json"
+sudo install -o root -g root -m 0644 "${CODEX_LOCK}" "${CODEX_INSTALL_DIR}/package-lock.json"
+sudo npm ci \
+  --prefix "${CODEX_INSTALL_DIR}" \
+  --omit=dev \
+  --ignore-scripts \
+  --no-audit \
+  --no-fund
+installed_codex_version="$(
+  node -p "require('${CODEX_INSTALL_DIR}/node_modules/@openai/codex/package.json').version"
+)"
+if [[ "${installed_codex_version}" != "${CODEX_VERSION}" ]]; then
+  echo "Codex CLI installation verification failed." >&2
+  exit 1
+fi
+sudo ln -sfn "${CODEX_INSTALL_DIR}/node_modules/.bin/codex" /usr/local/bin/codex
 
 mkdir -p "${APP_DIR}/data/playwright/x-feed-user-data"
 
