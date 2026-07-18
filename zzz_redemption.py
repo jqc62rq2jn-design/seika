@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -87,6 +87,7 @@ except ModuleNotFoundError as exc:
 
 ZZZ_X_SEARCH_QUERIES_DEFAULT = ("from:ZenlessWorld",)
 ZZZ_X_SEARCH_QUERY_DEFAULT = ZZZ_X_SEARCH_QUERIES_DEFAULT[0]
+ZZZ_X_EXPECTED_AUTHOR = "ZenlessWorld"
 ZZZ_X_SEARCH_LIMIT_DEFAULT = 10
 ZZZ_SOURCE_POST_EXTRACTOR_VERSION = 2
 ZZZ_MAX_KNOWN_CODES_DEFAULT = 500
@@ -99,6 +100,20 @@ HOYOVERSE_KEYCHAIN_EMAIL_ACCOUNT = "login_email"
 HOYOVERSE_KEYCHAIN_PASSWORD_ACCOUNT = "login_password"
 HOYOVERSE_KEYCHAIN_EXPECTED_UID_ACCOUNT = "expected_uid"
 HOYOVERSE_KEYCHAIN_EXPECTED_NICKNAME_ACCOUNT = "expected_nickname"
+REDEMPTION_CODE_SELECTOR = (
+    "#web_cdkey_code, input[name='code'], input[placeholder*='Code'], "
+    "input[placeholder*='コード']"
+)
+REDEMPTION_FORM_ANCESTOR_SELECTOR = (
+    "xpath=ancestor::*[self::form or "
+    "contains(concat(' ', normalize-space(@class), ' '), ' web-cdkey-form ')][1]"
+)
+REDEMPTION_SUBMIT_SELECTOR = (
+    "button:has-text('Redeem'), button:has-text('Exchange'), button:has-text('Confirm'), "
+    "button:has-text('交換'), button:has-text('確定'), div[role='button']:has-text('Redeem'), "
+    "div[role='button']:has-text('Exchange'), div[role='button']:has-text('交換')"
+)
+REDEMPTION_SUBMIT_LABELS = frozenset({"redeem", "exchange", "confirm", "交換", "確定"})
 CODE_TOKEN_RE = re.compile(r"(?<![A-Z0-9])[A-Z0-9]{5,24}(?![A-Z0-9])")
 CODE_LABEL_RE = re.compile(r"\bcodes?\s*[:：]\s*([^\r\n]+)", re.IGNORECASE)
 REDEMPTION_URL_CODE_RE = re.compile(
@@ -454,6 +469,10 @@ def normalize_code_token(code: str) -> str:
     return normalize_code_text(code).upper().strip()
 
 
+def normalize_x_author(author: str) -> str:
+    return unicodedata.normalize("NFKC", clean_env(author)).lstrip("@").casefold()
+
+
 @dataclass
 class MonitorConfig:
     notify_channel_id: int
@@ -595,11 +614,21 @@ class RedemptionResult:
 
 
 @dataclass(frozen=True)
+class BoundRedemptionAction:
+    code: str
+    server_name: str
+    code_input: Any
+    submit_button: Any
+    submit_label: str
+
+
+@dataclass(frozen=True)
 class SourcePost:
     post_id: str
     text: str
     url: str = ""
     query: str = ""
+    author: str = ""
 
 
 class JsonStateStore:
@@ -621,10 +650,11 @@ class JsonStateStore:
 
     def _default_state(self) -> dict[str, Any]:
         return {
-            "schema_version": 5,
+            "schema_version": 6,
             "bootstrapped": False,
             "known_codes": [],
             "retry_codes": {},
+            "pending_redemptions": {},
             "code_results": {},
             "processed_posts": {},
             "success_notifications": {},
@@ -636,7 +666,7 @@ class JsonStateStore:
         return load_versioned_json_dict_with_backup(
             self.path,
             default_factory=self._default_state,
-            current_version=5,
+            current_version=6,
             migrator=self._migrate_state,
             validator=self._validate_state,
             file_label="ZZZ redemption state",
@@ -647,6 +677,7 @@ class JsonStateStore:
         state.setdefault("bootstrapped", False)
         state.setdefault("known_codes", [])
         state.setdefault("retry_codes", {})
+        state.setdefault("pending_redemptions", {})
         state.setdefault("code_results", {})
         state.setdefault("processed_posts", {})
         state.setdefault("success_notifications", {})
@@ -699,6 +730,35 @@ class JsonStateStore:
             require_non_negative_int(entry.get("attempts"), f"retry_codes.{code}.attempts")
             require_string(entry.get("next_retry_at"), f"retry_codes.{code}.next_retry_at")
             require_string(entry.get("reason"), f"retry_codes.{code}.reason")
+
+        pending_redemptions = require_dict(
+            state.get("pending_redemptions"),
+            "pending_redemptions",
+        )
+        for code, entry_value in pending_redemptions.items():
+            require_string(code, "pending_redemptions key", allow_empty=False)
+            entry = require_dict(entry_value, f"pending_redemptions.{code}")
+            status = require_string(
+                entry.get("status"),
+                f"pending_redemptions.{code}.status",
+                allow_empty=False,
+            )
+            if status not in {"pending", "unknown_after_submit"}:
+                raise JsonStateSchemaError(
+                    f"pending_redemptions.{code}.status must be 'pending' or "
+                    "'unknown_after_submit'"
+                )
+            require_string(
+                entry.get("created_at"),
+                f"pending_redemptions.{code}.created_at",
+                allow_empty=False,
+            )
+            require_string(
+                entry.get("updated_at"),
+                f"pending_redemptions.{code}.updated_at",
+                allow_empty=False,
+            )
+            require_string(entry.get("reason"), f"pending_redemptions.{code}.reason")
 
         code_results = require_dict(state.get("code_results"), "code_results")
         for code, entry_value in code_results.items():
@@ -798,6 +858,7 @@ class JsonStateStore:
         }
         if code in known_codes:
             self.state.setdefault("retry_codes", {}).pop(code, None)
+            self.state.setdefault("pending_redemptions", {}).pop(code, None)
             self.dirty = True
             return
         known_codes.append(code)
@@ -805,6 +866,7 @@ class JsonStateStore:
             known_codes = known_codes[-self.max_known_codes :]
         self.state["known_codes"] = known_codes
         self.state.setdefault("retry_codes", {}).pop(code, None)
+        self.state.setdefault("pending_redemptions", {}).pop(code, None)
         self.dirty = True
 
     def mark_known_many(self, codes: list[str], *, status: str = "known") -> None:
@@ -917,6 +979,8 @@ class JsonStateStore:
         code = normalize_code_token(code)
         if self._code_result_status(code) == "retry_exhausted":
             return False
+        if self.has_pending_redemption(code):
+            return False
         if self.is_known(code) and not include_known:
             return False
         retry_codes = self.state.setdefault("retry_codes", {})
@@ -929,6 +993,90 @@ class JsonStateStore:
         current = now or utc_now()
         return current >= next_retry_at
 
+    def has_pending_redemption(self, code: str) -> bool:
+        code = normalize_code_token(code)
+        entry = self.state.setdefault("pending_redemptions", {}).get(code)
+        return isinstance(entry, dict) and entry.get("status") in {
+            "pending",
+            "unknown_after_submit",
+        }
+
+    def mark_redemption_pending(
+        self,
+        code: str,
+        *,
+        now: datetime | None = None,
+    ) -> None:
+        code = normalize_code_token(code)
+        if not code:
+            raise ValueError("redemption code is required")
+        current = now or utc_now()
+        timestamp = _isoformat(current)
+        pending = dict(self.state.setdefault("pending_redemptions", {}))
+        existing = pending.get(code)
+        if isinstance(existing, dict) and existing.get("status") in {
+            "pending",
+            "unknown_after_submit",
+        }:
+            raise RuntimeError(f"redemption requires reconciliation: {code}")
+        pending[code] = {
+            "status": "pending",
+            "created_at": timestamp,
+            "updated_at": timestamp,
+            "reason": "",
+        }
+        self.state["pending_redemptions"] = pending
+        self.state.setdefault("retry_codes", {}).pop(code, None)
+        self.dirty = True
+
+    def mark_redemption_unknown(
+        self,
+        code: str,
+        *,
+        reason: str,
+        now: datetime | None = None,
+    ) -> None:
+        code = normalize_code_token(code)
+        if not code:
+            raise ValueError("redemption code is required")
+        current = now or utc_now()
+        timestamp = _isoformat(current)
+        pending = dict(self.state.setdefault("pending_redemptions", {}))
+        existing = pending.get(code)
+        created_at = timestamp
+        if isinstance(existing, dict):
+            created_at = (
+                clean_env(str(existing.get("created_at", "") or "")) or timestamp
+            )
+        pending[code] = {
+            "status": "unknown_after_submit",
+            "created_at": created_at,
+            "updated_at": timestamp,
+            "reason": clean_env(reason)[:240],
+        }
+        self.state["pending_redemptions"] = pending
+        self.state.setdefault("retry_codes", {}).pop(code, None)
+        self.dirty = True
+
+    def reconcile_pending_redemption(self, code: str, *, outcome: str) -> None:
+        code = normalize_code_token(code)
+        normalized_outcome = clean_env(outcome).lower()
+        if not self.has_pending_redemption(code):
+            raise RuntimeError(f"pending redemption not found: {code}")
+        if normalized_outcome == "not_submitted":
+            self.state.setdefault("pending_redemptions", {}).pop(code, None)
+            self.state.setdefault("retry_codes", {}).pop(code, None)
+            self.state.setdefault("code_results", {}).pop(code, None)
+            self.dirty = True
+            return
+        if normalized_outcome not in {"success", "already_redeemed", "invalid"}:
+            raise ValueError(
+                "outcome must be one of: success, already_redeemed, invalid, not_submitted"
+            )
+        self.mark_known(code, status=normalized_outcome)
+        if normalized_outcome == "success":
+            self.queue_success_notification(code)
+
     def schedule_retry(
         self,
         code: str,
@@ -939,6 +1087,8 @@ class JsonStateStore:
         reason: str = "",
     ) -> str:
         code = normalize_code_token(code)
+        if self.has_pending_redemption(code):
+            return "pending_reconciliation"
         current = now or utc_now()
         retry_codes = dict(self.state.setdefault("retry_codes", {}))
         raw_entry = retry_codes.get(code)
@@ -1261,42 +1411,37 @@ class XSearchCodeSource:
         return "\n".join(post.text for post in posts if post.text.strip())
 
     async def _fetch_query_posts(self, query: str, *, limit: int) -> list[SourcePost]:
-        structured_error: Exception | None = None
         fetch_tweets = getattr(self.scraper, "fetch_search_tweets", None)
-        if callable(fetch_tweets):
-            try:
-                tweets = await fetch_tweets(query, limit)
-            except Exception as exc:
-                structured_error = exc
-            else:
-                tweet_posts = []
-                for tweet in tweets:
-                    text = str(getattr(tweet, "text", "") or "").strip()
-                    if not text:
-                        continue
-                    tweet_posts.append(
-                        SourcePost(
-                            post_id=clean_env(str(getattr(tweet, "tweet_id", "") or "")),
-                            text=text,
-                            url=clean_env(str(getattr(tweet, "url", "") or "")),
-                            query=query,
-                        )
-                    )
-                if tweet_posts:
-                    return tweet_posts
-
-        try:
-            page_text = (await self.scraper.fetch_search_page_text(query)).strip()
-            if not page_text:
-                return []
-            return [SourcePost(post_id="", text=page_text, query=query)]
-        except Exception as page_exc:
-            if structured_error is None:
-                raise
+        if not callable(fetch_tweets):
             raise RuntimeError(
-                f"structured={type(structured_error).__name__}: {structured_error}; "
-                f"page={type(page_exc).__name__}: {page_exc}"
-            ) from page_exc
+                "X structured results with author provenance are required for redemption"
+            )
+
+        tweets = await fetch_tweets(query, limit)
+        tweet_posts: list[SourcePost] = []
+        expected_author = normalize_x_author(ZZZ_X_EXPECTED_AUTHOR)
+        for tweet in tweets:
+            author = clean_env(str(getattr(tweet, "account", "") or ""))
+            if normalize_x_author(author) != expected_author:
+                self.logger.warning(
+                    "[zzz_redemption] ignored X result with untrusted author query=%s author=%s",
+                    query,
+                    author or "<missing>",
+                )
+                continue
+            text = str(getattr(tweet, "text", "") or "").strip()
+            if not text:
+                continue
+            tweet_posts.append(
+                SourcePost(
+                    post_id=clean_env(str(getattr(tweet, "tweet_id", "") or "")),
+                    text=text,
+                    url=clean_env(str(getattr(tweet, "url", "") or "")),
+                    query=query,
+                    author=author,
+                )
+            )
+        return tweet_posts
 
     def _limit_source_posts(self, posts: list[SourcePost]) -> list[SourcePost]:
         limit = max(1, int(getattr(self.config, "x_search_limit", ZZZ_X_SEARCH_LIMIT_DEFAULT)))
@@ -1340,7 +1485,14 @@ class HoyoverseRedeemer:
             expected_nickname=expected_nickname,
         )
 
-    async def redeem_code(self, code: str) -> RedemptionResult:
+    async def redeem_code(
+        self,
+        code: str,
+        *,
+        before_submit: Callable[[], Awaitable[None]] | None = None,
+    ) -> RedemptionResult:
+        if before_submit is None:
+            raise RuntimeError("durable redemption checkpoint callback is required")
         page = await self.context.new_page()
         url = REDEMPTION_URL_TEMPLATE.format(code=quote(code))
         try:
@@ -1351,10 +1503,16 @@ class HoyoverseRedeemer:
             await self._ensure_logged_in(page)
             await self._ensure_server_selected(page, HOYOVERSE_REDEMPTION_SERVER)
             await self._assert_expected_account(page)
-            await self._ensure_code_filled(page, code)
+            code_input = await self._ensure_code_filled(page, code)
             # コード入力後にセッションやroleが変わっても、submit直前で必ず停止できるよう再照合する。
             await self._assert_expected_account(page)
-            await self._submit(page)
+            action = await self._bind_redemption_action(
+                page,
+                code_input=code_input,
+                code=code,
+                server_name=HOYOVERSE_REDEMPTION_SERVER,
+            )
+            await self._submit(page, action=action, before_submit=before_submit)
             status, detail = await self._detect_result(page)
             return RedemptionResult(
                 code=code,
@@ -1500,39 +1658,127 @@ class HoyoverseRedeemer:
                 f"HoYoVerse サーバー選択後の表示が想定外です。expected={server_name} actual={current or '<empty>'}"
             )
 
-    async def _ensure_code_filled(self, page, code: str) -> None:
-        target = await self._find_visible_target(
+    async def _ensure_code_filled(self, page, code: str):
+        expected_code = normalize_code_token(code)
+        target = await self._find_unique_visible_target(
             page,
-            "#web_cdkey_code, input[name='code'], input[placeholder*='Code'], input[placeholder*='コード']",
+            REDEMPTION_CODE_SELECTOR,
             timeout_ms=3000,
         )
-        if target is None:
-            return
         try:
-            current = (await target.input_value()).strip().upper()
-        except (PlaywrightTimeoutError, PlaywrightError):
-            current = ""
-        if current == code:
-            return
-        try:
-            await target.click()
-            await target.fill(code)
+            current = normalize_code_token(await target.input_value())
+            if current != expected_code:
+                await target.click()
+                await target.fill(expected_code)
+            readback = normalize_code_token(await target.input_value())
         except (PlaywrightTimeoutError, PlaywrightError) as exc:
             raise RuntimeError(f"交換コード入力に失敗しました: {exc}") from exc
+        if readback != expected_code:
+            raise RuntimeError(
+                "交換コード入力後の値が一致しません。"
+                f" expected={expected_code} actual={readback or '<empty>'}"
+            )
+        return target
 
-    async def _submit(self, page) -> None:
-        clicked = await self._click_first_visible(
-            page,
-            "button:has-text('Redeem'), button:has-text('Exchange'), button:has-text('Confirm'), "
-            "button:has-text('交換'), button:has-text('確定'), div[role='button']:has-text('Redeem'), "
-            "div[role='button']:has-text('交換')",
+    async def _bind_redemption_action(
+        self,
+        page,
+        *,
+        code_input,
+        code: str,
+        server_name: str,
+    ) -> BoundRedemptionAction:
+        current_server = await self._current_server_name(page)
+        if current_server != server_name:
+            raise RuntimeError(
+                "交換submit直前のサーバーが一致しません。"
+                f" expected={server_name} actual={current_server or '<empty>'}"
+            )
+        readback = normalize_code_token(await code_input.input_value())
+        expected_code = normalize_code_token(code)
+        if readback != expected_code:
+            raise RuntimeError(
+                "交換submit直前のコードが一致しません。"
+                f" expected={expected_code} actual={readback or '<empty>'}"
+            )
+
+        form = code_input.locator(REDEMPTION_FORM_ANCESTOR_SELECTOR)
+        if await form.count() != 1:
+            raise RuntimeError(
+                "交換コード入力欄を一意な交換formへ結び付けられませんでした。"
+            )
+        submit_locator = await self._find_unique_visible_target(
+            form,
+            REDEMPTION_SUBMIT_SELECTOR,
+            timeout_ms=min(self.timeout_ms, 6000),
         )
-        if clicked:
-            await page.wait_for_timeout(1500)
-            return
-        with suppress(PlaywrightError):
-            await page.keyboard.press("Enter")
-            await page.wait_for_timeout(1500)
+        submit_label = " ".join((await submit_locator.inner_text()).split()).casefold()
+        if submit_label not in REDEMPTION_SUBMIT_LABELS:
+            raise RuntimeError(
+                f"交換formのsubmit labelが想定外です: {submit_label or '<empty>'}"
+            )
+        code_handle = await code_input.element_handle()
+        submit_handle = await submit_locator.element_handle()
+        if code_handle is None or submit_handle is None:
+            raise RuntimeError("交換formのDOM actionを固定できませんでした。")
+        return BoundRedemptionAction(
+            code=expected_code,
+            server_name=server_name,
+            code_input=code_handle,
+            submit_button=submit_handle,
+            submit_label=submit_label,
+        )
+
+    async def _validate_bound_redemption_action(
+        self,
+        page,
+        action: BoundRedemptionAction,
+    ) -> None:
+        current_server = await self._current_server_name(page)
+        if current_server != action.server_name:
+            raise RuntimeError("永続checkpoint前後で交換サーバーが変化しました。")
+        readback = normalize_code_token(await action.code_input.input_value())
+        if readback != action.code:
+            raise RuntimeError("永続checkpoint前後で交換コードが変化しました。")
+        if not await action.code_input.is_visible():
+            raise RuntimeError("検証済みの交換コード入力欄が表示されていません。")
+        if (
+            not await action.submit_button.is_visible()
+            or not await action.submit_button.is_enabled()
+        ):
+            raise RuntimeError("検証済みの交換submit controlが操作可能ではありません。")
+        submit_label = " ".join(
+            (await action.submit_button.inner_text()).split()
+        ).casefold()
+        if submit_label != action.submit_label:
+            raise RuntimeError("永続checkpoint前後で交換submit controlが変化しました。")
+        same_form = await action.submit_button.evaluate(
+            """(button, input) => {
+                const form = input.closest('form, .web-cdkey-form');
+                return Boolean(
+                    input.isConnected && button.isConnected && form && form.contains(button)
+                );
+            }""",
+            action.code_input,
+        )
+        if not same_form:
+            raise RuntimeError(
+                "交換コードとsubmit controlが同じ接続済みformにありません。"
+            )
+
+    async def _submit(
+        self,
+        page,
+        *,
+        action: BoundRedemptionAction,
+        before_submit: Callable[[], Awaitable[None]],
+    ) -> None:
+        await self._validate_bound_redemption_action(page, action)
+        await before_submit()
+        # checkpoint保存中のDOM差し替えも検出して、同じElementHandleだけをclickする。
+        await self._validate_bound_redemption_action(page, action)
+        await action.submit_button.click()
+        await page.wait_for_timeout(1500)
 
     async def _detect_result(self, page) -> tuple[str, str]:
         deadline = asyncio.get_running_loop().time() + max(5, self.timeout_ms / 1000)
@@ -1615,8 +1861,42 @@ class HoyoverseRedeemer:
             await page.wait_for_timeout(120)
         return None
 
-    async def _has_visible(self, page, selector: str, *, timeout_ms: int = 1200) -> bool:
-        return await self._find_visible_target(page, selector, timeout_ms=timeout_ms) is not None
+    async def _find_unique_visible_target(
+        self, page, selector: str, *, timeout_ms: int
+    ):
+        locator = page.locator(selector)
+        count = await locator.count()
+        if count <= 0:
+            raise RuntimeError("必要な交換controlが見つかりませんでした。")
+        if count > 12:
+            raise RuntimeError("交換control候補が多すぎるため一意性を検証できません。")
+        max_candidates = count
+        deadline = asyncio.get_running_loop().time() + max(0.2, timeout_ms / 1000)
+        while asyncio.get_running_loop().time() < deadline:
+            visible_targets = []
+            for index in range(max_candidates):
+                target = locator.nth(index)
+                try:
+                    if await target.is_visible():
+                        visible_targets.append(target)
+                except PlaywrightError:
+                    continue
+            if len(visible_targets) > 1:
+                raise RuntimeError(
+                    "交換controlが複数表示されているため操作を停止します。"
+                )
+            if len(visible_targets) == 1:
+                return visible_targets[0]
+            await page.wait_for_timeout(120)
+        raise RuntimeError("必要な交換controlが表示されませんでした。")
+
+    async def _has_visible(
+        self, page, selector: str, *, timeout_ms: int = 1200
+    ) -> bool:
+        return (
+            await self._find_visible_target(page, selector, timeout_ms=timeout_ms)
+            is not None
+        )
 
     async def _read_first_visible_text(
         self,
@@ -1825,9 +2105,32 @@ class ZZZRedemptionMonitor:
             if legacy_recheck:
                 self.logger.info("[zzz_redemption] rechecking legacy known code=%s", code)
             self.logger.info("[zzz_redemption] attempting code=%s", code)
+
+            async def persist_pending_redemption() -> None:
+                self.state_store.mark_redemption_pending(code, now=utc_now())
+                # The authenticated submit is forbidden unless this durable write succeeds.
+                self.state_store.save(force=True)
+
             try:
-                result = await self.redeemer.redeem_code(code)
+                result = await self.redeemer.redeem_code(
+                    code,
+                    before_submit=persist_pending_redemption,
+                )
             except Exception as exc:
+                if self.state_store.has_pending_redemption(code):
+                    self.state_store.mark_redemption_unknown(
+                        code,
+                        now=utc_now(),
+                        reason=f"{type(exc).__name__}: {exc}",
+                    )
+                    self.state_store.save(force=True)
+                    self.logger.warning(
+                        "[zzz_redemption] post-submit outcome unknown code=%s reason=%s",
+                        code,
+                        type(exc).__name__,
+                    )
+                    soft_errors.append(f"{code}:pending_reconciliation")
+                    continue
                 retry_result = self.state_store.schedule_retry(
                     code,
                     now=now,
@@ -1865,21 +2168,30 @@ class ZZZRedemptionMonitor:
             elif result.status in {"already_redeemed", "invalid"}:
                 self.state_store.mark_known(code, status=result.status)
             elif result.status == "submitted":
-                retry_result = self.state_store.schedule_retry(
+                self.state_store.mark_redemption_unknown(
                     code,
-                    now=now,
-                    retry_limit=self.config.max_unknown_retries,
+                    now=utc_now(),
                     reason=f"submitted:{result_detail}",
                 )
-                soft_errors.append(f"{code}:submitted:{retry_result}")
+                self.state_store.save(force=True)
+                soft_errors.append(f"{code}:submitted:pending_reconciliation")
             else:
-                retry_result = self.state_store.schedule_retry(
-                    code,
-                    now=now,
-                    retry_limit=self.config.max_unknown_retries,
-                    reason=f"{result.status}:{result_detail}",
-                )
-                soft_errors.append(f"{code}:{result.status}:{retry_result}")
+                if self.state_store.has_pending_redemption(code):
+                    self.state_store.mark_redemption_unknown(
+                        code,
+                        now=utc_now(),
+                        reason=f"{result.status}:{result_detail}",
+                    )
+                    self.state_store.save(force=True)
+                    soft_errors.append(f"{code}:{result.status}:pending_reconciliation")
+                else:
+                    retry_result = self.state_store.schedule_retry(
+                        code,
+                        now=now,
+                        retry_limit=self.config.max_unknown_retries,
+                        reason=f"{result.status}:{result_detail}",
+                    )
+                    soft_errors.append(f"{code}:{result.status}:{retry_result}")
 
         for post, post_codes in post_candidates:
             if post.post_id and all(self.state_store.has_terminal_result(code) for code in post_codes):
@@ -1905,6 +2217,7 @@ class ZZZRedemptionMonitor:
                     text=str(getattr(post, "text", "") or ""),
                     url=clean_env(str(getattr(post, "url", "") or "")),
                     query=clean_env(str(getattr(post, "query", "") or "")),
+                    author=clean_env(str(getattr(post, "author", "") or "")),
                 )
                 for post in raw_posts
                 if str(getattr(post, "text", "") or "").strip()

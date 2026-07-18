@@ -142,6 +142,13 @@ class PaymentConfirmation:
 
 
 @dataclass(frozen=True)
+class BoundPaymentAction:
+    button: Any
+    label: str
+    panel_text: str
+
+
+@dataclass(frozen=True)
 class PurchaseResult:
     requested_name: str
     canonical_name: str
@@ -811,11 +818,8 @@ async def ensure_quantity_one(page: Page) -> None:
         )
 
 
-async def extract_payment_panel_text(page: Page) -> str:
-    submit_button = page.locator("button", has_text="支払いに進む").first
-    if await submit_button.count() == 0:
-        raise HoyoStorePurchaseError("`支払いに進む` ボタンが見つかりませんでした。")
-    panel_text = await submit_button.evaluate(
+async def _payment_panel_text_from_button(button: Any) -> str:
+    panel_text = await button.evaluate(
         """(element) => {
             let node = element;
             while (node) {
@@ -831,6 +835,59 @@ async def extract_payment_panel_text(page: Page) -> str:
     if not isinstance(panel_text, str) or not panel_text.strip():
         raise HoyoStorePurchaseError("お支払い情報パネルの本文を取得できませんでした。")
     return panel_text.strip()
+
+
+async def bind_unique_payment_action(page: Page) -> BoundPaymentAction:
+    buttons = page.locator("button", has_text="支払いに進む")
+    visible_matches: list[tuple[Any, str]] = []
+    for index in range(await buttons.count()):
+        candidate = buttons.nth(index)
+        if not await candidate.is_visible():
+            continue
+        label = normalize_product_name(await candidate.inner_text())
+        if "支払いに進む" in label:
+            visible_matches.append((candidate, label))
+    if len(visible_matches) != 1:
+        raise HoyoStorePurchaseError(
+            "`支払いに進む` ボタンを一意に特定できませんでした。"
+            f" visible_matches={len(visible_matches)}"
+        )
+
+    locator, label = visible_matches[0]
+    button = await locator.element_handle()
+    if button is None:
+        raise HoyoStorePurchaseError(
+            "`支払いに進む` ボタンのDOM要素を固定できませんでした。"
+        )
+    panel_text = await _payment_panel_text_from_button(button)
+    return BoundPaymentAction(button=button, label=label, panel_text=panel_text)
+
+
+async def validate_bound_payment_action(action: BoundPaymentAction) -> str:
+    try:
+        connected = bool(
+            await action.button.evaluate("(element) => element.isConnected")
+        )
+        visible = bool(await action.button.is_visible())
+        enabled = bool(await action.button.is_enabled())
+        label = normalize_product_name(await action.button.inner_text())
+        panel_text = await _payment_panel_text_from_button(action.button)
+    except Exception as exc:
+        raise HoyoStorePurchaseError(
+            "検証済みの支払いボタンをclick直前に再確認できませんでした。"
+        ) from exc
+    if not connected or not visible or not enabled:
+        raise HoyoStorePurchaseError("検証済みの支払いボタンが操作可能ではありません。")
+    if label != action.label or panel_text != action.panel_text:
+        raise HoyoStorePurchaseError(
+            "検証後に支払いボタンまたは支払い情報が変化しました。"
+        )
+    return panel_text
+
+
+async def extract_payment_panel_text(page: Page) -> str:
+    """Compatibility wrapper that reads the uniquely bound payment panel."""
+    return (await bind_unique_payment_action(page)).panel_text
 
 
 async def execute_purchase(
@@ -917,7 +974,8 @@ async def execute_purchase(
                 error_message="お支払い情報パネルが表示されませんでした。",
             )
             await ensure_payment_method(page, payment_method=payment_method)
-            payment_panel_text = await extract_payment_panel_text(page)
+            payment_action = await bind_unique_payment_action(page)
+            payment_panel_text = payment_action.panel_text
             confirmation = validate_payment_confirmation(
                 panel_text=payment_panel_text,
                 canonical_name=target.canonical_name,
@@ -940,13 +998,6 @@ async def execute_purchase(
             if not dry_run:
                 # DOM変更や操作後の値変化を取りこぼさないよう、click直前に全guardを再確認する。
                 await ensure_payment_method(page, payment_method=payment_method)
-                final_panel_text = await extract_payment_panel_text(page)
-                confirmation = validate_payment_confirmation(
-                    panel_text=final_panel_text,
-                    canonical_name=target.canonical_name,
-                    detail_price_yen=detail_price_yen,
-                    max_price_yen=price_cap_yen,
-                )
                 # persistent profileの切替やDOM更新を考慮し、決済click直前に画面上identityを再取得する。
                 account = extract_account_summary(await _body_text(page))
                 assert_expected_account(
@@ -954,9 +1005,13 @@ async def execute_purchase(
                     expected_uid=expected_identity.uid,
                     expected_nickname=expected_identity.nickname,
                 )
-                pay_button, _ = await find_visible_button(
-                    page,
-                    lambda text: "支払いに進む" in text,
+                payment_action = await bind_unique_payment_action(page)
+                final_panel_text = payment_action.panel_text
+                confirmation = validate_payment_confirmation(
+                    panel_text=final_panel_text,
+                    canonical_name=target.canonical_name,
+                    detail_price_yen=detail_price_yen,
+                    max_price_yen=price_cap_yen,
                 )
                 pending_payload = {
                     "schema_version": 1,
@@ -972,7 +1027,20 @@ async def execute_purchase(
                 # この記録が永続化できなければ、clickは絶対に行わない。
                 write_pending_purchase(pending_path, pending_payload)
                 try:
-                    await pay_button.click()
+                    verified_panel_text = await validate_bound_payment_action(
+                        payment_action
+                    )
+                    verified_confirmation = validate_payment_confirmation(
+                        panel_text=verified_panel_text,
+                        canonical_name=target.canonical_name,
+                        detail_price_yen=detail_price_yen,
+                        max_price_yen=price_cap_yen,
+                    )
+                    if verified_confirmation != confirmation:
+                        raise HoyoStorePurchaseError(
+                            "pending記録後に支払い確認内容が変化しました。"
+                        )
+                    await payment_action.button.click()
                     await _wait_until(
                         lambda: page.locator("text=お支払いが完了しました。").count(),
                         timeout_ms=max(timeout_ms, 45_000),
