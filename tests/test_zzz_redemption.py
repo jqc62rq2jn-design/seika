@@ -379,6 +379,7 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
                 side_effect=[
                     [
                         SimpleNamespace(
+                            account="ZenlessWorld",
                             tweet_id="100",
                             text="PROMEIA",
                             url="https://x.com/ZenlessWorld/status/100",
@@ -386,11 +387,13 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
                     ],
                     [
                         SimpleNamespace(
+                            account="ZenlessWorld",
                             tweet_id="100",
                             text="PROMEIA",
                             url="https://x.com/ZenlessWorld/status/100",
                         ),
                         SimpleNamespace(
+                            account="ZenlessWorld",
                             tweet_id="101",
                             text="New code: ZZZ30BANGBOO",
                             url="https://x.com/ZenlessWorld/status/101",
@@ -417,14 +420,38 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
             fetch_search_tweets=AsyncMock(
                 side_effect=[
                     [
-                        SimpleNamespace(tweet_id="100", text="Code: CODE00100"),
-                        SimpleNamespace(tweet_id="102", text="Code: CODE00102"),
-                        SimpleNamespace(tweet_id="101", text="Code: CODE00101"),
+                        SimpleNamespace(
+                            account="ZenlessWorld",
+                            tweet_id="100",
+                            text="Code: CODE00100",
+                        ),
+                        SimpleNamespace(
+                            account="ZenlessWorld",
+                            tweet_id="102",
+                            text="Code: CODE00102",
+                        ),
+                        SimpleNamespace(
+                            account="ZenlessWorld",
+                            tweet_id="101",
+                            text="Code: CODE00101",
+                        ),
                     ],
                     [
-                        SimpleNamespace(tweet_id="102", text="Code: CODE00102"),
-                        SimpleNamespace(tweet_id="104", text="Code: CODE00104"),
-                        SimpleNamespace(tweet_id="103", text="Code: CODE00103"),
+                        SimpleNamespace(
+                            account="ZenlessWorld",
+                            tweet_id="102",
+                            text="Code: CODE00102",
+                        ),
+                        SimpleNamespace(
+                            account="ZenlessWorld",
+                            tweet_id="104",
+                            text="Code: CODE00104",
+                        ),
+                        SimpleNamespace(
+                            account="ZenlessWorld",
+                            tweet_id="103",
+                            text="Code: CODE00103",
+                        ),
                     ],
                 ]
             ),
@@ -446,8 +473,12 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
         fake_scraper = SimpleNamespace(
             fetch_search_tweets=AsyncMock(
                 return_value=[
-                    SimpleNamespace(text="New code: ZZZ30BANGBOO"),
-                    SimpleNamespace(text="BEYONDTHECLOUDS - 300 Polychrome"),
+                    SimpleNamespace(
+                        account="ZenlessWorld", text="New code: ZZZ30BANGBOO"
+                    ),
+                    SimpleNamespace(
+                        account="ZenlessWorld", text="BEYONDTHECLOUDS - 300 Polychrome"
+                    ),
                 ]
             ),
             fetch_search_page_text=AsyncMock(return_value="noisy page"),
@@ -467,7 +498,9 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
         fake_scraper.fetch_search_tweets.assert_awaited_once_with("ZZZ Redemption Code", 20)
         fake_scraper.fetch_search_page_text.assert_not_awaited()
 
-    async def test_fetch_source_text_falls_back_to_page_text_when_structured_empty(self) -> None:
+    async def test_fetch_source_text_does_not_use_page_text_without_author_provenance(
+        self,
+    ) -> None:
         fake_scraper = SimpleNamespace(
             fetch_search_tweets=AsyncMock(return_value=[]),
             fetch_search_page_text=AsyncMock(return_value="ZZZ Redemption Code: ZZZFREE100"),
@@ -480,39 +513,50 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
 
         text = await source.fetch_source_text()
 
-        self.assertEqual(text, "ZZZ Redemption Code: ZZZFREE100")
-        fake_scraper.fetch_search_tweets.assert_awaited_once_with("ZZZ Redemption Code", 20)
-        fake_scraper.fetch_search_page_text.assert_awaited_once_with("ZZZ Redemption Code")
+        self.assertEqual(text, "")
+        fake_scraper.fetch_search_tweets.assert_awaited_once_with(
+            "ZZZ Redemption Code", 20
+        )
+        fake_scraper.fetch_search_page_text.assert_not_awaited()
 
-    async def test_fetch_source_text_combines_unique_page_texts_from_queries(self) -> None:
+    async def test_fetch_source_posts_rejects_mixed_or_missing_authors(self) -> None:
         fake_scraper = SimpleNamespace(
-            fetch_search_page_text=AsyncMock(
-                side_effect=[
-                    "ZZZ Redemption Code: ZZZFREE100\ngift code AB12CD34 available now",
-                    "Another code ZZZHELLO99",
+            fetch_search_tweets=AsyncMock(
+                return_value=[
+                    SimpleNamespace(
+                        account="NotZenlessWorld",
+                        tweet_id="100",
+                        text="Code: MALICIOUS1",
+                    ),
+                    SimpleNamespace(
+                        account="",
+                        tweet_id="101",
+                        text="Code: MALICIOUS2",
+                    ),
+                    SimpleNamespace(
+                        account="@zEnLeSsWoRlD",
+                        tweet_id="102",
+                        text="Code: ZZZFREE100",
+                    ),
                 ]
-            )
+            ),
+            fetch_search_page_text=AsyncMock(return_value="Code: PAGEFALLBACK1"),
         )
         config = SimpleNamespace(
-            x_search_queries=["ZZZ Redemption Code", "Zenless Redemption Code"],
+            x_search_queries=["from:ZenlessWorld"],
             x_search_limit=20,
         )
         source = XSearchCodeSource(fake_scraper, config)
 
-        text = await source.fetch_source_text()
+        posts = await source.fetch_source_posts()
 
-        fake_scraper.fetch_search_page_text.assert_any_await("ZZZ Redemption Code")
-        fake_scraper.fetch_search_page_text.assert_any_await("Zenless Redemption Code")
-        self.assertEqual(
-            text.splitlines(),
-            [
-                "ZZZ Redemption Code: ZZZFREE100",
-                "gift code AB12CD34 available now",
-                "Another code ZZZHELLO99",
-            ],
-        )
+        self.assertEqual([post.post_id for post in posts], ["102"])
+        self.assertEqual([post.author for post in posts], ["@zEnLeSsWoRlD"])
+        fake_scraper.fetch_search_page_text.assert_not_awaited()
 
-    async def test_fetch_source_text_reads_single_query_page_text(self) -> None:
+    async def test_fetch_source_text_requires_structured_author_provenance(
+        self,
+    ) -> None:
         fake_scraper = SimpleNamespace(
             fetch_search_page_text=AsyncMock(return_value="ZZZ Redemption Code: ZZZFREE100"),
         )
@@ -522,13 +566,16 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
         )
         source = XSearchCodeSource(fake_scraper, config)
 
-        text = await source.fetch_source_text()
+        with self.assertRaisesRegex(RuntimeError, "author provenance"):
+            await source.fetch_source_text()
 
-        self.assertEqual(text, "ZZZ Redemption Code: ZZZFREE100")
-        fake_scraper.fetch_search_page_text.assert_awaited_once_with("ZZZ Redemption Code")
+        fake_scraper.fetch_search_page_text.assert_not_awaited()
 
-    async def test_fetch_source_text_reports_page_text_failure(self) -> None:
+    async def test_fetch_source_text_reports_structured_failure(self) -> None:
         fake_scraper = SimpleNamespace(
+            fetch_search_tweets=AsyncMock(
+                side_effect=RuntimeError("structured timeout")
+            ),
             fetch_search_page_text=AsyncMock(side_effect=RuntimeError("page timeout")),
         )
         config = SimpleNamespace(
@@ -537,8 +584,10 @@ class ZZZXSearchSourceTests(unittest.IsolatedAsyncioTestCase):
         )
         source = XSearchCodeSource(fake_scraper, config)
 
-        with self.assertRaisesRegex(RuntimeError, "page timeout"):
+        with self.assertRaisesRegex(RuntimeError, "structured timeout"):
             await source.fetch_source_text()
+
+        fake_scraper.fetch_search_page_text.assert_not_awaited()
 
 
 class ZZZRedemptionStateTests(unittest.TestCase):
@@ -606,7 +655,7 @@ class ZZZRedemptionStateTests(unittest.TestCase):
 
             store = JsonStateStore(path)
 
-            self.assertEqual(store.state["schema_version"], 5)
+            self.assertEqual(store.state["schema_version"], 6)
             self.assertEqual(store.pending_success_notification_codes(), [])
             self.assertEqual(
                 store.state["success_notifications"]["PROMEIA"]["status"],
@@ -622,6 +671,9 @@ class ZZZRedemptionStateTests(unittest.TestCase):
             "retry_codes_container",
             "retry_entry_scalar",
             "retry_attempts_scalar",
+            "pending_redemptions_container",
+            "pending_redemption_entry_scalar",
+            "pending_redemption_status_invalid",
             "code_results_container",
             "code_result_scalar",
             "code_result_status_scalar",
@@ -642,7 +694,7 @@ class ZZZRedemptionStateTests(unittest.TestCase):
                     default = JsonStateStore(path)._default_state()
                     payload = copy.deepcopy(default)
                     if variant == "schema_version_scalar":
-                        payload["schema_version"] = "5"
+                        payload["schema_version"] = "6"
                     elif variant == "bootstrapped_scalar":
                         payload["bootstrapped"] = 1
                     elif variant == "known_codes_container":
@@ -658,6 +710,19 @@ class ZZZRedemptionStateTests(unittest.TestCase):
                             "CODE": {
                                 "attempts": "1",
                                 "next_retry_at": "",
+                                "reason": "",
+                            }
+                        }
+                    elif variant == "pending_redemptions_container":
+                        payload["pending_redemptions"] = []
+                    elif variant == "pending_redemption_entry_scalar":
+                        payload["pending_redemptions"] = {"CODE": []}
+                    elif variant == "pending_redemption_status_invalid":
+                        payload["pending_redemptions"] = {
+                            "CODE": {
+                                "status": "retry",
+                                "created_at": "now",
+                                "updated_at": "now",
                                 "reason": "",
                             }
                         }
@@ -732,7 +797,7 @@ class ZZZRedemptionStateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = Path(tmp_dir) / "zzz_redemption_state.json"
             payload = JsonStateStore(path)._default_state()
-            payload["schema_version"] = 6
+            payload["schema_version"] = 7
             original = json.dumps(payload)
             path.write_text(original, encoding="utf-8")
 
@@ -756,7 +821,46 @@ class ZZZRedemptionStateTests(unittest.TestCase):
                     store.can_attempt("ZZZFREE100", now=base + timedelta(seconds=UNKNOWN_DELAY_SECONDS))
                 )
 
-    def test_schedule_retry_marks_exhausted_after_limit_without_marking_known(self) -> None:
+    def test_pending_redemption_blocks_retry_across_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "zzz_redemption_state.json"
+            store = JsonStateStore(path)
+            store.mark_redemption_pending("ZZZFREE100")
+            store.save(force=True)
+
+            restarted = JsonStateStore(path)
+
+            self.assertTrue(restarted.has_pending_redemption("ZZZFREE100"))
+            self.assertFalse(restarted.can_attempt("ZZZFREE100"))
+            self.assertEqual(
+                restarted.schedule_retry("ZZZFREE100", reason="must not retry"),
+                "pending_reconciliation",
+            )
+            self.assertNotIn("ZZZFREE100", restarted.state["retry_codes"])
+
+    def test_pending_redemption_requires_explicit_reconciliation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = JsonStateStore(Path(tmp_dir) / "zzz_redemption_state.json")
+            store.mark_redemption_pending("ZZZFREE100")
+            store.mark_redemption_unknown("ZZZFREE100", reason="result timeout")
+
+            store.reconcile_pending_redemption("ZZZFREE100", outcome="success")
+
+            self.assertFalse(store.has_pending_redemption("ZZZFREE100"))
+            self.assertTrue(store.is_known("ZZZFREE100"))
+            self.assertEqual(
+                store.state["success_notifications"]["ZZZFREE100"]["status"],
+                "pending",
+            )
+
+            store.mark_redemption_pending("AB12CD34")
+            store.reconcile_pending_redemption("AB12CD34", outcome="not_submitted")
+            self.assertFalse(store.has_pending_redemption("AB12CD34"))
+            self.assertTrue(store.can_attempt("AB12CD34"))
+
+    def test_schedule_retry_marks_exhausted_after_limit_without_marking_known(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             store = JsonStateStore(Path(tmp_dir) / "zzz_redemption_state.json")
             with patch("zzz_redemption.utc_now") as mock_now:
@@ -814,7 +918,14 @@ UNKNOWN_DELAY_SECONDS = 10 * 60
 
 
 class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
-    def _build_config(self, *, state_path: Path, bootstrap_silent: bool = True) -> MonitorConfig:
+    def assert_redeemed_once(self, redeemer, code: str) -> None:
+        redeemer.redeem_code.assert_awaited_once()
+        self.assertEqual(redeemer.redeem_code.await_args.args, (code,))
+        self.assertIn("before_submit", redeemer.redeem_code.await_args.kwargs)
+
+    def _build_config(
+        self, *, state_path: Path, bootstrap_silent: bool = True
+    ) -> MonitorConfig:
         return MonitorConfig(
             notify_channel_id=123456789,
             state_path=state_path,
@@ -884,7 +995,7 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             await monitor.check_feed()
             await monitor.check_feed()
 
-            redeemer.redeem_code.assert_awaited_once_with("PROMEIA")
+            self.assert_redeemed_once(redeemer, "PROMEIA")
             self.assertTrue(state_store.is_post_processed("100"))
             self.assertEqual(
                 state_store.state["processed_posts"]["100"]["codes"],
@@ -971,7 +1082,7 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
 
             await monitor.check_feed()
 
-            redeemer.redeem_code.assert_awaited_once_with("PROMEIA")
+            self.assert_redeemed_once(redeemer, "PROMEIA")
             self.assertEqual(
                 state_store.state["processed_posts"]["100"]["extractor_version"],
                 ZZZ_SOURCE_POST_EXTRACTOR_VERSION,
@@ -1032,7 +1143,7 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             await monitor.check_feed()
             await monitor.check_feed()
 
-            redeemer.redeem_code.assert_awaited_once_with("ZZZFREE100")
+            self.assert_redeemed_once(redeemer, "ZZZFREE100")
             discord_channel.send.assert_not_awaited()
             self.assertTrue(state_store.is_known("ZZZFREE100"))
 
@@ -1053,7 +1164,7 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             await monitor.check_feed()
             await monitor.check_feed()
 
-            redeemer.redeem_code.assert_awaited_once_with("ZZZFREE100")
+            self.assert_redeemed_once(redeemer, "ZZZFREE100")
             discord_channel.send.assert_awaited_once_with(
                 "交換コードを入力しました。交換コード：ZZZFREE100"
             )
@@ -1090,7 +1201,7 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
 
             await monitor.check_feed()
 
-            redeemer.redeem_code.assert_awaited_once_with("ZZZFREE100")
+            self.assert_redeemed_once(redeemer, "ZZZFREE100")
             self.assertTrue(state_store.is_known("ZZZFREE100"))
             self.assertEqual(
                 state_store.state["success_notifications"]["ZZZFREE100"]["status"],
@@ -1160,7 +1271,7 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
                 "sent",
             )
 
-    async def test_submitted_status_schedules_retry_without_marking_known(self) -> None:
+    async def test_submitted_status_requires_reconciliation_without_retry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             state_path = Path(tmp_dir) / "zzz_redemption_state.json"
             state_store = JsonStateStore(state_path)
@@ -1179,10 +1290,72 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             await monitor.check_feed()
             await monitor.check_feed()
 
-            redeemer.redeem_code.assert_awaited_once_with("ZZZFREE100")
+            self.assert_redeemed_once(redeemer, "ZZZFREE100")
             discord_channel.send.assert_not_awaited()
             self.assertFalse(state_store.is_known("ZZZFREE100"))
-            self.assertIn("ZZZFREE100", state_store.state["retry_codes"])
+            self.assertNotIn("ZZZFREE100", state_store.state["retry_codes"])
+            self.assertEqual(
+                state_store.state["pending_redemptions"]["ZZZFREE100"]["status"],
+                "unknown_after_submit",
+            )
+
+            restarted_store = JsonStateStore(state_path)
+            restarted_redeemer = SimpleNamespace(redeem_code=AsyncMock())
+            restarted_monitor = ZZZRedemptionMonitor(
+                client,
+                config,
+                source,
+                restarted_redeemer,
+                restarted_store,
+            )
+            await restarted_monitor.check_feed()
+            restarted_redeemer.redeem_code.assert_not_awaited()
+
+    async def test_post_submit_exception_persists_unknown_and_never_retries(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            state_path = Path(tmp_dir) / "zzz_redemption_state.json"
+            state_store = JsonStateStore(state_path)
+            state_store.set_bootstrapped(True)
+            config = self._build_config(state_path=state_path, bootstrap_silent=False)
+            client = _DummyDiscordClient(SimpleNamespace(send=AsyncMock()))
+            source = SimpleNamespace(
+                fetch_source_text=AsyncMock(return_value="code: ZZZFREE100")
+            )
+
+            async def fail_after_submit(_code: str, *, before_submit) -> None:
+                await before_submit()
+                raise RuntimeError("result timeout")
+
+            redeemer = SimpleNamespace(
+                redeem_code=AsyncMock(side_effect=fail_after_submit)
+            )
+            monitor = ZZZRedemptionMonitor(
+                client, config, source, redeemer, state_store
+            )
+
+            await monitor.check_feed()
+            await monitor.check_feed()
+
+            self.assertEqual(redeemer.redeem_code.await_count, 1)
+            self.assertEqual(
+                state_store.state["pending_redemptions"]["ZZZFREE100"]["status"],
+                "unknown_after_submit",
+            )
+            self.assertNotIn("ZZZFREE100", state_store.state["retry_codes"])
+
+            restarted_store = JsonStateStore(state_path)
+            restarted_redeemer = SimpleNamespace(redeem_code=AsyncMock())
+            restarted_monitor = ZZZRedemptionMonitor(
+                client,
+                config,
+                source,
+                restarted_redeemer,
+                restarted_store,
+            )
+            await restarted_monitor.check_feed()
+            restarted_redeemer.redeem_code.assert_not_awaited()
 
     async def test_attempt_exception_stops_retrying_after_limit_without_marking_known(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -1229,7 +1402,7 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
 
             await monitor.check_feed()
 
-            redeemer.redeem_code.assert_awaited_once_with("ZZZ30BANGBOO")
+            self.assert_redeemed_once(redeemer, "ZZZ30BANGBOO")
             discord_channel.send.assert_awaited_once_with(
                 "交換コードを入力しました。交換コード：ZZZ30BANGBOO"
             )
@@ -1294,11 +1467,14 @@ class ZZZRedemptionMonitorTests(unittest.IsolatedAsyncioTestCase):
             await monitor.check_feed()
 
             self.assertEqual(
-                redeemer.redeem_code.await_args_list,
-                [
-                    unittest.mock.call("ZZZFREE100"),
-                    unittest.mock.call("AB12CD34"),
-                ],
+                [call.args[0] for call in redeemer.redeem_code.await_args_list],
+                ["ZZZFREE100", "AB12CD34"],
+            )
+            self.assertTrue(
+                all(
+                    "before_submit" in call.kwargs
+                    for call in redeemer.redeem_code.await_args_list
+                )
             )
             discord_channel.send.assert_awaited_once_with(
                 "交換コードを入力しました。交換コード：ZZZFREE100"
@@ -1369,14 +1545,18 @@ class ZZZRedeemerTests(unittest.IsolatedAsyncioTestCase):
         )
         redeemer._ensure_server_selected = AsyncMock()
         redeemer._ensure_logged_in = AsyncMock()
-        redeemer._ensure_code_filled = AsyncMock()
+        redeemer._ensure_code_filled = AsyncMock(return_value=SimpleNamespace())
         redeemer._assert_expected_account = AsyncMock(
             side_effect=[None, RuntimeError("identity changed")]
         )
+        redeemer._bind_redemption_action = AsyncMock()
         redeemer._submit = AsyncMock()
 
         with self.assertRaisesRegex(RuntimeError, "identity changed"):
-            await redeemer.redeem_code("ZZZ27CHAMPION")
+            await redeemer.redeem_code(
+                "ZZZ27CHAMPION",
+                before_submit=AsyncMock(),
+            )
 
         self.assertEqual(redeemer._assert_expected_account.await_count, 2)
         redeemer._submit.assert_not_awaited()
@@ -1428,7 +1608,7 @@ class ZZZRedeemerTests(unittest.IsolatedAsyncioTestCase):
             expected_uid="1300542742",
         )
         target = SimpleNamespace(
-            input_value=AsyncMock(return_value=""),
+            input_value=AsyncMock(side_effect=["", "ZZZ27CHAMPION"]),
             click=AsyncMock(),
             fill=AsyncMock(),
         )
@@ -1439,12 +1619,140 @@ class ZZZRedeemerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(timeout_ms, 3000)
             return target
 
-        redeemer._find_visible_target = AsyncMock(side_effect=fake_find_visible_target)
+        redeemer._find_unique_visible_target = AsyncMock(
+            side_effect=fake_find_visible_target
+        )
 
-        await redeemer._ensure_code_filled(SimpleNamespace(), "ZZZ27CHAMPION")
+        result = await redeemer._ensure_code_filled(SimpleNamespace(), "ZZZ27CHAMPION")
 
+        self.assertIs(result, target)
         target.click.assert_awaited_once()
         target.fill.assert_awaited_once_with("ZZZ27CHAMPION")
+
+    async def test_ensure_code_filled_fails_closed_on_missing_or_wrong_readback(
+        self,
+    ) -> None:
+        redeemer = HoyoverseRedeemer(
+            SimpleNamespace(),
+            30000,
+            login_email="",
+            login_password="",
+            expected_uid="1300542742",
+        )
+        redeemer._find_unique_visible_target = AsyncMock(
+            side_effect=RuntimeError("必要な交換controlが見つかりませんでした。")
+        )
+        with self.assertRaisesRegex(RuntimeError, "見つかりません"):
+            await redeemer._ensure_code_filled(SimpleNamespace(), "ZZZ27CHAMPION")
+
+        target = SimpleNamespace(
+            input_value=AsyncMock(side_effect=["", "OTHER123"]),
+            click=AsyncMock(),
+            fill=AsyncMock(),
+        )
+        redeemer._find_unique_visible_target = AsyncMock(return_value=target)
+        with self.assertRaisesRegex(RuntimeError, "値が一致しません"):
+            await redeemer._ensure_code_filled(SimpleNamespace(), "ZZZ27CHAMPION")
+
+    async def test_bind_redemption_action_requires_unique_submit_in_verified_form(
+        self,
+    ) -> None:
+        redeemer = HoyoverseRedeemer(
+            SimpleNamespace(),
+            30000,
+            login_email="",
+            login_password="",
+            expected_uid="1300542742",
+        )
+        form = SimpleNamespace(count=AsyncMock(return_value=1))
+        code_input = SimpleNamespace(
+            input_value=AsyncMock(return_value="ZZZ27CHAMPION"),
+            locator=lambda _selector: form,
+        )
+        redeemer._current_server_name = AsyncMock(return_value="Asia")
+        redeemer._find_unique_visible_target = AsyncMock(
+            side_effect=RuntimeError("交換controlが複数表示")
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "複数表示"):
+            await redeemer._bind_redemption_action(
+                SimpleNamespace(),
+                code_input=code_input,
+                code="ZZZ27CHAMPION",
+                server_name="Asia",
+            )
+
+    async def test_bind_redemption_action_rejects_server_mismatch(self) -> None:
+        redeemer = HoyoverseRedeemer(
+            SimpleNamespace(),
+            30000,
+            login_email="",
+            login_password="",
+            expected_uid="1300542742",
+        )
+        redeemer._current_server_name = AsyncMock(return_value="Europe")
+        code_input = SimpleNamespace(
+            input_value=AsyncMock(return_value="ZZZ27CHAMPION")
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "サーバーが一致しません"):
+            await redeemer._bind_redemption_action(
+                SimpleNamespace(),
+                code_input=code_input,
+                code="ZZZ27CHAMPION",
+                server_name="Asia",
+            )
+
+    async def test_submit_persists_checkpoint_then_clicks_same_bound_control(
+        self,
+    ) -> None:
+        redeemer = HoyoverseRedeemer(
+            SimpleNamespace(),
+            30000,
+            login_email="",
+            login_password="",
+            expected_uid="1300542742",
+        )
+        events: list[str] = []
+        submit_button = SimpleNamespace(
+            click=AsyncMock(side_effect=lambda: events.append("click"))
+        )
+        action = SimpleNamespace(submit_button=submit_button)
+        redeemer._validate_bound_redemption_action = AsyncMock(
+            side_effect=lambda *_args: events.append("validate")
+        )
+        page = SimpleNamespace(
+            wait_for_timeout=AsyncMock(side_effect=lambda *_args: events.append("wait"))
+        )
+
+        async def before_submit() -> None:
+            events.append("checkpoint")
+
+        await redeemer._submit(
+            page,
+            action=action,
+            before_submit=before_submit,
+        )
+
+        self.assertEqual(
+            events, ["validate", "checkpoint", "validate", "click", "wait"]
+        )
+        submit_button.click.assert_awaited_once()
+
+    async def test_redeem_code_requires_durable_checkpoint_callback(self) -> None:
+        context = SimpleNamespace(new_page=AsyncMock())
+        redeemer = HoyoverseRedeemer(
+            context,
+            30000,
+            login_email="",
+            login_password="",
+            expected_uid="1300542742",
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "checkpoint callback"):
+            await redeemer.redeem_code("ZZZ27CHAMPION")
+
+        context.new_page.assert_not_awaited()
 
     async def test_detect_result_prefers_visible_dialog_text(self) -> None:
         redeemer = HoyoverseRedeemer(

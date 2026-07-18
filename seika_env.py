@@ -287,6 +287,21 @@ def _parse_multi_env_bool(*names: str, default: bool) -> bool:
     return raw.lower() in {"1", "true", "yes", "on"}
 
 
+def _parse_multi_env_bool_strict(*names: str, default: bool) -> bool:
+    raw = first_env(*names, default="")
+    if not raw:
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    setting_name = names[0] if names else "boolean setting"
+    raise ValueError(
+        f"{setting_name} must be one of: true, false, 1, 0, yes, no, on, off"
+    )
+
+
 def _load_kintai_auto_run_config(target_channel_ids: set[int]) -> dict[str, object]:
     # 勤怠自動実行は曜日で絞らず、シフト有無だけで判定する。
     weekdays = (0, 1, 2, 3, 4, 5, 6)
@@ -368,7 +383,7 @@ def _load_failure_email_config() -> dict[str, object]:
             smtp_username=first_env("SEIKA_FAILURE_EMAIL_SMTP_USERNAME"),
             from_address=first_env("SEIKA_FAILURE_EMAIL_FROM"),
             to_address=first_env("SEIKA_FAILURE_EMAIL_TO"),
-            use_starttls=_parse_multi_env_bool(
+            use_starttls=_parse_multi_env_bool_strict(
                 "SEIKA_FAILURE_EMAIL_USE_STARTTLS",
                 default=True,
             ),

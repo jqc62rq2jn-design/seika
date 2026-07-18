@@ -1,0 +1,10 @@
+{
+  "name": "seika-codex-cli-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reviewed Codex CLI dependency graph for the Oracle VM bootstrap",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@openai/codex": "0.98.0"
+  }
+}

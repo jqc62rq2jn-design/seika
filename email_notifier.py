@@ -102,6 +102,9 @@ class FailureEmailNotifier:
         if not self.config.is_configured():
             self.logger.info("[failure_email] skipped because config is incomplete")
             return False
+        if not self.config.use_starttls:
+            self.logger.error("[failure_email] skipped because STARTTLS is required")
+            return False
         password = read_keychain_generic_password(
             service=self.config.keychain_service,
             account=self.config.keychain_account,
@@ -113,6 +116,8 @@ class FailureEmailNotifier:
         return True
 
     def _send_blocking(self, subject: str, body: str, password: str) -> None:
+        if not self.config.use_starttls:
+            raise RuntimeError("SMTP authentication requires STARTTLS")
         message = EmailMessage()
         message["From"] = self.config.from_address.strip()
         message["To"] = self.config.to_address.strip()
@@ -121,7 +126,6 @@ class FailureEmailNotifier:
 
         timeout = max(1, int(self.config.timeout_seconds))
         with smtplib.SMTP(self.config.smtp_host.strip(), int(self.config.smtp_port), timeout=timeout) as smtp:
-            if self.config.use_starttls:
-                smtp.starttls(context=ssl.create_default_context())
+            smtp.starttls(context=ssl.create_default_context())
             smtp.login(self.config.smtp_username.strip(), password)
             smtp.send_message(message)

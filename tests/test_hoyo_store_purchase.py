@@ -21,6 +21,7 @@ from hoyoverse_identity import (
 from hoyo_store_purchase import (
     ARTIFACT_MAX_FILES,
     ARTIFACT_RETENTION_SECONDS,
+    BoundPaymentAction,
     DEFAULT_PAYMENT_METHOD,
     DEFAULT_PRICE_CAP_YEN,
     ERIDU_FUND_PREMIUM_NAME,
@@ -29,6 +30,7 @@ from hoyo_store_purchase import (
     MONTHLY_PASS_NAME,
     assert_no_pending_purchase,
     assert_expected_account,
+    bind_unique_payment_action,
     build_argument_parser,
     ensure_output_dir,
     ensure_quantity_one,
@@ -123,6 +125,12 @@ class ExecutePurchaseHarness:
                 raise pending_error
             write_pending_purchase(path, payload)
 
+        async def bound_action_guard(action: BoundPaymentAction) -> str:
+            self.events.append("payment_action_guard")
+            if action.button is not self.pay_button:
+                raise AssertionError("validated and clicked payment actions differ")
+            return panel_text
+
         self.detail_button = MagicMock()
         self.detail_button.click = AsyncMock(side_effect=detail_click)
         self.pay_button = MagicMock()
@@ -130,7 +138,13 @@ class ExecutePurchaseHarness:
         self.wait = AsyncMock(side_effect=wait_side_effect)
         self.quantity_guard = AsyncMock(side_effect=quantity_guard)
         self.payment_method_guard = AsyncMock(side_effect=payment_method_error)
-        self.panel_reader = AsyncMock(side_effect=[panel_text, panel_text])
+        self.payment_action_reader = AsyncMock(
+            side_effect=[
+                BoundPaymentAction(self.pay_button, "支払いに進む", panel_text),
+                BoundPaymentAction(self.pay_button, "支払いに進む", panel_text),
+            ]
+        )
+        self.bound_action_guard = AsyncMock(side_effect=bound_action_guard)
         default_account_text = (
             "チャージアカウント\nUID:\n1300542742\nニックネーム：\ntest-user\n"
         )
@@ -165,12 +179,7 @@ class ExecutePurchaseHarness:
         self.stack.enter_context(
             patch(
                 "hoyo_store_purchase.find_visible_button",
-                new=AsyncMock(
-                    side_effect=[
-                        (self.detail_button, "購入 JP¥610"),
-                        (self.pay_button, "支払いに進む"),
-                    ]
-                ),
+                new=AsyncMock(return_value=(self.detail_button, "購入 JP¥610")),
             )
         )
         self.stack.enter_context(
@@ -181,8 +190,14 @@ class ExecutePurchaseHarness:
         )
         self.stack.enter_context(
             patch(
-                "hoyo_store_purchase.extract_payment_panel_text",
-                new=self.panel_reader,
+                "hoyo_store_purchase.bind_unique_payment_action",
+                new=self.payment_action_reader,
+            )
+        )
+        self.stack.enter_context(
+            patch(
+                "hoyo_store_purchase.validate_bound_payment_action",
+                new=self.bound_action_guard,
             )
         )
         self.stack.enter_context(
@@ -478,7 +493,32 @@ class HoyoStorePurchaseAsyncTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(HoyoStorePurchaseError):
                     await ensure_quantity_one(page)
 
-    async def test_execute_clicks_only_after_all_guards_and_pending_checkpoint(self) -> None:
+    async def test_bind_payment_action_rejects_duplicate_visible_controls(self) -> None:
+        first = SimpleNamespace(
+            is_visible=AsyncMock(return_value=True),
+            inner_text=AsyncMock(return_value="支払いに進む"),
+            element_handle=AsyncMock(),
+        )
+        second = SimpleNamespace(
+            is_visible=AsyncMock(return_value=True),
+            inner_text=AsyncMock(return_value="支払いに進む"),
+            element_handle=AsyncMock(),
+        )
+        buttons = SimpleNamespace(
+            count=AsyncMock(return_value=2),
+            nth=lambda index: (first, second)[index],
+        )
+        page = SimpleNamespace(locator=lambda *_args, **_kwargs: buttons)
+
+        with self.assertRaisesRegex(HoyoStorePurchaseError, "一意に特定"):
+            await bind_unique_payment_action(page)
+
+        first.element_handle.assert_not_awaited()
+        second.element_handle.assert_not_awaited()
+
+    async def test_execute_clicks_only_after_all_guards_and_pending_checkpoint(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             user_data_dir = Path(tmp_dir)
             harness = ExecutePurchaseHarness()
@@ -511,6 +551,8 @@ class HoyoStorePurchaseAsyncTests(unittest.IsolatedAsyncioTestCase):
                     "payment_guard",
                     "payment_guard",
                     "pending:submitting",
+                    "payment_action_guard",
+                    "payment_guard",
                     "pay_click",
                     "pending:confirmed",
                 ],

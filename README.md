@@ -288,6 +288,10 @@ daemon はその設定を読みながらバックグラウンドで待機しま�
 - `SEIKA_CODEX_EXEC_PUBLIC` (`true`/`false`, default: `true`)
 - `SEIKA_CODEX_EXEC_THREAD_STATE_PATH` (default: `data/codex_exec_threads.json`)
 
+operator専用実行も、子processへ渡す環境変数を `HOME` / `CODEX_HOME` / `PATH` / locale / CA設定などの
+allowlistに限定します。Bot token、API key、メール・ブラウザ認証情報などは継承せず、Discordへ送る
+途中経過・コマンド・最終報告はruntimeの秘密値と照合して再マスクします。
+
 `/seika codex` など operator 専用実行と、`join` / `starter` / 通常の直接返信で使う
 public conversation は別の信頼境界です。public conversation 側は自動的に次の制約で起動し、
 `SEIKA_CODEX_EXEC_WORKSPACE` / `SEIKA_CODEX_EXEC_SANDBOX` を継承しません。
@@ -514,8 +518,10 @@ python3 x_feed.py --prepare-login
 - `ZZZ_REDEMPTION_MAX_UNKNOWN_RETRIES` (default: `3`)
 - `ZZZ_REDEMPTION_LEGACY_RECHECK_LIMIT` (default: `5`)
 - `known_codes` は state に保持され、重複入力防止に使われます。保存件数は最新 `500` 件までです。
-- X の構造化検索結果で取れた `post_id` は、コードが終端結果まで進んだ後に `processed_posts` へ保持され、同じ公式ポストを繰り返し抽出しません。抽出は `Code:` / `Codes:` ラベル、HoYoVerse redemption URL、公式ポスト本文中のコード行・複数コード行に対応します。検索にヒットしたポストからコードを抽出できない場合は、警告して `no_code` として記録しますが、抽出器バージョンが上がった場合は旧 `no_code` 投稿を再確認します。
-- 例外や `submitted` など結果不明の交換試行は `known_codes` に入れず、バックオフ後に再試行します。
+- X の構造化検索結果は各postのauthorを正規化し、`ZenlessWorld` と完全一致したものだけを使用します。authorが欠落・不一致の結果やauthorを確認できないpage text fallbackは交換候補にしません。
+- 検証済みの `post_id` は、コードが終端結果まで進んだ後に `processed_posts` へ保持され、同じ公式ポストを繰り返し抽出しません。抽出は `Code:` / `Codes:` ラベル、HoYoVerse redemption URL、公式ポスト本文中のコード行・複数コード行に対応します。検索にヒットしたポストからコードを抽出できない場合は、警告して `no_code` として記録しますが、抽出器バージョンが上がった場合は旧 `no_code` 投稿を再確認します。
+- submit直前にcode・server・account・form・submit controlを同じDOM actionへ結び付け、`pending_redemptions` を永続化してから同じcontrolだけをclickします。submit後の例外や `submitted` は `unknown_after_submit` として自動再試行を停止します。`ZZZ_REDEMPTION_MAX_UNKNOWN_RETRIES` はcheckpoint前の安全な失敗だけに適用されます。
+- 注文履歴等で結果を手動照合した後は、`python3 scripts/reconcile_zzz_redemption.py CODE <success|already_redeemed|invalid|not_submitted>` で明示的に解決します。照合前に `not_submitted` を指定して再試行可能へ戻してはいけません。
 - 古い state で終端結果が記録されていない `known_codes` は、最新候補の先頭 `ZZZ_REDEMPTION_LEGACY_RECHECK_LIMIT` 件だけ再検査します。
 - 交換成功と Discord 通知状態は分離して保存します。成功通知は送信前に `pending` を永続化し、送信成功後だけ `sent` にするため、送信失敗や再起動後も交換を再実行せず通知だけを再試行します。
 

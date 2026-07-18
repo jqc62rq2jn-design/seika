@@ -49,7 +49,31 @@ class SendFxtwitterMessageTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertTrue(sent)
-        channel.send.assert_awaited_once_with(
-            "https://fxtwitter.com/openai/status/1\nhttps://fxtwitter.com/openai/status/2"
+        channel.send.assert_awaited_once()
+        self.assertEqual(
+            channel.send.await_args.args[0],
+            "https://fxtwitter.com/openai/status/1\nhttps://fxtwitter.com/openai/status/2",
         )
+        allowed_mentions = channel.send.await_args.kwargs["allowed_mentions"]
+        self.assertFalse(allowed_mentions.everyone)
+        self.assertFalse(allowed_mentions.users)
+        self.assertFalse(allowed_mentions.roles)
         channel.reply.assert_not_called()
+
+    async def test_send_fxtwitter_message_neutralizes_mention_like_url_paths(self) -> None:
+        channel = AsyncMock()
+
+        sent = await x_link_translation.send_fxtwitter_message(
+            channel,
+            ["https://fxtwitter.com/@everyone/status/1?next=@here"],
+        )
+
+        self.assertTrue(sent)
+        channel.send.assert_awaited_once()
+        content = channel.send.await_args.args[0]
+        self.assertNotIn("@everyone", content)
+        self.assertNotIn("@here", content)
+        self.assertIn("@\u200beveryone", content)
+        self.assertIn("@\u200bhere", content)
+        allowed_mentions = channel.send.await_args.kwargs["allowed_mentions"]
+        self.assertFalse(allowed_mentions.everyone)

@@ -562,6 +562,36 @@ print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "t
         self.assertTrue(result.ok)
         self.assertEqual(result.final_message, "missing")
 
+    async def test_operator_process_does_not_inherit_service_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = CodexExecConfig(
+                workspace=tmp_dir,
+                sandbox="workspace-write",
+                model="",
+                timeout_seconds=30,
+                max_reply_chars=1800,
+                thread_state_path=str(Path(tmp_dir) / "threads.json"),
+            )
+            code = """
+import json
+import os
+
+value = os.environ.get("JOIN_TOKEN", "missing")
+print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": value}}))
+"""
+
+            with (
+                patch.dict(os.environ, {"JOIN_TOKEN": "operator-secret-sentinel"}, clear=False),
+                patch(
+                    "codex_exec._build_exec_command",
+                    return_value=["python3", "-c", code, "-"],
+                ),
+            ):
+                result = await run_codex_exec(prompt="hello", config=config)
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.final_message, "missing")
+
     async def test_public_conversation_rejects_nonempty_workspace(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             workspace = Path(tmp_dir) / "public-workspace"

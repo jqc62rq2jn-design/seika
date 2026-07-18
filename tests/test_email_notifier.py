@@ -102,6 +102,38 @@ class FailureEmailNotifierTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent_message["To"], "owner@example.com")
         self.assertEqual(sent_message["Subject"], "subject")
 
+    async def test_send_text_email_refuses_authentication_without_starttls(self) -> None:
+        config = FailureEmailConfig(**{**self._config().__dict__, "use_starttls": False})
+        notifier = FailureEmailNotifier(config)
+
+        with (
+            patch("email_notifier.read_keychain_generic_password") as read_password,
+            patch("email_notifier.smtplib.SMTP") as smtp_ctor,
+        ):
+            sent = await notifier.send_text_email(subject="subject", body="body")
+
+        self.assertFalse(sent)
+        read_password.assert_not_called()
+        smtp_ctor.assert_not_called()
+
+    async def test_starttls_failure_prevents_smtp_login(self) -> None:
+        notifier = FailureEmailNotifier(self._config())
+        smtp = MagicMock()
+        smtp.starttls.side_effect = OSError("TLS negotiation failed")
+        smtp_context = MagicMock()
+        smtp_context.__enter__.return_value = smtp
+        smtp_context.__exit__.return_value = False
+
+        with (
+            patch("email_notifier.read_keychain_generic_password", return_value="app-password"),
+            patch("email_notifier.smtplib.SMTP", return_value=smtp_context),
+        ):
+            with self.assertRaisesRegex(OSError, "TLS negotiation failed"):
+                await notifier.send_text_email(subject="subject", body="body")
+
+        smtp.login.assert_not_called()
+        smtp.send_message.assert_not_called()
+
     async def test_send_kintai_failure_builds_expected_subject(self) -> None:
         notifier = FailureEmailNotifier(self._config())
 

@@ -8,8 +8,9 @@
 - `RUNBOOK.md`: 運用手順書（通常更新 / 障害復旧 / 回収時再作成 / x_feed再ログイン）
 - `.env.oracle.example`: Oracle VM 用の環境変数テンプレート
 - `quota-policy.txt`: Oracle Quota Policy の雛形
-- `sync_to_vm.sh`: ローカルから VM への同期
+- `sync_to_vm.sh`: 検証済み `origin/master` archive から VM への同期
 - `bootstrap_vm.sh`: VM 側セットアップ（Python依存 + Playwright）
+- `codex-cli/package.json` / `package-lock.json`: Codex CLI のreview済み完全依存lock
 - `nodesource-node22.sources` / `nodesource-nodejs.pref`: 署名検証付きNode.js 22 repository定義
 - `install_systemd.sh`: `seika.service` のインストール（active/standby 構成からの単一運用移行を含む）
 - `seika.service`: systemd ユニットテンプレート
@@ -48,6 +49,10 @@
 ./ops/oracle-always-free/sync_to_vm.sh ubuntu@<PUBLIC_IP>
 ```
 
+同期は `fetch` 後のcleanなlocal `master` が `origin/master` と完全一致する場合だけ実行されます。
+送信元はlive worktreeではなく、そのcommitから作成した一時archiveとGit追跡file manifestです。
+未commit・untracked file、`.env`、`data/` などのruntime stateは送信元になりません。
+
 2. VM で初期セットアップ
 
 ```bash
@@ -61,6 +66,9 @@ bootstrapはNodeSourceのprimary key fingerprint
 公式配布元を再確認してからscript内のfingerprint/digestを更新してください。
 Python依存は `requirements-vm.txt` の固定バージョンと配布物SHA-256を
 `pip --require-hashes` で検証し、CIと同じレビュー済み解決結果だけを導入します。
+Codex CLIも `codex-cli/package-lock.json` のSHA-256を照合し、`npm ci --ignore-scripts`
+でreview済みdependency graphだけをroot所有directoryへ導入します。version更新時は
+`package.json` とlockを再生成・reviewし、script内のlock digestも同時に更新してください。
 
 root変更やdownloadなしで構成だけを検証する場合:
 

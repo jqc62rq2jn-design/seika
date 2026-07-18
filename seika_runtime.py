@@ -52,7 +52,7 @@ from seika_env import first_env
 from seika_optional_service_startup import start_optional_service
 from seika_status import RuntimeGitState
 from seika_state import create_runtime_state
-from sensitive_masking import mask_sensitive_ids
+from sensitive_masking import mask_sensitive_ids, mask_sensitive_output
 from talk_memory import TalkMemoryStore
 from usage_tracker import UsageTracker
 from seika_codex_handlers import SeikaCodexHandlerDeps, SeikaCodexHandlers
@@ -749,13 +749,13 @@ def _split_discord_message(text: str, max_chars: int) -> list[str]:
 
 
 async def _send_tagged_chunks_to_channel(channel: discord.abc.Messageable, tag: str, text: str) -> None:
-    chunks = _split_discord_message(mask_sensitive_ids(text), config.codex_exec_max_reply_chars)
+    chunks = _split_discord_message(mask_sensitive_output(text), config.codex_exec_max_reply_chars)
     for chunk in chunks:
         await _send_codex_channel_text(channel, f"{tag} {chunk}")
 
 
 async def _send_codex_channel_text(channel: discord.abc.Messageable, text: str) -> None:
-    await send_discord_text(channel.send, mask_sensitive_ids(text))
+    await send_discord_text(channel.send, mask_sensitive_output(text))
 
 
 async def _resolve_codex_job_channel(channel_id: int) -> discord.abc.Messageable:
@@ -926,7 +926,9 @@ async def _process_captured_codex_job(job: CodexJob, *, lease_lost: asyncio.Even
         await _mark_codex_worker_finished(job.job_id)
         return
     if result.ok:
-        await progress_reporter.flush_pending_progress(final_text=mask_sensitive_ids(result.final_message))
+        await progress_reporter.flush_pending_progress(
+            final_text=mask_sensitive_output(result.final_message)
+        )
         await _require_codex_job_lease(job)
         await _send_tagged_chunks_to_channel(channel, "[最終報告]", result.final_message)
         await _mark_codex_final_report_sent(job)

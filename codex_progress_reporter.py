@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
-from sensitive_masking import mask_sensitive_ids
+from sensitive_masking import mask_sensitive_output
 
 SendProgressFn = Callable[[str], Awaitable[None]]
 SendCommandFn = Callable[[str], Awaitable[None]]
@@ -28,7 +28,7 @@ class CodexProgressReporter:
         if output_mode != "stream":
             return
 
-        masked = mask_sensitive_ids(agent_message)
+        masked = mask_sensitive_output(agent_message)
         if masked.startswith("[command] "):
             command = self._normalize(masked[len("[command] ") :])
             if not command:
