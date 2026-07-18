@@ -91,6 +91,22 @@ class SeikaRuntimeCompositionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(allowed_mentions.roles)
         self.assertFalse(allowed_mentions.replied_user)
 
+    async def test_queued_codex_output_masks_runtime_secret(self) -> None:
+        channel = SimpleNamespace(send=AsyncMock())
+        secret = "queued-runtime-secret-sentinel"
+
+        with patch.dict(os.environ, {"JOIN_TOKEN": secret}, clear=False):
+            await self.runtime._send_tagged_chunks_to_channel(
+                channel,
+                "[最終報告]",
+                f"result={secret}",
+            )
+
+        channel.send.assert_awaited_once()
+        content = channel.send.await_args.args[0]
+        self.assertNotIn(secret, content)
+        self.assertIn("[secret_masked]", content)
+
     def test_split_discord_message_preserves_astral_unicode(self) -> None:
         message = "😀" * 120
 

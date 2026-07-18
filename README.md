@@ -288,6 +288,10 @@ daemon はその設定を読みながらバックグラウンドで待機しま�
 - `SEIKA_CODEX_EXEC_PUBLIC` (`true`/`false`, default: `true`)
 - `SEIKA_CODEX_EXEC_THREAD_STATE_PATH` (default: `data/codex_exec_threads.json`)
 
+operator専用実行も、子processへ渡す環境変数を `HOME` / `CODEX_HOME` / `PATH` / locale / CA設定などの
+allowlistに限定します。Bot token、API key、メール・ブラウザ認証情報などは継承せず、Discordへ送る
+途中経過・コマンド・最終報告はruntimeの秘密値と照合して再マスクします。
+
 `/seika codex` など operator 専用実行と、`join` / `starter` / 通常の直接返信で使う
 public conversation は別の信頼境界です。public conversation 側は自動的に次の制約で起動し、
 `SEIKA_CODEX_EXEC_WORKSPACE` / `SEIKA_CODEX_EXEC_SANDBOX` を継承しません。

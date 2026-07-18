@@ -7,6 +7,20 @@ from seika_env import load_config
 
 
 class SeikaEnvTests(unittest.TestCase):
+    def test_load_config_rejects_malformed_starttls_setting(self) -> None:
+        env = {
+            "TOKEN": "token",
+            "SEIKA_FAILURE_EMAIL_USE_STARTTLS": "ture",
+        }
+
+        with patch.dict("os.environ", env, clear=True):
+            with patch("seika_env.load_dotenv", return_value=True):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "SEIKA_FAILURE_EMAIL_USE_STARTTLS",
+                ):
+                    load_config()
+
     def test_load_config_disables_operator_features_without_allowlist(self) -> None:
         env = {
             "TOKEN": "token",

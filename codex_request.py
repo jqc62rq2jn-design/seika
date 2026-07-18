@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from codex_exec import CodexExecConfig, CodexExecResult, run_codex_exec
 from codex_progress_reporter import CodexProgressReporter
-from sensitive_masking import mask_sensitive_ids
+from sensitive_masking import mask_sensitive_ids, mask_sensitive_output
 
 SendFn = Callable[[str], Awaitable[None]]
 SplitFn = Callable[[str, int], list[str]]
@@ -134,7 +134,7 @@ async def run_codex_request(
                     len(result.final_message),
                     result.progress_message_count,
                 )
-                masked_reply = mask_sensitive_ids(result.final_message)
+                masked_reply = mask_sensitive_output(result.final_message)
                 await progress_reporter.flush_pending_progress(final_text=masked_reply)
                 await send_tagged_chunks("[最終報告]", masked_reply)
                 final_report_delivered = True

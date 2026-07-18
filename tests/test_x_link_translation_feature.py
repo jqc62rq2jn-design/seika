@@ -35,9 +35,12 @@ class XLinkTranslationFeatureTests(unittest.IsolatedAsyncioTestCase):
         handled = await self.feature.handle_message(message, channel_id=456)
 
         self.assertTrue(handled)
-        message.channel.send.assert_awaited_once_with(
-            "https://fxtwitter.com/openai/status/1234567890"
+        message.channel.send.assert_awaited_once()
+        self.assertEqual(
+            message.channel.send.await_args.args[0],
+            "https://fxtwitter.com/openai/status/1234567890",
         )
+        self.assertIn("allowed_mentions", message.channel.send.await_args.kwargs)
 
     async def test_handle_message_sends_all_fxtwitter_urls_for_multiple_x_links(self) -> None:
         message = SimpleNamespace(
@@ -51,7 +54,10 @@ class XLinkTranslationFeatureTests(unittest.IsolatedAsyncioTestCase):
         handled = await self.feature.handle_message(message, channel_id=456)
 
         self.assertTrue(handled)
-        message.channel.send.assert_awaited_once_with(
+        message.channel.send.assert_awaited_once()
+        self.assertEqual(
+            message.channel.send.await_args.args[0],
             "https://fxtwitter.com/openai/status/1234567890\n"
-            "https://fxtwitter.com/OpenAI/status/987654321"
+            "https://fxtwitter.com/OpenAI/status/987654321",
         )
+        self.assertIn("allowed_mentions", message.channel.send.await_args.kwargs)

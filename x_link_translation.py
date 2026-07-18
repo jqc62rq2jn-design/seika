@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from urllib import parse
 
+from discord_output import send_discord_text
 from x_feed_parsing import x_to_fxtwitter
 
 
@@ -61,7 +62,7 @@ async def send_fxtwitter_message(channel: object, share_urls: list[str]) -> bool
     if not callable(send_method):
         return False
 
-    await send_method("\n".join(normalized_urls))
+    await send_discord_text(send_method, "\n".join(normalized_urls))
     return True
 
 

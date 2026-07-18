@@ -3,9 +3,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from codex_exec import CodexExecConfig, CodexExecResult
 from codex_request import run_codex_request, validate_codex_prompt
@@ -126,6 +128,58 @@ class CodexRequestTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
         self.assertEqual(released, [("channel:1", lock)])
+
+    async def test_run_codex_request_masks_runtime_secret_in_progress_and_final(self) -> None:
+        sent: list[str] = []
+        lock = object()
+        secret = "direct-runtime-secret-sentinel"
+
+        async def send_text(text: str) -> None:
+            sent.append(text)
+
+        async def try_acquire(_: str) -> object | None:
+            return lock
+
+        async def release(_key: str, _lock: object) -> None:
+            return None
+
+        async def exec_runner(**kwargs: object) -> CodexExecResult:
+            await kwargs["on_agent_message"](f"progress {secret}")
+            return CodexExecResult(
+                run_id="run-secret",
+                ok=True,
+                final_message=f"final {secret}",
+                progress_message_count=1,
+                progress_agent_message_count=1,
+                return_code=0,
+                timed_out=False,
+            )
+
+        with patch.dict(os.environ, {"JOIN_TOKEN": secret}, clear=False):
+            await run_codex_request(
+                log_key="test",
+                user_id=1,
+                prompt="hello",
+                thread_key="channel:1",
+                lock_busy_message="busy",
+                send_text=send_text,
+                split_message=lambda text, _: [text],
+                max_reply_chars=1800,
+                output_mode="stream",
+                lock_try_acquire=try_acquire,
+                lock_release=release,
+                exec_config=self.config,
+                logger=self.logger,
+                exec_runner=exec_runner,
+            )
+
+        self.assertEqual(
+            sent,
+            [
+                "[途中経過] progress [secret_masked]",
+                "[最終報告] final [secret_masked]",
+            ],
+        )
 
     async def test_run_codex_request_passes_image_paths_to_exec_runner(self) -> None:
         sent: list[str] = []

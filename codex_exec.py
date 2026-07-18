@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from sensitive_masking import mask_sensitive_ids
+from sensitive_masking import mask_sensitive_ids, mask_sensitive_output
 from json_state_backup import JSON_STATE_MAX_BYTES, prune_broken_backups_best_effort
 
 VALID_SANDBOX_MODES = {"read-only", "workspace-write", "danger-full-access"}
@@ -149,7 +149,7 @@ def _read_tail(path: Path, max_chars: int = 1200) -> str:
 
 def _mask_codex_diagnostic(text: str, prompt: str) -> str:
     """Mask a prompt if a failed CLI invocation repeats it in stderr."""
-    safe_text = mask_sensitive_ids(text)
+    safe_text = mask_sensitive_output(text)
     candidates = {prompt, prompt.strip()}
     escaped_prompt = json.dumps(prompt, ensure_ascii=False)[1:-1]
     if escaped_prompt:
@@ -255,8 +255,9 @@ def _public_conversation_process_environment() -> dict[str, str]:
 
 
 def _codex_process_environment(config: CodexExecConfig) -> dict[str, str] | None:
-    if not config.public_conversation:
-        return None
+    # Both public and operator runs execute model-directed commands. Authentication
+    # is loaded from HOME/CODEX_HOME, so unrelated bot/runtime secrets must never be
+    # inherited by the child process.
     return _public_conversation_process_environment()
 
 
