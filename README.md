@@ -121,6 +121,33 @@ python3 scripts/smoke_public_feeds.py
 
 ## Standalone Tools
 
+### Discordチャンネル履歴の読み取り専用エクスポート
+
+指定期間のチャンネルメッセージを、投稿者・投稿日時・本文付きのJSONLとして
+ローカルへ保存する単体CLIです。Discord APIへのアクセスは
+`GET /channels/{channel_id}/messages` だけに固定されており、Discordへのメッセージ送信や
+編集・削除を行う機能はありません。ユーザーtoken（self-bot）ではなくbot tokenを使用します。
+
+botには対象チャンネルの `VIEW_CHANNEL` と `READ_MESSAGE_HISTORY` が必要です。本文を取得するには、
+bot設定と用途に応じて Message Content Intent も有効にしてください。tokenはCLI引数で渡さず、
+`DISCORD_READONLY_TOKEN`、`JOIN_TOKEN`、`TOKEN` の順で環境変数または `.env` から読みます。
+
+次の例は、日本時間の2026年1月1日0時からコマンド実行開始時点までを取得します。
+
+```bash
+python3 scripts/export_discord_channel_messages.py 969628492314574918 \
+  --start 2026-01-01T00:00:00 \
+  --timezone Asia/Tokyo
+```
+
+既定の保存先は `data/discord_channel_exports/<channel_id>/<期間>/` です。
+
+- `messages.jsonl`: 1行1メッセージ、新しい順。投稿者、UTC/現地投稿日時、本文を収録
+- `manifest.json`: 件数、期間、hash、GET専用設定などの検証情報
+
+保存directoryは所有者のみアクセス可能な `0700`、ファイルは `0600` で作成されます。
+進捗にはページ数と件数だけを表示し、本文やtokenは表示しません。
+
 ### Steam フレンドのプレイ時間記録
 
 `seika` 本体とは別に、Steam Web API の `GetOwnedGames` を定期取得して
