@@ -207,7 +207,6 @@ class YearProgressService:
                         milestone_percent=snapshot.milestone_percent,
                         channel_id=channel_id,
                     ),
-                    enforce_nonce=True,
                 )
                 sent_channel_ids.add(channel_id)
             except Exception:
