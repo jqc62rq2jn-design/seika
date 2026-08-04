@@ -23,20 +23,14 @@ class _FakeChannel:
     def __init__(self) -> None:
         self.messages: list[str] = []
         self.send_attempts = 0
-        self.seen_nonces: set[int] = set()
 
     async def send(
         self,
         text: str,
         *,
         nonce: int | None = None,
-        enforce_nonce: bool = False,
     ) -> None:
         self.send_attempts += 1
-        if enforce_nonce and nonce is not None:
-            if nonce in self.seen_nonces:
-                return
-            self.seen_nonces.add(nonce)
         self.messages.append(text)
 
 
@@ -50,12 +44,11 @@ class _FlakyChannel(_FakeChannel):
         text: str,
         *,
         nonce: int | None = None,
-        enforce_nonce: bool = False,
     ) -> None:
         if self.failures_before_success > 0:
             self.failures_before_success -= 1
             raise RuntimeError("send failed")
-        await super().send(text, nonce=nonce, enforce_nonce=enforce_nonce)
+        await super().send(text, nonce=nonce)
 
 
 class _FakeDiscordClient:
@@ -249,7 +242,7 @@ class YearProgressServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["milestone_percent"], 10)
         self.assertEqual(saved["sent_channel_ids"], [123])
 
-    async def test_state_write_failures_are_not_success_and_restart_send_is_idempotent(self) -> None:
+    async def test_state_write_failures_are_not_success_and_restart_retries_delivery(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         year_start = dt.datetime(2026, 1, 1, tzinfo=tz)
         next_year_start = dt.datetime(2027, 1, 1, tzinfo=tz)
@@ -300,7 +293,7 @@ class YearProgressServiceTests(unittest.IsolatedAsyncioTestCase):
                     persisted = await restarted.check_and_notify(now=now)
 
                     self.assertTrue(persisted)
-                    self.assertEqual(len(channel.messages), 1)
+                    self.assertEqual(len(channel.messages), 2)
                     self.assertEqual(channel.send_attempts, 2)
                     saved = json.loads(state_path.read_text(encoding="utf-8"))
                     self.assertEqual(saved["sent_channel_ids"], [123])

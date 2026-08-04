@@ -340,7 +340,7 @@ public conversation は別の信頼境界です。public conversation 側は自�
 - `SEIKA_YEAR_PROGRESS_CHECK_INTERVAL_SECONDS` (default: `3600`, min: `60`, ローカル時刻境界に揃えて判定)
 - `SEIKA_YEAR_PROGRESS_TIMEZONE` (default: `Asia/Tokyo`)
 - `SEIKA_YEAR_PROGRESS_STATE_PATH` (default: `data/year_progress_state.json`)
-  - milestone通知は year / percent / channel から決めた Discord nonce で重複を抑止します。
+  - milestone通知には year / percent / channel から決めた Discord nonce を付与します。
   - stateはatomic replaceし、保存失敗時はdirty stateを保持して次回checkで再保存します。
 - `APPLE_MUSIC_PRESENCE_ENABLED` (`true`/`false`, default: `false`)
   - macOS の `Music.app` ライブラリからランダム曲を選び、曲長ぶん listening presence を表示します。
