@@ -1,2 +1,2 @@
-coverage>=7.10,<8
+coverage>=7.15.4,<8
 packaging>=25,<27
