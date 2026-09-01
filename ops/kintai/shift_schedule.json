@@ -2,7 +2,7 @@
   "version": 1,
   "timezone": "Asia/Tokyo",
   "owner": "Shoto",
-  "target_month": "2026-08",
+  "target_month": "2026-09",
   "rules": {
     "on_shift_pattern": "^[A-Z]$",
     "off_values": [
@@ -28,170 +28,67 @@
   },
   "entries": [
     {
-      "date": "2026-08-01",
+      "date": "2026-09-04",
       "shift": "H"
     },
     {
-      "date": "2026-08-02",
+      "date": "2026-09-05",
       "shift": "H"
     },
     {
-      "date": "2026-08-07",
+      "date": "2026-09-06",
       "shift": "H"
     },
     {
-      "date": "2026-08-08",
+      "date": "2026-09-11",
       "shift": "H"
     },
     {
-      "date": "2026-08-09",
+      "date": "2026-09-12",
       "shift": "H"
     },
     {
-      "date": "2026-08-10",
+      "date": "2026-09-13",
       "shift": "H"
     },
     {
-      "date": "2026-08-13",
+      "date": "2026-09-14",
       "shift": "H"
     },
     {
-      "date": "2026-08-14",
+      "date": "2026-09-18",
       "shift": "H"
     },
     {
-      "date": "2026-08-15",
+      "date": "2026-09-19",
       "shift": "H"
     },
     {
-      "date": "2026-08-16",
+      "date": "2026-09-20",
       "shift": "H"
     },
     {
-      "date": "2026-08-21",
+      "date": "2026-09-24",
       "shift": "H"
     },
     {
-      "date": "2026-08-22",
+      "date": "2026-09-25",
       "shift": "H"
     },
     {
-      "date": "2026-08-23",
+      "date": "2026-09-26",
       "shift": "H"
     },
     {
-      "date": "2026-08-28",
+      "date": "2026-09-27",
       "shift": "H"
     },
     {
-      "date": "2026-08-29",
-      "shift": "H"
-    },
-    {
-      "date": "2026-08-30",
-      "shift": "H"
-    },
-    {
-      "date": "2026-08-31",
+      "date": "2026-09-28",
       "shift": "H"
     }
   ],
   "months": [
-    {
-      "version": 1,
-      "timezone": "Asia/Tokyo",
-      "owner": "Shoto",
-      "target_month": "2026-06",
-      "rules": {
-        "on_shift_pattern": "^[A-Z]$",
-        "off_values": [
-          "OFF",
-          "-",
-          ""
-        ]
-      },
-      "defaults": {
-        "workplace": "office",
-        "request_daily_approval_mail": true,
-        "request_closing_approval_mail": true,
-        "overtime_plus_minutes": 10
-      },
-      "shift_templates": {
-        "H": {
-          "label": "20:00-08:00",
-          "start_time": "2000",
-          "end_time": "3200",
-          "break_minutes": "0",
-          "night_break_minutes": "120"
-        }
-      },
-      "entries": [
-        {
-          "date": "2026-06-01",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-05",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-06",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-07",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-08",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-12",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-13",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-14",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-19",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-20",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-21",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-22",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-26",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-27",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-28",
-          "shift": "H"
-        },
-        {
-          "date": "2026-06-29",
-          "shift": "H"
-        }
-      ]
-    },
     {
       "version": 1,
       "timezone": "Asia/Tokyo",
@@ -382,6 +279,97 @@
         },
         {
           "date": "2026-08-31",
+          "shift": "H"
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "timezone": "Asia/Tokyo",
+      "owner": "Shoto",
+      "target_month": "2026-09",
+      "rules": {
+        "on_shift_pattern": "^[A-Z]$",
+        "off_values": [
+          "OFF",
+          "-",
+          ""
+        ]
+      },
+      "defaults": {
+        "workplace": "office",
+        "request_daily_approval_mail": true,
+        "request_closing_approval_mail": true,
+        "overtime_plus_minutes": 10
+      },
+      "shift_templates": {
+        "H": {
+          "label": "20:00-08:00",
+          "start_time": "2000",
+          "end_time": "3200",
+          "break_minutes": "0",
+          "night_break_minutes": "120"
+        }
+      },
+      "entries": [
+        {
+          "date": "2026-09-04",
+          "shift": "H"
+        },
+        {
+          "date": "2026-09-05",
+          "shift": "H"
+        },
+        {
+          "date": "2026-09-06",
+          "shift": "H"
+        },
+        {
+          "date": "2026-09-11",
+          "shift": "H"
+        },
+        {
+          "date": "2026-09-12",
+          "shift": "H"
+        },
+        {
+          "date": "2026-09-13",
+          "shift": "H"
+        },
+        {
+          "date": "2026-09-14",
+          "shift": "H"
+        },
+        {
+          "date": "2026-09-18",
+          "shift": "H"
+        },
+        {
+          "date": "2026-09-19",
+          "shift": "H"
+        },
+        {
+          "date": "2026-09-20",
+          "shift": "H"
+        },
+        {
+          "date": "2026-09-24",
+          "shift": "H"
+        },
+        {
+          "date": "2026-09-25",
+          "shift": "H"
+        },
+        {
+          "date": "2026-09-26",
+          "shift": "H"
+        },
+        {
+          "date": "2026-09-27",
+          "shift": "H"
+        },
+        {
+          "date": "2026-09-28",
           "shift": "H"
         }
       ]
