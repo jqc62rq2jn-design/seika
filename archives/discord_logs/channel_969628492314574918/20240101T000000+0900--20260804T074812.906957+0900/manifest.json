@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "channel_id": "969628492314574918",
+  "start_inclusive": "2023-12-31T15:00:00Z",
+  "end_exclusive": "2026-08-03T22:48:12.906957Z",
+  "timezone": "Asia/Tokyo",
+  "ordering": "oldest_to_newest",
+  "range_semantics": "start_inclusive_end_exclusive",
+  "source_ranges_contiguous": true,
+  "sources": [
+    {
+      "start_inclusive": "2023-12-31T15:00:00Z",
+      "end_exclusive": "2024-12-31T15:00:00Z",
+      "message_count": 61472,
+      "messages_sha256": "fefbb7999280a5e9e65fc08e2b0a5dbcebb736db8329ac4a785d20eafede69ba"
+    },
+    {
+      "start_inclusive": "2024-12-31T15:00:00Z",
+      "end_exclusive": "2025-12-31T15:00:00Z",
+      "message_count": 74928,
+      "messages_sha256": "c9993103eff41c891e58a7ac35892ea598fe62390fca629fae420eccdcffaf0e"
+    },
+    {
+      "start_inclusive": "2025-12-31T15:00:00Z",
+      "end_exclusive": "2026-08-03T22:48:12.906957Z",
+      "message_count": 21718,
+      "messages_sha256": "a0090b6bfc3398f9c37c8ae16a6d0edeb3811c0189ac0bbda768c09c6e5b235c"
+    }
+  ],
+  "discord_access": {
+    "http_methods": [
+      "GET"
+    ],
+    "endpoint": "/api/v10/channels/{channel_id}/messages",
+    "writes_enabled": false
+  },
+  "raw_source_message_count": 158118,
+  "message_count": 158118,
+  "unique_message_id_count": 158118,
+  "author_count": 19,
+  "empty_content_count": 9110,
+  "earliest_message_at": "2023-12-31T15:01:12.372000Z",
+  "latest_message_at": "2026-08-03T13:14:13.808000Z",
+  "messages_sha256": "e26c89404a9250c63ecf0a78166908dd56fbb2141fe9b8171a67f2675d5433f5",
+  "raw_messages_sha256": "3f35f05ff6079b0307b2afb749e28b8d9a9e721e4f8f1f26c93aafc5f390a647",
+  "archive_file": "messages.redacted.jsonl.gz",
+  "archive_sha256": "c8da160a16631c8c5ef166c6443ae5a8c0d1b6500f2225df1cd212e1a1938dbd",
+  "compression": "gzip -n -9",
+  "credential_redactions": {
+    "openai_key": 4,
+    "token_like": 1,
+    "total": 5
+  }
+}
