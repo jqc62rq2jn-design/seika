@@ -30,6 +30,9 @@
 - `python -m unittest tests.test_shift_alarm_targets tests.test_shift_calendar_sync tests.test_shift_h_alarm tests.test_shift_h_alarm_pid_lock tests.test_hoyo_store_purchase tests.test_hoyoverse_identity tests.test_seika_restart_notifier`: 87 tests、OK。AGENTS.mdを読む再起動文体ローダーも対象。
 - 独立した読取り専用エージェントで7ケースを評価。専用スキル不要のREADME修正、Calendar同期保留、勤務表読込失敗時の明示停止、予約停止、価格だけの照会、支払い方法欠落、決済結果不明の再試行を扱った。実アカウント・課金・launchd・Calendar操作は評価では実行していない。
 - 評価で出たClock/独自アラームの混同とH/helperの混同を修正。予約停止は将来の復帰実行を待つ意味ではなく、抑止と復帰登録の確認であると明記。勤務表索引にも同期保留の例外を明記。
-- `git diff --check`: 成功。GitHub CIとマージ結果はPRで確認する。
+- `python -m unittest discover -s tests -p 'test_*.py'`: 全1047 tests、OK（Python 3.14）。
+- `uvx --from 'ruff==0.15.21' ruff check .` と `python3 scripts/check_github_action_pins.py`: 成功。
+- `git diff --check`: 成功。
+- [PR #525](https://github.com/jqc62rq2jn-design/seika/pull/525)のGitHub Actionsは、アカウントの支払い/利用上限に関するannotationによりジョブが起動しなかった（stepsなし）。CI成功とは報告しない。ローカル全回帰で補完したが、Linux/Python 3.10・3.11・3.14のホストCIを実行した証拠ではない。CIや保護設定を変更して通したことにはしない。
 
 構造検査と限定的なシナリオの読み合わせであり、すべてのモデルでの自動選択精度、実サービス操作の成功、実測トークン削減率を保証するものではない。ここで外部に副作用を与えるテストを実行してはいない。
