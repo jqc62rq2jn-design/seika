@@ -1,0 +1,72 @@
+# 監査の範囲と所見の記録
+
+## 監査モード
+- `check-existing` を使う監査・確認系タスクは、次の3モードのどれかとして扱う
+  - `full-audit`
+    - 依頼者が「全てチェック」「漏れなく」「洗いざらい」「監査」などを期待している時の既定モード
+    - repo 全体を対象に、重要度に関係なく distinct finding を出し切る
+  - `high-signal-audit`
+    - 高確度・高影響の findings を優先して短く返したい時のモード
+    - low-priority proposal や design は省略してよい
+  - `bug-hunt`
+    - bug / risk / security を優先し、proposal や design は副次的に扱うモード
+- モードが明示されていない時は、依頼文に `全て`, `監査`, `漏れなく`, `洗いざらい` があれば `full-audit`、それ以外は依頼の意図に応じて司令塔が判断する
+- 期待値が曖昧な時は、件数を絞る前に `full-audit` かどうかを優先確認する
+
+## check-existing の findings 運用
+- `check-existing` は、明示指示がない限り product issue を直接起票・close しない
+- `check-existing` が見つけた内容は、まず `#188` の inbox comment として記録する
+- `check-existing` への「チェック」「監査」「findings 収集」依頼は、明示的な除外指示がない限り常に repo 全体を対象とする
+- 起点 issue や気になる機能があっても、その周辺だけで閉じず、最終的には repo 全体を見た上で findings をまとめる
+- `full-audit` では、重要度に関係なく distinct finding を洗いざらい列挙する
+- `high-signal-audit` では、高確度・高影響の findings を優先し、低優先度の proposal / design は省略してよい
+- `bug-hunt` では、bug / risk / security を優先し、proposal / design は補助的に扱う
+- findings の種別は次の6分類で固定する
+  - `bug`: 明確な不具合、誤動作、回帰、再現可能な破損
+  - `risk`: まだ壊れていないが、運用上かなり危ない設計や状態
+  - `security`: 秘密情報露出、権限過多、入力検証不足、危険なコマンド実行経路、ログ漏えいなどの安全上の懸念
+  - `proposal`: あると便利な機能、UX改善、運用改善
+  - `design`: 責務分離、依存関係整理、状態管理、構造改善
+  - `test-gap`: 再発防止や境界条件を支えるテスト不足
+- `check-existing` は、未使用機能、未使用コード、未参照ファイル、置き換え済みで削除候補になっている資産も監査観点として確認してよい
+- 上の観点で見つけた内容は、`proposal` または `design` として記録し、削除候補であることを本文に明記する
+- 削除提案の findings では、少なくとも repo 内参照検索、設定・feature flag・runbook からの参照有無、実行経路上の到達可能性のどこまで確認したかを `Evidence` に含める
+- 1回の sweep では、上の6分類を並行して拾う。`bug` だけ記録して完了扱いにしない
+- 見つけた findings は種別を問わず全部 `#188` に残してから完了する。必要なら複数コメントに分けてよいが、完了報告時点で見つかった findings を出し切っていること
+- distinct finding の単位は「同じ根本原因または同じ提案意図を共有する1件の論点」とする
+- 同じ sweep 内では、同じ fingerprint の finding を重複して残さない
+- 既存 product issue が明確に同じ論点をカバーしている場合でも、`full-audit` では findings から省略せず、`Related existing issues` に既存 issue を添えて記録する
+- 既存 issue があることは「新しい product issue を増やさない」理由にはなってよいが、「findings に残さない」理由にはしない
+- findings comment には最低限次を含める
+  - `Audit mode`
+  - `Type`
+  - `Title`
+  - `Fingerprint`
+  - `Impact`
+  - `Evidence`
+  - `Suggested next owner`
+  - `Related existing issues`
+  - `Files reviewed`
+  - `Unreviewed areas`
+- `Fingerprint` は、同種の findings が重複しても司令塔側でまとめやすい短い一意キーにする
+- 広い監査や不具合探索では、少なくとも次の観点を毎回見る
+  - entrypoint / command / slash command
+  - config / env / feature flag
+  - state / lock / queue / scheduler
+  - error handling / retry / fallback
+  - external integration / feed / webhook / API client
+  - status / doctor / observability / logging
+  - tests / fixtures / coverage gap
+  - docs / ops / runbook
+  - 未使用機能 / dead code / 未参照ファイル / 置き換え済み資産の削除候補
+  - secrets / permissions / untrusted input / destructive path の security 観点
+- すべてを見切れなかった場合は、見た範囲だけで終わらせず、`Unreviewed areas` に未確認範囲を残す
+- repo 全体を見切れていない時は、そのチェック task を完了扱いにしない。やむを得ず中断する場合は incomplete と明記する
+- 最終報告では、findings が無かった分類も `No findings` として明示し、どの分類を確認済みか分かるようにする
+- 最終報告では、少なくとも `今回追加分` と `既存 issue で追跡中と判断した論点` を分けて書く
+- 累積一覧を返す時は、それが `監査線全体の累積` であることを明示し、今回追加分と混同させない
+- 司令塔は `#188` の findings を見て、重複を束ねた上で必要な product issue だけを正式起票する
+- ただし削除提案の findings は破壊的変更になりうるため、司令塔は他の findings より慎重に formalize する
+- 削除提案を正式 issue 化するのは、少なくとも「高確度に未使用と判断できる」「削除範囲が狭く責務が明確」「誤削除時の影響が大きすぎない」の条件が揃う時を優先する
+- そこまで確度が出ていない削除提案は、すぐに product issue を増やさず `#188` の findings として保留し、必要ならユーザー確認や追加調査を先に行う
+
