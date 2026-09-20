@@ -84,6 +84,7 @@ def make_config(**overrides) -> SeikaConfig:
         "year_progress_check_interval_seconds": 3600,
         "year_progress_timezone": "Asia/Tokyo",
         "year_progress_state_path": "data/year_progress_state.json",
+        "kintai_enabled": True,
         "kintai_auto_run_enabled": False,
         "kintai_auto_run_window_start": "08:30",
         "kintai_auto_run_window_end": "09:00",

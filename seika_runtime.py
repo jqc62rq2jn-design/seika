@@ -688,7 +688,7 @@ async def _execute_kintai_run(
 kintai_auto_run_service = KintaiAutoRunService(
     discord_client=client,
     config=KintaiAutoRunConfig(
-        enabled=config.kintai_auto_run_enabled,
+        enabled=(config.kintai_enabled and config.kintai_auto_run_enabled),
         window_start=config.kintai_auto_run_window_start,
         window_end=config.kintai_auto_run_window_end,
         timezone=config.kintai_auto_run_timezone,
@@ -1190,6 +1190,13 @@ async def _run_kintai_slash(
     if not await _ensure_operator(interaction):
         return
     if not await _ensure_leader(interaction):
+        return
+    # Master kintai switch: reject before credential read / browser launch.
+    if not config.kintai_enabled:
+        await interaction.response.send_message(
+            "勤怠機能は無効です（`SEIKA_KINTAI_ENABLED` / `KINTAI_ENABLED`）。",
+            ephemeral=True,
+        )
         return
 
     await interaction.response.defer(ephemeral=False, thinking=True)

@@ -234,6 +234,7 @@ class SeikaEnvTests(unittest.TestCase):
         self.assertEqual(config.starter_mode_context_weight, 1.7)
         self.assertEqual(config.starter_mode_ambient_weight, 0.4)
         self.assertTrue(config.kintai_auto_run_enabled)
+        self.assertTrue(config.kintai_enabled)
         self.assertEqual(config.kintai_auto_run_window_start, "08:35")
         self.assertEqual(config.kintai_auto_run_window_end, "08:55")
         self.assertEqual(config.kintai_auto_run_timezone, "UTC")
@@ -348,3 +349,31 @@ class SeikaEnvTests(unittest.TestCase):
                 config = load_config()
 
         self.assertEqual(config.codex_exec_sandbox, "danger-full-access")
+
+
+class KintaiEnabledEnvTests(unittest.TestCase):
+    def test_kintai_enabled_defaults_true(self) -> None:
+        env = {
+            "TOKEN": "token",
+            "JOIN_TARGET_GUILD_ID": "1",
+            "JOIN_TARGET_CHANNEL_ID": "2",
+        }
+        with patch.dict("os.environ", env, clear=True):
+            with patch("seika_env.load_dotenv", return_value=True):
+                config = load_config()
+        self.assertTrue(config.kintai_enabled)
+        self.assertFalse(config.kintai_auto_run_enabled)
+
+    def test_seika_kintai_enabled_false(self) -> None:
+        env = {
+            "TOKEN": "token",
+            "JOIN_TARGET_GUILD_ID": "1",
+            "JOIN_TARGET_CHANNEL_ID": "2",
+            "SEIKA_KINTAI_ENABLED": "false",
+            "KINTAI_AUTO_RUN_ENABLED": "true",
+        }
+        with patch.dict("os.environ", env, clear=True):
+            with patch("seika_env.load_dotenv", return_value=True):
+                config = load_config()
+        self.assertFalse(config.kintai_enabled)
+        self.assertTrue(config.kintai_auto_run_enabled)
