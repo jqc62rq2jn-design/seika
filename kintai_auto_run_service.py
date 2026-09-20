@@ -48,6 +48,7 @@ class KintaiAutoRunConfig:
     plan_path: str = "data/kintai_auto_run_plan.json"
     history_retention_days: int = 90
     poll_seconds: int = 15
+    catch_up_after_window: bool = False
 
 
 @dataclass(frozen=True)
@@ -367,7 +368,7 @@ class KintaiAutoRunService:
             return False
 
         scheduled_dt = self._parse_zoned_datetime(scheduled_for) or window_start
-        if now_local > window_end:
+        if now_local > window_end and not self.config.catch_up_after_window:
             self._record_auto_state(
                 run_date=today,
                 status="skip",
