@@ -679,6 +679,7 @@ security add-generic-password -a smtp_password -s seika-icloud-smtp -w
 - `/seika link <x|pixiv|youtube|cover|coveredge|apple_newsroom|white_house|openai_release|zzz>`: 指定した feed が監視しているリンク一覧を表示
 - `/seika codex <prompt>`: `codex exec` を実行し、チャンネル単位の `thread_id` で継続会話（`agent_message` を都度リアルタイム送信、返信内の機密情報は自動マスク）
 - `@seika <prompt>`: 上記 `/seika codex` と同等の実行仕様で起動（後方互換として `@seika codex <prompt>` も可）
+- `KINTAI_ENABLED=false`（別名 `SEIKA_KINTAI_ENABLED=false`）で、Botの勤怠自動実行と `/kintai`・`/kintai_test` をまとめて無効化します。既定は `true`。両方を設定した場合は `KINTAI_ENABLED` が優先されます。無効時は資格情報の読取・ブラウザ起動前に拒否します。独立した `ops/kintai/run_local_kintai.py` はこのBot用設定の対象外です。
 - `/kintai [workplace]`: 勤怠申請を実行（勤務場所は「オフィス」/「自宅」から任意選択、省略時はオフィス。メール送信まで実施）
 - `/kintai_test [workplace]`: 勤怠テスト実行（勤務場所の指定方法は同じ。メール送信画面で承認者1チェックまで行い、最終メール送信はしない）
   - 例: Discord Snowflake ID、メールアドレス、IPアドレス、APIキー/トークン、password/secret、秘密鍵ブロック

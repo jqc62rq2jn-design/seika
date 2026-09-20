@@ -315,6 +315,12 @@ def _load_kintai_auto_run_config(target_channel_ids: set[int]) -> dict[str, obje
         channel_id = sorted(target_channel_ids)[0]
 
     return {
+        # Master switch for ALL kintai entry points (slash + auto-run). Default true preserves legacy.
+        "kintai_enabled": _parse_multi_env_bool(
+            "KINTAI_ENABLED",
+            "SEIKA_KINTAI_ENABLED",
+            default=True,
+        ),
         "kintai_auto_run_enabled": _parse_multi_env_bool(
             "KINTAI_AUTO_RUN_ENABLED",
             "SEIKA_KINTAI_AUTO_RUN_ENABLED",
@@ -646,6 +652,7 @@ class SeikaConfig:
     year_progress_check_interval_seconds: int
     year_progress_timezone: str
     year_progress_state_path: str
+    kintai_enabled: bool
     kintai_auto_run_enabled: bool
     kintai_auto_run_window_start: str
     kintai_auto_run_window_end: str
@@ -772,6 +779,7 @@ def load_config() -> SeikaConfig:
         year_progress_check_interval_seconds=year_progress_config["year_progress_check_interval_seconds"],  # type: ignore[arg-type]
         year_progress_timezone=year_progress_config["year_progress_timezone"],  # type: ignore[arg-type]
         year_progress_state_path=year_progress_config["year_progress_state_path"],  # type: ignore[arg-type]
+        kintai_enabled=kintai_auto_run_config["kintai_enabled"],  # type: ignore[arg-type]
         kintai_auto_run_enabled=kintai_auto_run_config["kintai_auto_run_enabled"],  # type: ignore[arg-type]
         kintai_auto_run_window_start=kintai_auto_run_config["kintai_auto_run_window_start"],  # type: ignore[arg-type]
         kintai_auto_run_window_end=kintai_auto_run_config["kintai_auto_run_window_end"],  # type: ignore[arg-type]
