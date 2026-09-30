@@ -27,6 +27,7 @@ from feed_delivery import (
 from http_response_limits import read_limited_response
 from json_state_backup import load_versioned_json_dict_with_backup
 from safe_http import safe_urlopen
+from pixiv_proxy_transport import fetch_pixiv_proxy_payload
 from state_schema import (
     FEED_STATE_SCHEMA_VERSION,
     migrate_target_feed_state,
@@ -169,6 +170,7 @@ class MonitorConfig:
     include_manga: bool
     max_scan_ids: int
     lock_path: Path
+    proxy_dns_enabled: bool = False
 
     @classmethod
     def from_env(cls) -> "MonitorConfig":
@@ -206,6 +208,7 @@ class MonitorConfig:
             include_manga=env_bool("PIXIV_INCLUDE_MANGA", True),
             max_scan_ids=env_int("PIXIV_MAX_SCAN_IDS", 120, minimum=20),
             lock_path=Path(first_env("PIXIV_FEED_LOCK_PATH", default="data/.pixiv_feed.lock")),
+            proxy_dns_enabled=env_bool("PIXIV_PROXY_DNS_ENABLED", False),
         )
 
 
@@ -305,10 +308,20 @@ class JsonStateStore:
 
 
 class PixivClient:
-    def __init__(self, *, timeout_seconds: int, include_manga: bool, max_scan_ids: int) -> None:
+    def __init__(
+        self,
+        *,
+        timeout_seconds: int,
+        include_manga: bool,
+        max_scan_ids: int,
+        proxy_dns_enabled: bool = False,
+        allowed_user_ids: tuple[str, ...] = (),
+    ) -> None:
         self.timeout_seconds = timeout_seconds
         self.include_manga = include_manga
         self.max_scan_ids = max_scan_ids
+        self.proxy_dns_enabled = proxy_dns_enabled
+        self.allowed_user_ids = frozenset(allowed_user_ids)
 
     def _headers(self, referer: str) -> dict[str, str]:
         return {
@@ -350,12 +363,19 @@ class PixivClient:
         def _do_request() -> dict[str, Any]:
             req = Request(url, headers=headers)
             try:
-                with safe_urlopen(
-                    req,
-                    timeout=self.timeout_seconds,
-                    allowed_hosts=PIXIV_ALLOWED_HOSTS,
-                ) as resp:
-                    payload = read_limited_response(resp, label="pixiv api response")
+                if self.proxy_dns_enabled:
+                    payload = fetch_pixiv_proxy_payload(
+                        req,
+                        timeout=self.timeout_seconds,
+                        allowed_user_ids=self.allowed_user_ids,
+                    )
+                else:
+                    with safe_urlopen(
+                        req,
+                        timeout=self.timeout_seconds,
+                        allowed_hosts=PIXIV_ALLOWED_HOSTS,
+                    ) as resp:
+                        payload = read_limited_response(resp, label="pixiv api response")
             except HTTPError as exc:
                 raise RuntimeError(f"HTTP {exc.code} {exc.reason}: {url}") from exc
             except URLError as exc:
