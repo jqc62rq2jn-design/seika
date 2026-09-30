@@ -51,6 +51,8 @@ class PixivFeedService(RecoveringFeedServiceMixin):
                 timeout_seconds=config.request_timeout_seconds,
                 include_manga=config.include_manga,
                 max_scan_ids=config.max_scan_ids,
+                proxy_dns_enabled=config.proxy_dns_enabled,
+                allowed_user_ids=tuple(config.target_user_ids),
             )
             self.monitor = PixivFeedMonitor(
                 self.discord_client,

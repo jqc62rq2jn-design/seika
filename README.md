@@ -420,6 +420,16 @@ python3 x_feed.py --prepare-login
 - `PIXIV_SYNC_ON_START_ONLY` (default: `true`)
 - `PIXIV_INCLUDE_MANGA` (default: `true`)
 - `PIXIV_MAX_SCAN_IDS` (default: `120`)
+- `PIXIV_PROXY_DNS_ENABLED` (default: `false`): 通常DNSが使えないプロキシ環境だけの明示的な互換モード。
+  有効化すると、Pixiv通信のローカルDNSによる公開IP検査を省略し、既存の `HTTPS_PROXY` に名前解決を委ねます。
+  **プロキシの接続先が内部/private IPでない保証はなくなります。TLS証明書検証はこの検査の代替ではありません。**
+  このリスクを承認した運用者だけが有効化してください。まず環境側DNSの復旧を優先します。
+  対象は `https://www.pixiv.net:443` のGET、設定済み数値ユーザーIDの `/ajax/user/<id>/profile/all` と
+  数値作品IDの `/ajax/illust/<id>` のみ。リダイレクト、任意クエリ、Cookie、認証ヘッダ、追加ヘッダは拒否します。
+  資格情報なしの既存HTTPプロキシだけを使い、未設定/不正なプロキシなら停止します。別プロキシや直接通信へは切り替えません。
+  このモードでは明示CONNECTを使用するため `NO_PROXY` による直接通信への切替もありません。
+  既存のTLS検証・タイムアウト・レスポンスサイズ上限・通知済み状態は維持します。他のHTTP利用者や通常モードは変更しません。
+  元に戻す場合は `false` に戻して通常の承認済み再起動手順を使います。通知済み状態は削除しないでください。
 
 ## youtube_feed Env Vars
 
