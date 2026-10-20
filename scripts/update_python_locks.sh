@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 UV_BIN="${UV_BIN:-uv}"
-EXPECTED_UV_VERSION="0.12.2"
+EXPECTED_UV_VERSION="0.12.19"
 
 usage() {
   cat <<'EOF'
