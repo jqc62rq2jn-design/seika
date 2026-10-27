@@ -39,6 +39,11 @@ class ShiftCalendarSyncTests(unittest.TestCase):
             }
         )
 
+    def test_default_calendar_does_not_select_first_writable(self) -> None:
+        script = render_calendar_sync_applescript((), target_month="2026-11")
+        self.assertIn('name is "カレンダー" and writable is true', script)
+        self.assertNotIn('first calendar whose writable is true', script)
+
     def test_build_shift_calendar_events_supports_same_day_and_overnight(self) -> None:
         month = {
             "target_month": "2026-05",

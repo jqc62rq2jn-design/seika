@@ -18,7 +18,7 @@ from kintai_automation import parse_target_month
 
 
 MARKER_PREFIX = "seika-shift-sync"
-DEFAULT_CALENDAR_NAME = ""
+DEFAULT_CALENDAR_NAME = "カレンダー"
 
 _APPLE_MONTH_NAMES = {
     1: "January",
@@ -514,7 +514,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--calendar-name",
         default=DEFAULT_CALENDAR_NAME,
-        help="同期先カレンダー名。未指定時は最初の書き込み可能カレンダー。",
+        help="同期先カレンダー名。既定はiCloudの「カレンダー」。",
     )
     parser.add_argument(
         "--dry-run",
