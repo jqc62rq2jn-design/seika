@@ -282,6 +282,25 @@ class KintaiAutoRunService:
             "target_work_dates": list(preview.target_work_dates),
         }
         state["manual_claims"] = manual_claims
+        # A completed recovery supersedes the failed attempt for monitoring only.
+        # Keep the original attempt as evidence; never clear a claim to retry it.
+        previous = state["days"].get(now_local.date().isoformat())
+        recovered = manual_claims[now_local.date().isoformat()]
+        if (
+            request_send_mail and status == "success"
+            and isinstance(previous, dict) and previous.get("status") == "failure"
+            and previous.get("target_work_dates")
+            and set(previous["target_work_dates"]).issubset(recovered["target_work_dates"])
+        ):
+            state["days"][now_local.date().isoformat()] = {
+                **previous,
+                "status": "success",
+                "source": source,
+                "reason": reason,
+                "updated_at": recovered["recorded_at"],
+                "recovered_by_manual_claim": True,
+                "previous_attempt": previous,
+            }
         self._prune_state_payload(state, today=now_local.date())
         self._save_state_payload(state)
 

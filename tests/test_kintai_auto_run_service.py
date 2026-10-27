@@ -403,6 +403,34 @@ class KintaiAutoRunServiceTests(unittest.IsolatedAsyncioTestCase):
             snapshot = service.status_snapshot(now=dt.datetime(2026, 3, 3, 8, 41, tzinfo=tz))
             self.assertEqual(snapshot.today_status, "skip")
 
+    async def test_manual_recovery_clears_failure_without_resubmitting(self) -> None:
+        tz = ZoneInfo("Asia/Tokyo")
+        for send_mail, ok, covered in ((True, True, True), (False, True, True),
+                                       (True, False, True), (True, True, False)):
+            with self.subTest(send_mail=send_mail, ok=ok, covered=covered):
+                with tempfile.TemporaryDirectory() as tmp_dir:
+                    service, execute_run, _, _ = self._build_service(tmp_dir=tmp_dir)
+                    now = dt.datetime(2026, 3, 3, 8, 40, tzinfo=tz)
+                    self._pin_today_schedule(service, now=now)
+                    service.record_manual_claim(source="preview", request_send_mail=False,
+                                                ok=True, skipped=False, reason="preview", now=now)
+                    state = service._load_state_payload()
+                    targets = state["manual_claims"]["2026-03-03"]["target_work_dates"]
+                    previous = {"status": "failure", "reason": "network disconnected",
+                                "target_work_dates": targets if covered else ["2026-01-01"]}
+                    state["days"]["2026-03-03"] = previous
+                    service._save_state_payload(state)
+                    service.record_manual_claim(source="recovery", request_send_mail=send_mail,
+                                                ok=ok, skipped=False, reason="recovered", now=now)
+                    snapshot = service.status_snapshot(now=now)
+                    self.assertEqual(snapshot.today_status,
+                                     "success" if send_mail and ok and covered else "failure")
+                    if send_mail and ok and covered:
+                        self.assertEqual(service._load_state_payload()["days"]["2026-03-03"]
+                                         ["previous_attempt"], previous)
+                    await service.maybe_tick(now=now)
+                    execute_run.assert_not_awaited()
+
     async def test_failed_manual_claim_does_not_prevent_auto_run(self) -> None:
         tz = ZoneInfo("Asia/Tokyo")
         with tempfile.TemporaryDirectory() as tmp_dir:
