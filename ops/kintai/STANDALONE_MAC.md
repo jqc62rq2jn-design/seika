@@ -51,7 +51,14 @@ launchctl print gui/$(id -u)/com.tamakuwa.kintai
 停止は `launchctl disable gui/$(id -u)/com.tamakuwa.kintai` の後 `launchctl bootout gui/$(id -u)/com.tamakuwa.kintai`。
 復帰はenableの後に `~/Library/LaunchAgents/com.tamakuwa.kintai.plist` をbootstrapする。
 単なるSIGTERMではKeepAliveにより復帰する（検証・障害復帰用途）。
-Mac Seika本体のLaunchAgentは無効のまま維持する。
+Mac Seika本体を同じホストで復旧する場合は、BotのLaunchAgentに次の環境変数を指定してから起動する。
+
+- `KINTAI_ENABLED=false` および `KINTAI_AUTO_RUN_ENABLED=false`: Botからの勤怠実行を無効化。
+- `SEIKA_LEADER_LOCK_PATH=/Users/tamakuwa/seika/data/.seika_discord_leader.lock`: Discord Bot専用のleader lock。
+
+独立勤怠daemonは従来の `data/.seika_leader.lock` を保持し、既存の申請状態と予定を引き継ぐ。
+`.env` の `KINTAI_AUTO_RUN_ENABLED=true` は独立daemon向けに維持する。BotのLaunchAgent内の上書きを `.env` に転記しない。
+この共存構成ではBot内の勤怠を再有効化しない。別ホストの同一Discord Botも先に停止する。
 
 ## 今回の受け入れ
 
