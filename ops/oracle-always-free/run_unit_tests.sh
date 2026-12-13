@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_DIR="${1:-/home/ubuntu/seika}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+APP_DIR="$(cd -- "${1:-$SCRIPT_DIR/../..}" && pwd -P)"
 VENV_PYTHON="${APP_DIR}/.venv/bin/python"
 
 if [[ ! -x "${VENV_PYTHON}" ]]; then

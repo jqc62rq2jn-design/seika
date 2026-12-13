@@ -62,10 +62,12 @@ class PlaywrightGuiDebugSecurityTests(unittest.TestCase):
         )
 
         self.assertNotIn("systemctl enable", installer)
-        self.assertIn("systemctl disable --now", installer)
-        self.assertIn('enable_state="$(systemctl is-enabled', installer)
+        self.assertNotRegex(installer, r"(?m)^\s*systemctl (?:--user )?(?:disable|enable|start|stop|restart)\b")
+        self.assertIn("for scope in --system --user", installer)
+        self.assertIn("ActiveState=inactive", installer)
+        self.assertIn('enable_state="$(systemctl --user is-enabled', installer)
         self.assertIn('"${enable_state}" != "static"', installer)
-        self.assertIn("systemctl is-active --quiet", installer)
+        self.assertIn("systemctl --user is-active --quiet", installer)
         self.assertIn('-storepasswd "${VNC_PASSWORD_FILE}"', installer)
         self.assertIn('chmod 0600 -- "${VNC_PASSWORD_FILE}"', installer)
         self.assertIn('test -L "${VNC_PASSWORD_FILE}"', installer)
@@ -83,7 +85,7 @@ class PlaywrightGuiDebugSecurityTests(unittest.TestCase):
     def test_acceptance_checks_effective_access_and_listener(self) -> None:
         acceptance = (OPS_DIR / "acceptance_tests.sh").read_text(encoding="utf-8")
 
-        self.assertIn('enable_state="$(systemctl is-enabled', acceptance)
+        self.assertIn('enable_state="$(systemctl --user is-enabled', acceptance)
         self.assertIn('"${enable_state}" != "static"', acceptance)
         self.assertIn("RuntimeMaxUSec", acceptance)
         self.assertIn("NoNewPrivileges=yes", acceptance)

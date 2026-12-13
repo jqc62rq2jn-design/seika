@@ -1,46 +1,40 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+APP_DIR="$(cd -- "${1:-$SCRIPT_DIR/../..}" && pwd -P)"
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+NODE_DIR="$HOME/.local/bin"
+if command -v node >/dev/null; then NODE_DIR="$(dirname -- "$(command -v node)")"; fi
 
-APP_DIR="${1:-/home/ubuntu/seika}"
-SERVICE_NAME="${2:-seika}"
-RUN_USER="${3:-$(id -un)}"
-TEMPLATE_PATH="${APP_DIR}/ops/oracle-always-free/seika.service"
-SERVICE_PATH="/etc/systemd/system/${SERVICE_NAME}.service"
-ACTIVE_SERVICE="seika-active"
-STANDBY_SERVICE="seika-standby"
-
-if [[ ! -f "${TEMPLATE_PATH}" ]]; then
-  echo "Template not found: ${TEMPLATE_PATH}" >&2
+if [[ "${2:-seika}" != seika || "${3:-$(id -un)}" != "$(id -un)" ||
+      ! "$APP_DIR" =~ ^/[a-zA-Z0-9_./-]+$ || ! "$NODE_DIR" =~ ^/[a-zA-Z0-9_./-]+$ ||
+      ! -f "$APP_DIR/ops/oracle-always-free/run_user.sh" ]]; then
+  echo "Use a Seika checkout without spaces, service seika and your own account." >&2
   exit 1
 fi
-
-tmp_file="$(mktemp)"
-trap 'rm -f "${tmp_file}"' EXIT
-
-sed \
-  -e "s|__APP_DIR__|${APP_DIR}|g" \
-  -e "s|__USER__|${RUN_USER}|g" \
-  "${TEMPLATE_PATH}" > "${tmp_file}"
-
-if [[ "${SERVICE_NAME}" == "seika" ]]; then
-  # active/standby から単一 seika.service 運用へ戻す。
-  sudo systemctl unmask "${SERVICE_NAME}" || true
-  if systemctl list-unit-files | grep -q "^${ACTIVE_SERVICE}\\.service"; then
-    sudo systemctl disable --now "${ACTIVE_SERVICE}" || true
-  fi
-  if systemctl list-unit-files | grep -q "^${STANDBY_SERVICE}\\.service"; then
-    sudo systemctl disable --now "${STANDBY_SERVICE}" || true
-  fi
+render() {
+  sed -e "s|__APP_DIR__|$APP_DIR|g" -e "s|__NODE_DIR__|$NODE_DIR|g" "$SCRIPT_DIR/seika.service"
+}
+if [[ "${SEIKA_UNIT_DRY_RUN:-0}" == 1 ]]; then render; exit 0; fi
+if (( EUID == 0 )) || [[ ! -O "$APP_DIR" || -L "$UNIT_DIR/seika.service" ]]; then
+  echo "Use your own non-root checkout and a regular user unit." >&2
+  exit 1
 fi
-
-sudo install -m 0644 "${tmp_file}" "${SERVICE_PATH}"
-sudo systemctl daemon-reload
-sudo systemctl enable --now "${SERVICE_NAME}"
-sudo systemctl status "${SERVICE_NAME}" --no-pager
-sudo systemd-analyze security "${SERVICE_NAME}" || true
-
-echo "Installed ${SERVICE_PATH}"
-if [[ "${SERVICE_NAME}" == "seika" ]]; then
-  echo "Disabled ${ACTIVE_SERVICE}/${STANDBY_SERVICE} when present."
+systemctl --user show -p Version >/dev/null 2>&1 || {
+  echo "No user manager: use the foreground instructions in RUNBOOK.md." >&2
+  exit 1
+}
+# Inactive only. An old system-wide unit must be retired by its owner.
+bash "$SCRIPT_DIR/run_user.sh" --check
+mkdir -p -- "$UNIT_DIR"
+temp_unit="$(mktemp "$UNIT_DIR/.seika.XXXXXXXX")"
+trap 'rm -f -- "$temp_unit"' EXIT
+render > "$temp_unit"
+if [[ -e "$UNIT_DIR/seika.service" ]]; then
+  cp -p -- "$UNIT_DIR/seika.service" "$temp_unit.previous"
+  echo "Saved previous unit as $(basename "$temp_unit").previous in the user unit directory."
 fi
-echo "Logs: journalctl -u ${SERVICE_NAME} -f"
+mv -f -- "$temp_unit" "$UNIT_DIR/seika.service"
+systemctl --user daemon-reload
+echo "Installed seika.service for this user. Activation and login persistence are separate."

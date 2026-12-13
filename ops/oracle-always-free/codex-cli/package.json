@@ -5,6 +5,6 @@
   "description": "Reviewed Codex CLI dependency graph for the Oracle VM bootstrap",
   "license": "UNLICENSED",
   "dependencies": {
-    "@openai/codex": "0.98.0"
+    "@openai/codex": "0.138.0"
   }
 }

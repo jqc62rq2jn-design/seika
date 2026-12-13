@@ -1,311 +1,43 @@
-# seika Oracle Always Free Runbook
+# 一般ユーザー向け運用・復旧
 
-## 目的
+## 導入・切り替え
 
-- Oracle Always Free で `seika` を無料最優先で常駐運用する
-- 停止や回収が起きる前提で、復旧を 15-30 分で完了できるようにする
-- `x_feed` を初期有効 (`X_FEED_ENABLED=true`) で運用する
+- [準備手順](README.md)と[受入基準](../../docs/seika-quality-acceptance.md)を確認。既存運用があれば切り替え前に退避する。移行のための停止・初回起動はそれぞれ明示の承認が必要。機能テストだけでデプロイや再起動を行わない。
+- 同じbotを二重起動しない。`seika`、`seika-active`、`seika-standby` の旧システムサービスが有効・稼働中、別の `seika.py` が動作中、状態不明の時は移行を保留。登録・起動時に確認し、同一利用者の新ランチャーは `flock` でも排他する。他のホストや隠れたプロセスは検出できないため、所有者に引退を確認する。自分で旧サービスを変更できなければ旧環境を維持し、新環境はオフライン検証にとどめる。権限を上げずに別ホストに準備することも可能。
+- 対象VMで `systemctl --user show -p Version` と `loginctl show-user "$(id -un)" -p Linger` を確認。ユーザーマネージャーがあり、ログアウト後と再起動後も動作できる設定が既にあるときだけ無人常駐を見込める。`enable` だけでは足りない。セッション終了後に別経路で生存を検証できるまで常駐確認済みとしない。
+- ログイン中のみの環境では、利用者の常設セッション、もしくは既に利用可能なユーザー向け監督機構を使う。マネージャーがない場合、明示承認後の単発実行は `bash ops/oracle-always-free/run_user.sh --foreground`。この場合は終了後の自動再起動・ログアウト後の継続・`/seika restart` 後の自動復帰を保証しない。常時監督可能なVMがなければ24時間稼働を要する勤怠等は移さない。
+- CLIを使う場合、サービスと同じユーザーで `.codex-cli/node_modules/.bin/codex --version` と `.codex-cli/node_modules/.bin/codex login status` を確認する。所有者の許可なくログインしない。ユーザーの認証ストアを使い、会話側の制限を外さない。Nodeの場所が変わればunitも再生成する。
+- 稼働前のディレクトリで `bash ops/oracle-always-free/install_systemd.sh`。`$XDG_CONFIG_HOME/systemd/user`（未設定時は `~/.config/systemd/user`）に自分のunitだけを置き、既存のunitがあれば同じ場所に退避する。既存のサービスは停止・変更しない。常駐を承認された初回だけ `systemctl --user enable seika.service` と `systemctl --user start seika.service`。設定不備・競合による終了コード78は再起動ループにしない。通常の再起動は明示依頼時のみ、Discordの運用者が `/seika restart` を使用し、最終報告を確認する。
 
-## 前提
-
-- VM は手動作成済み（推奨: `VM.Standard.A1.Flex 1 OCPU / 2GB`）
-- デプロイ元: `/Users/tamakuwa/seika`
-- 実行先: `/home/ubuntu/seika`
-- Oracle 側の Budget Alert と Quota は事前設定済み
-
----
-
-## 1. 通常更新（通常デプロイ）
-
-### 1-1. ローカルから同期
+## 監視と障害時
 
 ```bash
-cd /Users/tamakuwa/seika
-./ops/oracle-always-free/sync_to_vm.sh ubuntu@<PUBLIC_IP>
+bash ops/oracle-always-free/acceptance_tests.sh
+systemctl --user show seika.service -p ActiveState,SubState,Result,NRestarts
+set -o pipefail
+journalctl --user -u seika.service -o cat --no-pager -n 500 | python3 ops/oracle-always-free/log_summary.py
 ```
 
-### 1-2. VM で依存更新（必要時）
+- 受入確認は読み取りのみ。MainPIDと単一プロセス、作業ディレクトリ、任意GUIの設定を確認する。旧クラッシュ試験・直接再起動フラグはエラーで止める。外部接続・通知・勤怠の成功を判定するコマンドではない。
+- 件数出力は既知書式の重大度別だけ。該当ログがない場合は状態不明。本文・例外・外部ツールの出力・環境変数・認証情報を共有しない。journalを読めない場合はユーザーの管理画面・PIDと運用者の `/seika status`、`/seika doctor`（許可された場合のみ）で照合。ログに秘密値が残った疑いがあれば公開しないまま所有者に失効・再発行を相談する。
+- 停止・再起動の反復時は、unitのパス、`.env` の所有者と権限、CLI・ブラウザ依存、空き容量、旧プロセスを先に確認する。未処理ジョブ・通知履歴・勤怠結果を見ずに状態消去や再送をしない。既に停止したサービスの復旧起動も承認を得る。
+- ブラウザが必要な機能はOSライブラリとログインが別条件。Xの再ログインは所有者が許可し、同じプロファイルの利用がない時に限り `bash ops/oracle-always-free/prepare_x_login.sh`。外部サイトの拒否・追加認証は回避せず、対象機能を保留する。
+
+## 退避・更新・切り戻し
+
+1. 退避先は非公開・暗号化済みのストレージを使う。更新前と定期的に以下を手元から実行。`REMOTE_DIR` は稼働先の絶対パス。接続名もパスも固定しない。
 
 ```bash
-cd /home/ubuntu/seika
-./ops/oracle-always-free/bootstrap_vm.sh
+bash ops/oracle-always-free/backup_runtime_state.sh seika-vm "$REMOTE_DIR"
 ```
 
-### 1-3. VM でユニットテスト実行（推奨）
+2. 既定で `~/.local/state/seika/backups/snapshot.*` に `.env` と `data/` の通常ファイルを個別退避する（ブラウザのCrashpadとシンボリックリンクは除外）。外部指定した保存先、ホームの認証ストア、unit、コード、仮想環境は含まない。`TRANSFER_OK` は転送完了のみ。稼働中は複数ファイル・SQLiteとWALが不整合になり得る。移行用には承認済み保守時間中、書き込み停止を確認して再採取し、復元先でDB整合性、最終通知ID、未処理ジョブ、勤怠・交換の実施済み履歴を確認する。
+3. [準備手順](README.md)で別の空ディレクトリに最新版を用意する。状態も移すときは**同期前**に非公開の退避一式を信頼済みSSHで移し、VM側で `bash ops/oracle-always-free/restore_runtime_state.sh "$SNAPSHOT" "$NEW_APP_DIR"` を実行する。ツールは既存ディレクトリへの復元と未完了・リンク混入のスナップショットを拒否する。その後この新ディレクトリへコードを同期する。絶対パス・プロファイル・通知状態・機能フラグを照合し、必要な旧パスは運用者が修正する。既存の `.env` や状態を消さない。
+4. 準備と検証が終わるまで旧環境を残す。切り替えは旧サービスの停止・自動起動解除が別途承認され、旧稼働の終了を確認したときだけ。既存システムサービスは所有者が扱う。新ディレクトリのunitを登録して初回起動、読み取り確認を行う。データ形式変更はない。`/seika restart` は稼働中のプロセスの再起動用で、別環境への移行ではない。
+5. 不具合時は新環境の拡大を止め、`origin/master` 上の問題変更をレビュー付きのrevertで戻す。緊急時は承認を得た直前の稼働ディレクトリと退避unitを使う。新環境の書き込み停止と最新状態の退避・互換性を確認してから一方だけを起動。古い履歴の無条件復元は重複送信や二重申請の原因になる。VM回収時も同じ手順で復旧し、旧環境が戻っても二重稼働しないことを確認する。
 
-```bash
-cd /home/ubuntu/seika
-./ops/oracle-always-free/run_unit_tests.sh
-```
+## 任意の画面デバッグ
 
-### 1-4. `codex` ログイン状態の確認（`/seika codex` 用）
+通常は不要。既にXvfb・Openbox・x11vnc・xauth・mcookie・ssとユーザーunitの隔離機能が利用可能な環境でのみ `bash ops/oracle-always-free/install_playwright_gui_debug.sh`。認証情報は端末から非公開入力。既存セッションとは競合させない。利用できなければローカルのGUIで確認し、認証や隔離を緩めない。
 
-```bash
-codex login status
-```
-
-- `Not logged in` の場合は以下を実行:
-
-```bash
-codex login
-```
-
-### 1-5. 安全な再起動予約
-
-Discord の運用者アカウントから `/seika restart` を実行してください。
-
-反映確認:
-
-```bash
-sudo systemctl status seika --no-pager
-```
-
-### 1-6. ログ確認
-
-```bash
-journalctl -u seika -n 200 --no-pager
-journalctl -u seika -n 200 --no-pager | grep -E 'ERROR|WARNING'
-journalctl -u seika -n 300 --no-pager | grep -E '\[(join|starter|x_feed|command)\]'
-```
-
-- ログは `[time][seika] LEVEL: ...` 形式で出力されます。
-- 機能別調査時は `join/starter/x_feed/command` のタグで絞り込みます。
-
-### 1-7. 状態バックアップ（推奨: 週1）
-
-```bash
-cd /Users/tamakuwa/seika
-./ops/oracle-always-free/backup_runtime_state.sh ubuntu@<PUBLIC_IP>
-```
-
----
-
-## 2. 障害復旧（VM は生きているが bot 停止）
-
-### 2-1. 稼働確認
-
-```bash
-sudo systemctl is-active seika
-sudo systemctl status seika --no-pager
-```
-
-### 2-2. まず安全な再起動を予約
-
-Discord の運用者アカウントから `/seika restart` を実行し、反映後に状態を確認します。
-
-```bash
-sudo systemctl status seika --no-pager
-```
-
-### 2-3. ユニットテストで依存崩れを確認
-
-```bash
-cd /home/ubuntu/seika
-./ops/oracle-always-free/run_unit_tests.sh
-```
-
-### 2-4. `x_feed` ログイン切れを確認
-
-`journalctl` に `X のログインセッションがありません` が出る場合:
-
-```bash
-cd /home/ubuntu/seika
-./ops/oracle-always-free/prepare_x_login.sh
-```
-
-その後、Discord の運用者アカウントから `/seika restart` を実行します。
-
-### 2-5. 受け入れ確認
-
-```bash
-cd /home/ubuntu/seika
-./ops/oracle-always-free/acceptance_tests.sh
-```
-
----
-
-## 3. 回収時再作成（VM 再起動不可 / 実質再構築）
-
-### 3-1. 新規 VM を作成
-
-- 同リージョンで新規 VM を作成
-- shape はまず `VM.Standard.A1.Flex (1 OCPU/2GB)` を試す
-- 容量不足時は AD を変えて再試行
-- 24 時間以上確保できない場合のみ `E2.1.Micro` を暫定利用
-
-### 3-2. 初期デプロイ
-
-```bash
-cd /Users/tamakuwa/seika
-./ops/oracle-always-free/sync_to_vm.sh ubuntu@<NEW_PUBLIC_IP>
-```
-
-```bash
-ssh ubuntu@<NEW_PUBLIC_IP>
-cd /home/ubuntu/seika
-./ops/oracle-always-free/bootstrap_vm.sh
-```
-
-### 3-3. ユニットテスト実行
-
-```bash
-cd /home/ubuntu/seika
-./ops/oracle-always-free/run_unit_tests.sh
-```
-
-### 3-4. `.env` 復元と確認
-
-- 事前保管した `.env` と `data/` を復元
-- 以下の絶対パスを再確認:
-  - `JOIN_USAGE_FILE=/home/ubuntu/seika/data/reply_usage.json`
-  - `X_STATE_PATH=/home/ubuntu/seika/data/x_feed_state.json`
-  - `X_USER_DATA_DIR=/home/ubuntu/seika/data/playwright/x-feed-user-data`
-  - `X_FEED_LOCK_PATH=/home/ubuntu/seika/data/.x_feed.lock`
-
-復元例:
-
-```bash
-rsync -avz ./backups/oracle-vm/.env ubuntu@<NEW_PUBLIC_IP>:/home/ubuntu/seika/.env
-rsync -avz ./backups/oracle-vm/data/ ubuntu@<NEW_PUBLIC_IP>:/home/ubuntu/seika/data/
-```
-
-### 3-5. `x_feed` セッション再準備
-
-```bash
-cd /home/ubuntu/seika
-./ops/oracle-always-free/prepare_x_login.sh
-```
-
-### 3-6. systemd を復元
-
-```bash
-cd /home/ubuntu/seika
-./ops/oracle-always-free/install_systemd.sh
-./ops/oracle-always-free/acceptance_tests.sh
-```
-
-hardening 確認:
-
-```bash
-sudo systemd-analyze security seika
-```
-
-active/standby の互換運用が必要な場合のみ:
-
-```bash
-cd /home/ubuntu/seika
-./ops/oracle-always-free/legacy/install_systemd_active_standby.sh
-```
-
-- 今後の標準運用は `seika.service` 単体です。
-
----
-
-## 4. x_feed 再ログイン手順
-
-### 4-1. ログイン実行
-
-```bash
-cd /home/ubuntu/seika
-./ops/oracle-always-free/prepare_x_login.sh
-```
-
-### 4-2. 注意点
-
-- コマンドはブラウザ操作前提です（GUI セッションが必要）
-- ログイン完了後に Enter を押してセッションを保存
-- 完了後に Discord の運用者アカウントから `/seika restart` を実行して反映
-
----
-
-## 5. Playwright 前面表示デバッグ（kintai等）
-
-デプロイ先VMは通常GUIが無いため、`Xvfb + VNC` で仮想ディスプレイを用意してPlaywrightの画面を確認します。
-
-### 5-1. VMでGUIデバッグ基盤をインストール
-
-```bash
-cd /home/ubuntu/seika
-./ops/oracle-always-free/install_playwright_gui_debug.sh
-```
-
-初回はVNCパスワードの入力を求められます。パスワードはコマンドラインへ渡さず、
-実行ユーザーだけが読める `~/.vnc/seika-debug.passwd`（mode `600`）へ保存されます。
-インストール直後のサービスは停止・無効のままです。
-
-パスワードをローテーションする場合:
-
-```bash
-SEIKA_VNC_ROTATE_PASSWORD=1 ./ops/oracle-always-free/install_playwright_gui_debug.sh
-```
-
-デバッグ直前に、短時間セッションを明示的に開始します。
-
-```bash
-sudo systemctl start seika-vnc.service seika-openbox.service
-```
-
-Xauthority cookieは開始ごとに `/run/seika-gui-debug/Xauthority` へ生成され、Xvfbは
-そのcookieを持つ同一ユーザーのプロセスだけを許可します。VNCはlocalhost限定・パスワード必須・
-1接続で終了し、全unitは既定で30分後に停止します。最大時間を変更する場合も、インストール時に
-`SEIKA_GUI_DEBUG_MAX_RUNTIME_SECONDS=900` のように60〜7200秒の範囲で指定してください。
-
-### 5-2. ローカルからVNCへ接続（SSHトンネル）
-
-ローカルから次を実行します（鍵やホストは環境に合わせてください）。
-
-```bash
-ssh -L 5900:localhost:5900 ubuntu@<PUBLIC_IP>
-```
-
-接続後、macOSなら次で表示できます。
-
-```bash
-open vnc://localhost:5900
-```
-
-VNCクライアントでは、インストール時に設定したパスワードを入力してください。
-
-### 5-3. seika側をheadfulで起動
-
-`.env` に以下を追加し、Discord の運用者アカウントから `/seika restart` を実行してください。
-
-- `DISPLAY=:99`
-- `KINTAI_HEADLESS=false`
-- `KINTAI_SLOW_MO_MS=250`（任意）
-- `KINTAI_DEBUG_HOLD_SECONDS=600`（任意: 実行後しばらく画面を保持）
-
-※ `KINTAI_*` の代わりに `SEIKA_KINTAI_*` を使っている環境でも動くように互換対応しています。
-
-デバッグ終了後は `.env` の一時設定を戻し、残り時間を待たずに次でGUIセッションを停止します。
-
-```bash
-sudo systemctl stop seika-vnc.service seika-openbox.service seika-xvfb.service
-```
-
----
-
-## 受け入れ基準（実運用）
-
-1. `./ops/oracle-always-free/run_unit_tests.sh` が成功する
-2. `/seika restart` 実行後に `active (running)` を維持
-3. `RUN_CRASH_TEST=1 ./ops/oracle-always-free/acceptance_tests.sh` で自動復旧
-4. VM 再起動後 5 分以内に Discord でオンライン化
-5. `x_feed` の新規投稿通知が 1 件以上通る
-6. 多重起動せず `X_FEED_LOCK_PATH` が 1 つだけ生成される
-7. Budget Alert メールを受信できる
-8. 月次で Always Free 対象外リソースが無いことを確認
-
----
-
-## Oracle 側の必須設定（課金ガード）
-
-### Budget Alert
-
-- `ACTUAL 80%`
-- `ACTUAL 100%`
-- `FORECAST 80%`
-
-### Quota Policy
-
-`quota-policy.txt` をそのまま適用する。
+許可されたセッションだけ `systemctl --user start seika-vnc.service seika-openbox.service`、SSHポート転送経由でlocalhostに接続。画面を使うプロセスには `DISPLAY=:99` と `XAUTHORITY="$XDG_RUNTIME_DIR/seika-gui-debug/Xauthority"` を設定する。VNCは認証必須・ローカル限定・一回接続で、既定1800秒、最大7200秒。終了後は `systemctl --user stop seika-vnc.service seika-openbox.service seika-xvfb.service`。外部公開・常時稼働はしない。

@@ -54,9 +54,9 @@ class OracleBootstrapSecurityTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("dry-run:", result.stdout)
-        self.assertIn("6F71F525282841EEDAF851B42F59B5F99B1BE0B4", result.stdout)
+        self.assertIn("No installation", result.stdout)
         self.assertIn(
-            "d68048a1e10ecdfcd56a93bf68ac04caf882735d01c997f66d68c5f09d8a338c",
+            "6154760d80cca286dd0b0cde01edbc71333bf29ad442ab586404df9f8cfdee06",
             result.stdout,
         )
 
@@ -65,45 +65,15 @@ class OracleBootstrapSecurityTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("SEIKA_BOOTSTRAP_DRY_RUN=1", acceptance_script)
 
-    def test_bootstrap_uses_pinned_key_and_version_controlled_repository(self) -> None:
+    def test_bootstrap_keeps_system_packages_out_of_scope(self) -> None:
         script = self.bootstrap_path.read_text(encoding="utf-8")
-        source_path = (
-            self.repo_root
-            / "ops"
-            / "oracle-always-free"
-            / "nodesource-node22.sources"
-        )
-        preferences_path = source_path.with_name("nodesource-nodejs.pref")
-
-        self.assertNotIn("setup_22.x", script)
         self.assertNotRegex(script, r"curl[^\n]*\|[^\n]*(?:bash|sh)")
         self.assertIn("sys.version_info < (3, 10)", script)
-        self.assertIn(
-            'NODESOURCE_KEY_FINGERPRINT="6F71F525282841EEDAF851B42F59B5F99B1BE0B4"',
-            script,
-        )
-        self.assertIn(
-            'NODESOURCE_KEY_SHA256="b42e0321dabdc24e892115da705cf061167eac12a317f23d329862d0aa0a271d"',
-            script,
-        )
-        self.assertEqual(
-            source_path.read_text(encoding="utf-8"),
-            (
-                "Types: deb\n"
-                "URIs: https://deb.nodesource.com/node_22.x\n"
-                "Suites: nodistro\n"
-                "Components: main\n"
-                "Signed-By: /usr/share/keyrings/nodesource.gpg\n"
-            ),
-        )
-        self.assertEqual(
-            preferences_path.read_text(encoding="utf-8"),
-            (
-                "Package: nodejs\n"
-                "Pin: origin deb.nodesource.com\n"
-                "Pin-Priority: 600\n"
-            ),
-        )
+        for forbidden in ("sudo", "apt-get", "nodesource", "--with-deps", "/opt/", "/etc/"):
+            self.assertNotIn(forbidden, script)
+        self.assertIn("EUID != 0", script)
+        self.assertIn("--require-hashes", script)
+        self.assertIn("--prefix", script)
 
     def test_codex_cli_uses_reviewed_integrity_locked_graph(self) -> None:
         package_path = self.codex_lock_dir / "package.json"
@@ -113,11 +83,11 @@ class OracleBootstrapSecurityTests(unittest.TestCase):
         lock = json.loads(lock_bytes)
         script = self.bootstrap_path.read_text(encoding="utf-8")
 
-        self.assertEqual(package["dependencies"], {"@openai/codex": "0.98.0"})
+        self.assertEqual(package["dependencies"], {"@openai/codex": "0.138.0"})
         self.assertEqual(lock["lockfileVersion"], 3)
         self.assertEqual(
             lock["packages"]["node_modules/@openai/codex"]["version"],
-            "0.98.0",
+            "0.138.0",
         )
         for path, entry in lock["packages"].items():
             if path and str(entry.get("resolved", "")).startswith(
@@ -125,13 +95,18 @@ class OracleBootstrapSecurityTests(unittest.TestCase):
             ):
                 self.assertRegex(entry.get("integrity", ""), r"^sha512-")
 
+        # The permission profile used by public conversation requires >=0.138.0.
+        for arch in ("x64", "arm64"):
+            entry = lock["packages"][f"node_modules/@openai/codex-linux-{arch}"]
+            self.assertEqual(entry["version"], f"0.138.0-linux-{arch}")
+            self.assertRegex(entry["integrity"], r"^sha512-")
         digest = hashlib.sha256(lock_bytes).hexdigest()
         configured_digest = re.search(
             r'^CODEX_LOCK_SHA256="([0-9a-f]{64})"$', script, re.MULTILINE
         )
         self.assertIsNotNone(configured_digest)
         self.assertEqual(configured_digest.group(1), digest)
-        self.assertIn("sudo npm ci", script)
+        self.assertIn("npm ci", script)
         self.assertIn("--ignore-scripts", script)
         self.assertIn("--omit=dev", script)
         self.assertNotIn("npm install -g", script)

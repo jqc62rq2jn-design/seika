@@ -9,7 +9,7 @@ fi
 XAUTHORITY_FILE="$1"
 DISPLAY_ID="$2"
 
-if [[ "${XAUTHORITY_FILE}" != "/run/seika-gui-debug/Xauthority" ]]; then
+if [[ "${XAUTHORITY_FILE}" != "${XDG_RUNTIME_DIR:?}/seika-gui-debug/Xauthority" ]]; then
   echo "Unexpected Xauthority path." >&2
   exit 1
 fi

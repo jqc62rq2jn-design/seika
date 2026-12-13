@@ -1,23 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 usage() {
   cat <<'EOF'
 Usage:
-  ./ops/oracle-always-free/sync_to_vm.sh <user@host> [remote_dir]
-
-Example:
-  ./ops/oracle-always-free/sync_to_vm.sh ubuntu@203.0.113.10 /home/ubuntu/seika
+  ./ops/oracle-always-free/sync_to_vm.sh <ssh-alias> <absolute-remote-dir>
 EOF
 }
 
-if [[ $# -lt 1 || $# -gt 2 ]]; then
+if [[ $# -ne 2 ]]; then
   usage >&2
   exit 1
 fi
 
 REMOTE_HOST="$1"
-REMOTE_DIR="${2:-/home/ubuntu/seika}"
+REMOTE_DIR="$2"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 STAGING_ROOT=""
@@ -29,18 +27,18 @@ cleanup_staging() {
 }
 trap cleanup_staging EXIT
 
-if [[ "${REMOTE_HOST}" == -* ]]; then
-  echo "remote host must not begin with '-'." >&2
+if [[ ! "$REMOTE_HOST" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_@.-]*$ ]]; then
+  echo "Use a valid SSH alias." >&2
   exit 1
 fi
-if [[ "${REMOTE_DIR}" != /* ]]; then
+if [[ ! "$REMOTE_DIR" =~ ^/[a-zA-Z0-9_./-]+$ || "/$REMOTE_DIR/" == */../* || "$REMOTE_DIR" =~ ^/+$ ]]; then
   echo "remote directory must be an absolute path." >&2
   exit 1
 fi
 
 # Deployments are built only from the reviewed origin/master commit. The live
 # worktree is used for Git metadata checks, never as rsync input.
-git -C "${REPO_ROOT}" fetch --quiet --no-tags origin master
+git -C "${REPO_ROOT}" fetch --quiet --no-tags origin master 2>/dev/null || { echo "origin/master fetch failed." >&2; exit 1; }
 current_branch="$(git -C "${REPO_ROOT}" symbolic-ref --quiet --short HEAD || true)"
 if [[ "${current_branch}" != "master" ]]; then
   echo "sync requires the local master branch; current=${current_branch:-detached}." >&2
@@ -81,14 +79,17 @@ else
   exit 1
 fi
 
-rsync -avz \
+rsync -az \
   --from0 \
   --files-from="${manifest_path}" \
   --relative \
   -- \
-  "${staging_dir}/" "${REMOTE_HOST}:${REMOTE_DIR}/"
+  "${staging_dir}/" "${REMOTE_HOST}:${REMOTE_DIR}/" >/dev/null 2>&1 || {
+  echo "Sync failed: check SSH alias, host trust, rsync and remote directory ownership." >&2
+  exit 1
+}
 
-echo "Sync completed: ${REMOTE_HOST}:${REMOTE_DIR}"
+echo "Archive transferred. Service state unchanged."
 echo "Revision: ${deploy_revision}"
 echo "Archive SHA-256: ${archive_sha256}"
 echo "Next on VM: ./ops/oracle-always-free/bootstrap_vm.sh"

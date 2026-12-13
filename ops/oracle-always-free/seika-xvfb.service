@@ -6,12 +6,11 @@ StopWhenUnneeded=yes
 
 [Service]
 Type=simple
-User=__USER__
 Environment=HOME=__HOME__
 Environment=XAUTHORITY=__XAUTHORITY__
 RuntimeDirectory=seika-gui-debug
 RuntimeDirectoryMode=0700
-ExecStartPre=/usr/local/libexec/seika-create-xauthority __XAUTHORITY__ __DISPLAY__
+ExecStartPre=/usr/bin/bash __APP_DIR__/ops/oracle-always-free/create_xauthority.sh __XAUTHORITY__ __DISPLAY__
 ExecStart=/usr/bin/Xvfb __DISPLAY__ -screen 0 1280x720x24 -nolisten tcp -auth __XAUTHORITY__
 Restart=no
 RuntimeMaxSec=__MAX_RUNTIME_SECONDS__
