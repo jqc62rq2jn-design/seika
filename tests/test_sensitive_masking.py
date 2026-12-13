@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import io
+import ipaddress
+import logging
+import os
 import unittest
+from unittest.mock import patch
 
 from sensitive_masking import (
+    MaskedLogFormatter,
     EMAIL_MASK_TOKEN,
     IP_MASK_TOKEN,
     MASK_TOKEN,
@@ -132,3 +138,24 @@ class SensitiveMaskingTests(unittest.TestCase):
         )
 
         self.assertEqual(masked, f"the raw value is {SECRET_MASK_TOKEN}")
+
+    def test_redact_formatted_record_and_traceback_including_ipv6(self) -> None:
+        sink = io.StringIO()
+        logger = logging.Logger("private-record")
+        handler = logging.StreamHandler(sink)
+        handler.setFormatter(MaskedLogFormatter("%(levelname)s: %(message)s"))
+        logger.addHandler(handler)
+        address = str(ipaddress.IPv6Address(2**123 + 17))
+        credential = "test-" + "7" * 18 + "-sentinel"
+        with patch.dict(os.environ, {"SEIKA_MUSICLINK_API_KEY": credential}):
+            try:
+                raise ValueError(f"unavailable [{address}] {credential}")
+            except ValueError:
+                logger.exception("attempt at 12:34:56 failed for %s", address)
+        log = sink.getvalue()
+        self.assertIn("ERROR: attempt at 12:34:56 failed", log)
+        self.assertIn("ValueError", log)
+        self.assertIn(SECRET_MASK_TOKEN, log)
+        self.assertNotIn("-sentinel", log)
+        self.assertEqual(log.count(IP_MASK_TOKEN), 2)
+        self.assertNotIn(address, log)

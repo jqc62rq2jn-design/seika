@@ -53,7 +53,7 @@ from seika_env import first_env
 from seika_optional_service_startup import start_optional_service
 from seika_status import RuntimeGitState
 from seika_state import create_runtime_state
-from sensitive_masking import mask_sensitive_ids, mask_sensitive_output
+from sensitive_masking import MaskedLogFormatter, mask_sensitive_ids, mask_sensitive_output
 from talk_memory import TalkMemoryStore
 from usage_tracker import UsageTracker
 from seika_codex_handlers import SeikaCodexHandlerDeps, SeikaCodexHandlers
@@ -70,11 +70,11 @@ from pixiv_feed_service import PixivFeedService
 from youtube_feed_service import YouTubeFeedService
 from year_progress_service import YearProgressService
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="[%(asctime)s][seika] %(levelname)s: %(message)s",
-    datefmt="%H:%M:%S",
-)
+_log_handler = logging.StreamHandler()
+_log_handler.setFormatter(MaskedLogFormatter(
+    "[%(asctime)s][seika] %(levelname)s: %(message)s", datefmt="%H:%M:%S"
+))
+logging.basicConfig(level=logging.INFO, handlers=[_log_handler])
 logger = logging.getLogger(__name__)
 repo_root = Path(__file__).resolve().parent
 

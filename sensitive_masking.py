@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ipaddress
+import logging
 import os
 import re
 from collections.abc import Mapping
@@ -76,6 +78,22 @@ _IPV4_PATTERN = re.compile(
 )
 
 
+_IPV6_CANDIDATE = re.compile(
+    r"(?<![\w:])(?=[\da-f:.]{0,39}:)[\da-f:.]{2,46}(?![\w:])", re.IGNORECASE
+)
+
+
+def _mask_ipv6(match: re.Match[str]) -> str:
+    candidate = match[0].rstrip(".")
+    if candidate.count(":") < 2:
+        return match[0]
+    try:
+        ipaddress.IPv6Address(candidate)
+    except ValueError:
+        return match[0]
+    return IP_MASK_TOKEN + match[0][len(candidate):]
+
+
 def _mask_quoted_key_value_secret(match: re.Match[str]) -> str:
     quote = match.group("quote")
     return f"{match.group('prefix')}{quote}{SECRET_MASK_TOKEN}{quote}"
@@ -95,6 +113,7 @@ def mask_sensitive_ids(text: str) -> str:
         masked = token_pattern.sub(SECRET_MASK_TOKEN, masked)
 
     masked = _EMAIL_PATTERN.sub(EMAIL_MASK_TOKEN, masked)
+    masked = _IPV6_CANDIDATE.sub(_mask_ipv6, masked)
     masked = _IPV4_PATTERN.sub(IP_MASK_TOKEN, masked)
 
     masked = _KEYED_ID_PATTERN.sub(rf"\1{MASK_TOKEN}", masked)
@@ -110,7 +129,8 @@ def mask_sensitive_output(
     environ: Mapping[str, str] | None = None,
 ) -> str:
     """Mask structured secrets plus exact secret values known to the runtime."""
-    masked = mask_sensitive_ids(text)
+    # Match the complete secret before generic ID/IP replacements can split it.
+    masked = text
     source = os.environ if environ is None else environ
     secret_values = {
         str(value).strip()
@@ -120,4 +140,11 @@ def mask_sensitive_output(
     }
     for secret_value in sorted(secret_values, key=len, reverse=True):
         masked = masked.replace(secret_value, SECRET_MASK_TOKEN)
-    return masked
+    return mask_sensitive_ids(masked)
+
+
+class MaskedLogFormatter(logging.Formatter):
+    """Redact after %-substitution and exception/stack rendering, before the stream."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return mask_sensitive_output(super().format(record))
