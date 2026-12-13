@@ -507,12 +507,16 @@ class PixivFeedMonitor:
             await self._check_user(user_id)
 
     async def _check_user(self, user_id: str) -> None:
+        works = await self._fetch_with_retry(user_id)
+        await self._process_batch(user_id, works)
+        # Another user's checkpoint may persist our state while we are sending.
+        if works:
+            self.state_store.set_latest_seen(user_id, works[0].illust_id)
+
+    async def _process_batch(self, user_id: str, works: list[PixivWork]) -> None:
         startup_sync_pending = user_id not in self.startup_synced_users
         was_bootstrapped = self.state_store.is_bootstrapped(user_id)
         previous_latest_seen_id = self.state_store.latest_seen_id(user_id)
-        works = await self._fetch_with_retry(user_id)
-        if works:
-            self.state_store.set_latest_seen(user_id, works[0].illust_id)
 
         if not self.state_store.is_bootstrapped(user_id):
             if self.config.bootstrap_silent:
