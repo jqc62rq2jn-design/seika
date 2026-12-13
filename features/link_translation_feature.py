@@ -22,9 +22,9 @@ class LinkTranslationFeature:
 
         try:
             result = await translate_message_text(content)
-        except Exception:
-            self.logger.exception("[link_translation] translate failed channel=%s", channel_id)
-            return False
+        except Exception as exc:
+            self.logger.warning("[link_translation] translate failed class=%s", type(exc).__name__)
+            return True
 
         if result.status == "no_supported_link":
             return False
@@ -32,8 +32,8 @@ class LinkTranslationFeature:
         if result.status == "converted":
             try:
                 sent = await send_translation_message(message.channel, result)
-            except Exception:
-                self.logger.exception("[link_translation] send failed channel=%s", channel_id)
+            except Exception as exc:
+                self.logger.warning("[link_translation] send failed class=%s", type(exc).__name__)
                 return True
 
             if sent:
@@ -41,16 +41,14 @@ class LinkTranslationFeature:
                 self.state.last_bot_activity_at[channel_id] = now_sent
                 self.state.starter_last_activity_at[channel_id] = now_sent
                 self.logger.info(
-                    "[link_translation] sent channel=%s spotify_url=%s",
-                    channel_id,
-                    result.spotify_url,
+                    "[link_translation] sent provider=%s",
+                    result.provider,
                 )
             return True
 
         self.logger.info(
-            "[link_translation] skipped channel=%s status=%s detail=%s",
-            channel_id,
+            "[link_translation] skipped provider=%s status=%s",
+            result.provider,
             result.status,
-            result.error_detail or "-",
         )
         return True

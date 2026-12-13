@@ -344,6 +344,9 @@ public conversation は別の信頼境界です。public conversation 側は自�
 - `SEIKA_YEAR_PROGRESS_STATE_PATH` (default: `data/year_progress_state.json`)
   - milestone通知には year / percent / channel から決めた Discord nonce を付与します。
   - stateはatomic replaceし、保存失敗時はdirty stateを保持して次回checkで再保存します。
+- `SEIKA_MUSICLINK_API_KEY`（任意）: サーバーの非公開 `.env` にだけ設定すると、既存のリンク変換が有効なチャンネルで [MusicLink API](https://musiclink.one/docs) へ切り替わります。未設定なら従来の song.link 経路を保ちます（外部の提供継続・成功は保証しません）。
+  - 単一の Apple Music 曲・アルバムの曲指定（`?i=`）、Spotify track が対象。曲IDから組み直したURLのみを送信し、変換元ID・種別・宛先を照合。成功時は正規URLと出典を1投稿にまとめます。複数リンク、未一致、上限、異常応答では投稿せず別業者にも再送しません。HTTPタイムアウトは30秒以上。
+  - [利用条件](https://musiclink.one/terms-of-service)を確認してから有効にしてください。Freeは個人・非商用、月300リクエスト、出典表示必須（2026年12月確認）。機能追加だけでは契約・課金・キー設定は発生しません。無効化は変数を空にして次回の承認済み起動時に反映。
 - `APPLE_MUSIC_PRESENCE_ENABLED` (`true`/`false`, default: `false`)
   - macOS の `Music.app` ライブラリからランダム曲を選び、曲長ぶん listening presence を表示します。
   - `/usr/bin/osascript` で metadata だけを読みます。実音声の再生制御はしません。
