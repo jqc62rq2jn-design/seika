@@ -748,13 +748,17 @@ class YouTubeFeedMonitor:
 
     async def _check_channel(self, source: str) -> None:
         channel_id = await self._resolve_channel_id_with_retry(source)
+        videos = await self._fetch_with_retry(source, channel_id)
+        await self._process_batch(source, channel_id, videos)
+        # Another channel's checkpoint may persist our state while we are sending.
+        if videos:
+            self.state_store.set_latest_seen(channel_id, videos[0].video_id)
+
+    async def _process_batch(self, source: str, channel_id: str, videos: list[YouTubeVideo]) -> None:
         stream_source = is_stream_target_source(source)
         startup_sync_pending = channel_id not in self.startup_synced_channels
         was_bootstrapped = self.state_store.is_bootstrapped(channel_id)
         previous_latest_seen_id = self.state_store.latest_seen_id(channel_id)
-        videos = await self._fetch_with_retry(source, channel_id)
-        if videos:
-            self.state_store.set_latest_seen(channel_id, videos[0].video_id)
 
         if not self.state_store.is_bootstrapped(channel_id):
             if self.config.bootstrap_silent:

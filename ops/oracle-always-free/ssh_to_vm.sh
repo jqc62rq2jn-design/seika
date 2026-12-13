@@ -8,8 +8,8 @@ Usage:
   SEIKA_VM_HOST=<host> SEIKA_SSH_KEY_PATH=<key_path> ./ops/oracle-always-free/ssh_to_vm.sh [--check]
 
 Examples:
-  ./ops/oracle-always-free/ssh_to_vm.sh ubuntu@<PUBLIC_IP> ~/.ssh/seika-vm.key
-  ./ops/oracle-always-free/ssh_to_vm.sh ubuntu@<PUBLIC_IP> ~/.ssh/seika-vm.key --check
+  ./ops/oracle-always-free/ssh_to_vm.sh ubuntu@seika-vm ~/.ssh/seika-vm.key
+  ./ops/oracle-always-free/ssh_to_vm.sh ubuntu@seika-vm ~/.ssh/seika-vm.key --check
 
 Environment variables:
   SEIKA_VM_USER      default: ubuntu
@@ -41,7 +41,7 @@ for arg in "$@"; do
       elif [[ -z "${KEY_ARG}" ]]; then
         KEY_ARG="$arg"
       else
-        echo "Too many arguments: $arg" >&2
+        echo "Too many arguments." >&2
         usage >&2
         exit 1
       fi
@@ -61,7 +61,7 @@ elif [[ "${TARGET_ARG}" == *"@"* ]]; then
 else
   TARGET="${DEFAULT_USER}@${TARGET_ARG}"
 fi
-if [[ "${TARGET_ARG}" == -* ]]; then
+if [[ "${TARGET_ARG}" == -* || ! "$TARGET" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_@.-]*$ ]]; then
   echo "SSH target must not start with '-'." >&2
   exit 1
 fi
@@ -72,25 +72,26 @@ if [[ -z "${KEY_PATH}" ]]; then
   usage >&2
   exit 1
 fi
-if [[ "${KEY_PATH}" == "~/"* ]]; then
+if [[ "${KEY_PATH}" == \~/* ]]; then
   KEY_PATH="${HOME}/${KEY_PATH:2}"
 fi
 
 if [[ ! -f "${KEY_PATH}" ]]; then
-  echo "SSH key not found: ${KEY_PATH}" >&2
+  echo "SSH key not found." >&2
   exit 1
 fi
 
-chmod 600 "${KEY_PATH}" 2>/dev/null || true
+[[ ! -L "$KEY_PATH" && -O "$KEY_PATH" ]] || { echo "Expected your own regular key file." >&2; exit 1; }
+chmod 600 "${KEY_PATH}" 2>/dev/null
 
 SSH_OPTS=(
   -i "${KEY_PATH}"
   -o IdentitiesOnly=yes
-  -o StrictHostKeyChecking=accept-new
+  -o StrictHostKeyChecking=yes
 )
 
 if [[ "${CHECK_ONLY}" == "true" ]]; then
-  ssh "${SSH_OPTS[@]}" -o BatchMode=yes -o ConnectTimeout=5 "${TARGET}" 'echo "connected: $(hostname)"'
+  ssh "${SSH_OPTS[@]}" -o BatchMode=yes -o ConnectTimeout=5 "${TARGET}" 'echo connected' 2>/dev/null || { echo "SSH check failed; verify host key, account and network." >&2; exit 1; }
   exit $?
 fi
 

@@ -1,36 +1,24 @@
 #!/usr/bin/env bash
+# Explicitly selected SSH alias and application directory; never log either.
 set -euo pipefail
-
-usage() {
-  cat <<'EOF'
-Usage:
-  ./ops/oracle-always-free/backup_runtime_state.sh <user@host> [remote_dir] [local_backup_dir]
-
-Example:
-  ./ops/oracle-always-free/backup_runtime_state.sh ubuntu@203.0.113.10 /home/ubuntu/seika ./backups/oracle-vm
-EOF
-}
-
-if [[ $# -lt 1 || $# -gt 3 ]]; then
-  usage >&2
+umask 077
+if [[ $# -lt 2 || $# -gt 3 || ! "$1" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_@.-]*$ ||
+      ! "$2" =~ ^/[a-zA-Z0-9_./-]+$ || "/$2/" == */../* || "$2" =~ ^/+$ ]]; then
+  echo "Usage: backup_runtime_state.sh <ssh-alias> <absolute-remote-dir> [private-local-dir]" >&2
   exit 1
 fi
-
-REMOTE_HOST="$1"
-REMOTE_DIR="${2:-/home/ubuntu/seika}"
-LOCAL_DIR="${3:-./backups/oracle-vm}"
-
-mkdir -p "${LOCAL_DIR}/data"
-
-rsync -avz "${REMOTE_HOST}:${REMOTE_DIR}/.env" "${LOCAL_DIR}/.env"
-
-if ssh "${REMOTE_HOST}" "test -d '${REMOTE_DIR}/data'"; then
-  rsync -avz \
-    --exclude "playwright/**/Crashpad/" \
-    "${REMOTE_HOST}:${REMOTE_DIR}/data/" "${LOCAL_DIR}/data/"
+base="${3:-$HOME/.local/state/seika/backups}"
+if [[ -L "$base" ]]; then echo "Refusing symlinked backup directory." >&2; exit 1; fi
+mkdir -p -- "$base"
+folder="$(mktemp -d "$base/snapshot.XXXXXXXX")"
+mkdir "$folder/data"
+# No link traversal and no partial-success claim on transport or permission errors.
+if ! rsync -tz -- "$1:$2/.env" "$folder/.env" >/dev/null 2>&1 ||
+   [[ ! -f "$folder/.env" || -L "$folder/.env" || ! -s "$folder/.env" ]] ||
+   ! rsync -rtz --exclude 'playwright/**/Crashpad/' -- "$1:$2/data/" "$folder/data/" >/dev/null 2>&1; then
+  echo "Backup incomplete: check SSH, rsync, private .env and data directory. Never restore an unmarked copy." >&2
+  exit 1
 fi
-
-echo "Backup completed: ${LOCAL_DIR}"
-echo "Restore hint:"
-echo "  rsync -avz ${LOCAL_DIR}/.env ${REMOTE_HOST}:${REMOTE_DIR}/.env"
-echo "  rsync -avz ${LOCAL_DIR}/data/ ${REMOTE_HOST}:${REMOTE_DIR}/data/"
+chmod 600 "$folder/.env"
+touch "$folder/TRANSFER_OK"
+echo "File transfer complete: $(basename "$folder") (no remote deletion). Check consistency before restore."

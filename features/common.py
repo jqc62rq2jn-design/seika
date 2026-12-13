@@ -5,6 +5,7 @@ import datetime as dt
 import random
 import re
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 import discord
@@ -352,6 +353,7 @@ async def send_chat_response(
     max_messages: int = 3,
     inter_message_delay_seconds: float = 0.0,
     typing_between_messages: bool = False,
+    can_send: Callable[[], bool] | None = None,
 ) -> DeliveredChatResponse:
     safe_text = sanitize_generated_chat_text(text, max_chars=max_chars)
     chunks = split_chat_response(safe_text, max_messages=max_messages)
@@ -368,22 +370,23 @@ async def send_chat_response(
         roll = (random_func or random.random)()
         should_reply = roll < clamp(reply_probability, 0.0, 1.0)
 
+    delivered = []
     for index, chunk in enumerate(chunks):
+        if can_send is not None and not can_send():
+            break
         kwargs: dict[str, object] = {}
         if index == 0 and should_reply and reply_target is not None:
             kwargs["reference"] = reply_target
             kwargs["mention_author"] = False
-        if index > 0 and inter_message_delay_seconds > 0:
-            if typing_between_messages:
-                async with maybe_typing(channel):
-                    await asyncio.sleep(inter_message_delay_seconds)
-                    await send_method(chunk, **kwargs)
-            else:
+        delay = index > 0 and inter_message_delay_seconds > 0
+        async with maybe_typing(channel) if delay and typing_between_messages else nullcontext():
+            if delay:
                 await asyncio.sleep(inter_message_delay_seconds)
-                await send_method(chunk, **kwargs)
-            continue
-        await send_method(chunk, **kwargs)
-    return DeliveredChatResponse(messages=chunks, replied=should_reply)
+            if can_send is not None and not can_send():
+                break
+            await send_method(chunk, **kwargs)
+            delivered.append(chunk)
+    return DeliveredChatResponse(messages=tuple(delivered), replied=bool(delivered) and should_reply)
 
 
 def is_low_signal(text: str) -> bool:

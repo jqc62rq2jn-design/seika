@@ -39,6 +39,8 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 ## Talk Behavior
 
 - `talk.join` は固定確率ではなく、mention bonus / 会話速度 / 質問らしさ / recent bot penalty / streak penalty / quiet humans penalty を使う score 判定です。
+  - 通常の雑談だけ、設定した直近の発言窓（0なら無効）で最大0.28を線形減衰、直近5分の参加後の連投で0.14/0.08、3人以上の活発な会話では0.12を減点します。質問・相談と明示の呼びかけは減点対象外。時間・回数で一律には遮断しません。
+  - 同じチャンネルに人の新着が来たら、古い自発的な雑談と口火は送らず、分割中なら残りを止めます。明示の呼びかけと相談は新着だけでは止めません。機能の一時停止は次に送る文から適用します（送信済み・送信処理中の文は取り消せません）。
 - `talk.join` / `talk.starter` ともに即時送信を避ける待機時間を持ち、送信前に再判定します。メンション時は短縮、会話が落ち着いている時は長めになります。
 - `talk.starter` の生成は `ConversationAgentPort` 経由で local `codex exec` を使い、feature+channel 単位の thread continuity を持たせます。
 - `talk.starter` は social-only の口火切り役で、QA / factual answer の責務は持たせません。観察・仮説・違和感・興味深い小ネタを軸にします。
@@ -50,7 +52,7 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
   - `talk.starter`: `open_question` / `small_observation` / `shared_context_ping` / `time_based_prompt`
 - `talk.starter` は `time_based` / `context_followup` / `ambient_smalltalk` / `quiet_checkin` の mode を選び、最近話題と無音時間で揺らします。
 - `talk.starter` は stale な文脈を無理に拾わず、時間帯・静けさ・最近の話題を見て mode を切り替えます。
-- `PERSONA_*` と `BOT_MAX_*` 系 env で口調一貫性と話しすぎ抑制を調整できます。
+- 口調は `PERSONA_*`、雑談への割り込みは `JOIN_SCORE_THRESHOLD` と `JOIN_RECENT_BOT_PENALTY_WINDOW_SECONDS` で調整します。
 - `/seika status` には bot behavior summary（`recent_bot_ratio` / `natural_reply_rate`）と `talk` backend / usage scope が出ます。
 
 
@@ -85,24 +87,19 @@ python3 seika.py
 
 ## Oracle Always Free 運用キット
 
-無料最優先（回収前提）で 24/7 運用するための手順とスクリプトを
-`ops/oracle-always-free/` に追加しています。
-
-- 実行順: `README.md`（同ディレクトリ）を参照
-- 統合Runbook: `ops/oracle-always-free/RUNBOOK.md`
-- `systemd` テンプレート: `ops/oracle-always-free/seika.service`
-- Oracle向け `.env` 雛形: `ops/oracle-always-free/.env.oracle.example`
+[導入手順](ops/oracle-always-free/README.md)と[運用・切り戻し](ops/oracle-always-free/RUNBOOK.md)を参照。
+新規導入はユーザー領域の仮想環境と固定CLI、一般ユーザーのunitを使います。ログアウト後の継続はホストの設定次第です。未承認の起動・再起動・本番テストは行いません。
 
 ### Oracle VMへSSHする（Mac）
 
-接続先と秘密鍵pathを明示して接続します。固定接続先や鍵の自動探索はありません。
+接続先と秘密鍵pathを明示して接続します。固定接続先や鍵の自動探索はありません。下記はホスト鍵を照合済みのSSH別名と、利用者の変数を使う例です。
 
 ```bash
-bash ./ops/oracle-always-free/ssh_to_vm.sh ubuntu@<PUBLIC_IP> ~/.ssh/seika-vm.key
+bash ./ops/oracle-always-free/ssh_to_vm.sh "$VM_USER@seika-vm" "$KEY_FILE"
 ```
 
 ```bash
-bash ./ssh_seika.command ubuntu@<PUBLIC_IP> ~/.ssh/seika-vm.key
+bash ./ssh_seika.command "$VM_USER@seika-vm" "$KEY_FILE"
 ```
 
 Finderから `ssh_seika.command` をダブルクリックした場合は、接続先と秘密鍵pathを対話入力します。
@@ -247,10 +244,10 @@ daemon はその設定を読みながらバックグラウンドで待機しま�
 - `JOIN_DELAY_MAX_SECONDS` (default: `45`)
 - `JOIN_DELAY_MENTION_MIN_SECONDS` (default: `2`)
 - `JOIN_DELAY_MENTION_MAX_SECONDS` (default: `12`)
-- `JOIN_RECENT_BOT_PENALTY_WINDOW_SECONDS` (default: `180`)
+- `JOIN_RECENT_BOT_PENALTY_WINDOW_SECONDS` (default: `0`、0で直近発話の減点と追加待機が無効。例: `180`)
 - `JOIN_LOG_DECISION_DETAILS` (`true`/`false`, default: `true`)
-- `BOT_MAX_MESSAGES_PER_HOUR_PER_CHANNEL` (default: `8`)
-- `BOT_MAX_RECENT_MESSAGE_RATIO` (default: `0.45`)
+- `BOT_MAX_MESSAGES_PER_HOUR_PER_CHANNEL` (default: `0`、互換用。回数による一律遮断はしない)
+- `BOT_MAX_RECENT_MESSAGE_RATIO` (default: `1.0`、互換用。比率による一律遮断はしない)
 - `PERSONA_POLITENESS` (default: `0.65`)
 - `PERSONA_EMOJI_RATE` (default: `0.15`)
 - `PERSONA_HUMOR_RATE` (default: `0.20`)
@@ -342,6 +339,9 @@ public conversation は別の信頼境界です。public conversation 側は自�
 - `SEIKA_YEAR_PROGRESS_STATE_PATH` (default: `data/year_progress_state.json`)
   - milestone通知には year / percent / channel から決めた Discord nonce を付与します。
   - stateはatomic replaceし、保存失敗時はdirty stateを保持して次回checkで再保存します。
+- `SEIKA_MUSICLINK_API_KEY`（任意）: サーバーの非公開 `.env` にだけ設定すると、既存のリンク変換が有効なチャンネルで [MusicLink API](https://musiclink.one/docs) へ切り替わります。未設定なら従来の song.link 経路を保ちます（外部の提供継続・成功は保証しません）。
+  - 単一の Apple Music 曲・アルバムの曲指定（`?i=`）、Spotify track が対象。曲IDから組み直したURLのみを送信し、変換元ID・種別・宛先を照合。成功時は正規URLと出典を1投稿にまとめます。複数リンク、未一致、上限、異常応答では投稿せず別業者にも再送しません。HTTPタイムアウトは30秒以上。
+  - [利用条件](https://musiclink.one/terms-of-service)を確認してから有効にしてください。Freeは個人・非商用、月300リクエスト、出典表示必須（2026年12月確認）。機能追加だけでは契約・課金・キー設定は発生しません。無効化は変数を空にして次回の承認済み起動時に反映。
 - `APPLE_MUSIC_PRESENCE_ENABLED` (`true`/`false`, default: `false`)
   - macOS の `Music.app` ライブラリからランダム曲を選び、曲長ぶん listening presence を表示します。
   - `/usr/bin/osascript` で metadata だけを読みます。実音声の再生制御はしません。
@@ -365,7 +365,8 @@ public conversation は別の信頼境界です。public conversation 側は自�
 `delivery_outbox` を state へ保存します。Discord 送信成功後は item 単位で
 `notified_ids` と `delivery_receipts`（nonce / message ID）を同時保存します。
 送信後の state 保存失敗や process 終了で再試行しても、同じ nonce が
-`enforce_nonce` 付きで送られるため Discord 側で重複作成されません。
+`enforce_nonce` 付きで送られます。Discordの重複判定期間外や状態消失時まで一度だけの配送を保証するものではありません。
+複数件の途中で失敗したら、成功分のみを記録し、最後まで処理するまでは最新位置を先に進めません。再起動時の同期でも、取得範囲に残っている未配送分を再試行できます。
 
 非X feed の monitor task が retry 枯渇などで終了した場合、service supervisor は
 10 / 30 / 60 / 120 / 300秒（上限）の circuit-breaker backoff で task を再生成します。

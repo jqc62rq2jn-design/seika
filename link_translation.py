@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import socket
 from dataclasses import dataclass
 from typing import Literal
 from urllib import error, parse, request
 
+import musiclink
 from discord_output import send_discord_text
 from http_response_limits import ResponseTooLargeError, read_limited_response
 from safe_http import safe_urlopen
@@ -73,7 +75,6 @@ NetworkErrorKind = Literal[
 COUNTRY_FALLBACK_ELIGIBLE_STATUSES: set[LinkTranslationStatus] = {
     "spotify_not_found",
     "apple_music_not_found",
-    "rate_limited",
     "http_server_error",
     "network_timeout",
     "network_dns_error",
@@ -92,6 +93,7 @@ class LinkTranslationResult:
     error_detail: str | None
     youtube_music_url: str | None = None
     apple_music_url: str | None = None
+    provider: Literal["song.link", "musiclink"] = "song.link"
 
     @property
     def apple_url_count(self) -> int:
@@ -137,6 +139,8 @@ async def send_translation_message(
     if not callable(send_method):
         return False
 
+    if result.provider == "musiclink":
+        share_url = f"{share_url}\n{musiclink.CREDIT}"
     await send_discord_text(send_method, share_url)
     return True
 
@@ -173,7 +177,10 @@ def extract_apple_music_urls(text: str) -> list[str]:
         if not candidate:
             continue
 
-        parsed = parse.urlparse(candidate)
+        try:
+            parsed = parse.urlparse(candidate)
+        except ValueError:
+            continue
         if not _is_apple_music_host(parsed.netloc):
             continue
 
@@ -195,7 +202,10 @@ def extract_spotify_urls(text: str) -> list[str]:
         if not candidate:
             continue
 
-        parsed = parse.urlparse(candidate)
+        try:
+            parsed = parse.urlparse(candidate)
+        except ValueError:
+            continue
         if not _is_spotify_host(parsed.netloc):
             continue
 
@@ -470,6 +480,38 @@ def _classify_network_issue(issue: object) -> NetworkErrorKind:
     return "unknown"
 
 
+async def _translate_musiclink(
+    url: str, *, source: musiclink.Platform, api_key: str, timeout_seconds: float
+) -> LinkTranslationResult:
+    # No cross-provider or country retry. A rejection must not cost a second lookup.
+    status: LinkTranslationStatus = "invalid_response"
+    share = None
+    try:
+        code, share = await asyncio.to_thread(
+            musiclink.convert_track, url, source=source, api_key=api_key, timeout=timeout_seconds,
+        )
+        if code == 429:
+            status = "rate_limited"
+        elif code == 404:
+            status = "spotify_not_found" if source == "apple_music" else "apple_music_not_found"
+        elif code >= 500:
+            status = "http_server_error"
+        elif code >= 400:
+            status = "http_client_error"
+        elif code == 200 and share:
+            status = "converted"
+    except (ValueError, RecursionError, ResponseTooLargeError):
+        status = "invalid_response"
+    except OSError as exc:
+        status = _network_status_from_kind(_classify_network_issue(getattr(exc, "reason", exc)))
+    return LinkTranslationResult(
+        status=status, supported_url_count=1, source_url=url,
+        spotify_url=share if source == "apple_music" else None,
+        apple_music_url=share if source == "spotify" else None,
+        provider="musiclink", error_detail=None,
+    )
+
+
 async def translate_message_text(
     text: str,
     timeout_seconds: float = 6.0,
@@ -501,6 +543,12 @@ async def translate_apple_url(
             status="unsupported_apple_link",
             apple_url_count=1,
             apple_url=url,
+        )
+
+    key = os.getenv("SEIKA_MUSICLINK_API_KEY", "").strip()
+    if key:
+        return await _translate_musiclink(
+            url, source="apple_music", api_key=key, timeout_seconds=timeout_seconds
         )
 
     last_result: LinkTranslationResult | None = None
@@ -543,6 +591,12 @@ async def translate_spotify_url(
             status="unsupported_spotify_link",
             apple_url_count=1,
             apple_url=url,
+        )
+
+    key = os.getenv("SEIKA_MUSICLINK_API_KEY", "").strip()
+    if key:
+        return await _translate_musiclink(
+            url, source="spotify", api_key=key, timeout_seconds=timeout_seconds
         )
 
     last_result: LinkTranslationResult | None = None

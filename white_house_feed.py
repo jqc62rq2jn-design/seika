@@ -460,11 +460,15 @@ class WhiteHouseFeedMonitor:
                 raise
 
     async def check_feed(self) -> None:
-        was_bootstrapped = self.state_store.is_bootstrapped()
-        previous_latest_seen_id = self.state_store.latest_seen_id()
         articles = await self._fetch_with_retry()
+        await self._process_batch(articles)
+        # Only a fully processed batch may advance the restart cursor.
         if articles:
             self.state_store.set_latest_seen(articles[0].article_id)
+
+    async def _process_batch(self, articles: list[WhiteHouseArticle]) -> None:
+        was_bootstrapped = self.state_store.is_bootstrapped()
+        previous_latest_seen_id = self.state_store.latest_seen_id()
 
         if not self.state_store.is_bootstrapped():
             if self.config.bootstrap_silent:

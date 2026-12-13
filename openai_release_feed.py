@@ -465,11 +465,15 @@ class OpenAIReleaseFeedMonitor:
                 raise
 
     async def check_feed(self) -> None:
-        was_bootstrapped = self.state_store.is_bootstrapped()
-        previous_latest_seen_id = self.state_store.latest_seen_id()
         entries = await self._fetch_with_retry()
+        await self._process_batch(entries)
+        # Only a fully processed batch may advance the restart cursor.
         if entries:
             self.state_store.set_latest_seen(entries[0].entry_id)
+
+    async def _process_batch(self, entries: list[OpenAIReleaseEntry]) -> None:
+        was_bootstrapped = self.state_store.is_bootstrapped()
+        previous_latest_seen_id = self.state_store.latest_seen_id()
 
         if not self.state_store.is_bootstrapped():
             if self.config.bootstrap_silent:

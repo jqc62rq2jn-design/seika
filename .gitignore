@@ -19,3 +19,7 @@ ssh-key-*.key
 ssh-key-*.pub
 *.pem
 *.ppk
+
+# User-local VM artifacts
+/.codex-cli/
+/backups/

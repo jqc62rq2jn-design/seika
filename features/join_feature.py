@@ -25,6 +25,7 @@ from dictionary_registration import (
     DictionaryRegistrationResult,
     PreparedDictionaryRegistration,
 )
+from features.common import BOT_REPLY_WINDOW_SECONDS
 from features.common import format_prompt_chat_transcript
 from features.common import is_low_signal
 from features.common import normalize_text
@@ -222,10 +223,22 @@ class JoinFeature:
         return 0.08
 
     def _recent_bot_penalty(self, channel_id: int) -> float:
-        return 0.0
+        window = self.config.join_recent_bot_penalty_window_seconds
+        last = self.state.last_bot_activity_at.get(channel_id)
+        if not last or window <= 0:
+            return 0.0
+        elapsed = (utc_now() - last).total_seconds()
+        return -0.28 * (1.0 - clamp(elapsed / window, 0.0, 1.0))
 
     def _streak_penalty(self, channel_id: int) -> float:
-        return 0.0
+        # A first message after a long silence isn't a bot streak.
+        last = self.state.join_talk_last_activity_at.get(channel_id)
+        if not last or (utc_now() - last).total_seconds() >= BOT_REPLY_WINDOW_SECONDS:
+            return 0.0
+        gap = self.state.messages_since_join[channel_id] - self.config.join_min_messages
+        if gap <= 0:
+            return -0.14
+        return -0.08 if gap <= 2 else 0.0
 
     def _quiet_humans_penalty(
         self,
@@ -235,7 +248,12 @@ class JoinFeature:
         question_signal: bool,
         velocity_bonus: float,
     ) -> float:
+        if not mention and not question_signal and unique_authors >= 3 and velocity_bonus >= 0.06:
+            return -0.12
         return 0.0
+
+    def _join_enabled(self) -> bool:
+        return not self.state.feature_paused.get("join", False)
 
     def _join_block_reason(self, channel_id: int, *, direct_address: bool = False) -> str | None:
         return None
@@ -361,6 +379,8 @@ class JoinFeature:
         unique_authors = {item.get("author_id") for item in context if item.get("author_id") is not None}
         question_signal = self._has_question_signal(message, context)
         velocity_bonus = self._conversation_velocity_bonus(context)
+        # Restore soft score signals, not the old hourly, budget or cooldown gates.
+        solicited = mention or question_signal or self._has_answer_signal(getattr(message, "content", ""))
         breakdown = {
             "base": clamp(0.30 + (self.config.join_probability * 1.55), 0.24, 0.72),
             "mention_bonus": (
@@ -370,12 +390,12 @@ class JoinFeature:
             "conversation_velocity_bonus": velocity_bonus,
             "continuity_bonus": self._continuity_bonus(context),
             "question_bonus": 0.16 if question_signal else 0.0,
-            "recent_bot_penalty": self._recent_bot_penalty(channel_id),
-            "streak_penalty": self._streak_penalty(channel_id),
+            "recent_bot_penalty": 0.0 if solicited else self._recent_bot_penalty(channel_id),
+            "streak_penalty": 0.0 if solicited else self._streak_penalty(channel_id),
             "quiet_humans_penalty": self._quiet_humans_penalty(
                 unique_authors=len(unique_authors),
                 mention=mention,
-                question_signal=question_signal,
+                question_signal=solicited,
                 velocity_bonus=velocity_bonus,
             ),
         }
@@ -631,7 +651,7 @@ class JoinFeature:
         created_at = getattr(message, "created_at", None)
         if not isinstance(created_at, dt.datetime):
             created_at = utc_now()
-        self.state.last_human_message_at[channel_id] = created_at
+        self.state.note_human_turn(channel_id, getattr(message, "id", None), created_at)
         record_human_message_activity(
             state=self.state,
             channel_id=channel_id,
@@ -1644,7 +1664,10 @@ class JoinFeature:
                     reply_probability=1.0,
                     random_func=random.random,
                     max_messages=_MAX_RESPONSE_MESSAGES,
+                    can_send=self._join_enabled,
                 )
+                if not delivery.messages:
+                    return True
                 delivered_text = delivery.combined_text or sanitize_generated_chat_text(
                     fallback,
                     max_chars=300,
@@ -1691,7 +1714,10 @@ class JoinFeature:
                     reply_probability=1.0,
                     random_func=random.random,
                     max_messages=_MAX_RESPONSE_MESSAGES,
+                    can_send=self._join_enabled,
                 )
+                if not delivery.messages:
+                    return True
                 delivered_text = delivery.combined_text or sanitize_generated_chat_text(
                     fallback,
                     max_chars=300,
@@ -1735,7 +1761,10 @@ class JoinFeature:
                     reply_probability=1.0,
                     random_func=random.random,
                     max_messages=_MAX_RESPONSE_MESSAGES,
+                    can_send=self._join_enabled,
                 )
+                if not delivery.messages:
+                    return True
                 delivered_text = delivery.combined_text or sanitize_generated_chat_text(
                     fallback,
                     max_chars=300,
@@ -1774,7 +1803,10 @@ class JoinFeature:
                     reply_probability=1.0,
                     random_func=random.random,
                     max_messages=_MAX_RESPONSE_MESSAGES,
+                    can_send=self._join_enabled,
                 )
+                if not delivery.messages:
+                    return True
                 delivered_text = delivery.combined_text or sanitize_generated_chat_text(
                     fallback,
                     max_chars=300,
@@ -1832,7 +1864,10 @@ class JoinFeature:
                         max_messages=_MAX_RESPONSE_MESSAGES,
                         inter_message_delay_seconds=_INTER_MESSAGE_TYPING_SECONDS,
                         typing_between_messages=True,
+                        can_send=self._join_enabled,
                     )
+                    if not delivery.messages:
+                        return True
                     delivered_text = delivery.combined_text or sanitize_generated_chat_text(
                         reply_text,
                         max_chars=300,
@@ -1875,7 +1910,10 @@ class JoinFeature:
                         reply_probability=1.0,
                         random_func=random.random,
                         max_messages=_MAX_RESPONSE_MESSAGES,
+                        can_send=self._join_enabled,
                     )
+                    if not delivery.messages:
+                        return True
                     delivered_text = delivery.combined_text or sanitize_generated_chat_text(
                         fallback,
                         max_chars=300,
@@ -2013,7 +2051,10 @@ class JoinFeature:
                     reply_probability=delivery_reply_probability,
                     random_func=random.random,
                     max_messages=_MAX_RESPONSE_MESSAGES,
+                    can_send=self._join_enabled,
                 )
+                if not delivery.messages:
+                    return True
                 delivered_text = delivery.combined_text or sanitize_generated_chat_text(
                     fallback,
                     max_chars=300,
@@ -2057,7 +2098,10 @@ class JoinFeature:
                     reply_probability=delivery_reply_probability,
                     random_func=random.random,
                     max_messages=_MAX_RESPONSE_MESSAGES,
+                    can_send=self._join_enabled,
                 )
+                if not delivery.messages:
+                    return True
                 delivered_text = delivery.combined_text or sanitize_generated_chat_text(
                     fallback,
                     max_chars=300,
@@ -2096,7 +2140,10 @@ class JoinFeature:
                     reply_probability=delivery_reply_probability,
                     random_func=random.random,
                     max_messages=_MAX_RESPONSE_MESSAGES,
+                    can_send=self._join_enabled,
                 )
+                if not delivery.messages:
+                    return True
                 delivered_text = delivery.combined_text or sanitize_generated_chat_text(
                     fallback,
                     max_chars=300,
@@ -2181,7 +2228,10 @@ class JoinFeature:
                         max_messages=_MAX_RESPONSE_MESSAGES,
                         inter_message_delay_seconds=_INTER_MESSAGE_TYPING_SECONDS,
                         typing_between_messages=True,
+                        can_send=self._join_enabled,
                     )
+                    if not delivery.messages:
+                        return True
                     delivered_text = delivery.combined_text or sanitize_generated_chat_text(
                         reply_text,
                         max_chars=300,
@@ -2227,7 +2277,10 @@ class JoinFeature:
                             max_messages=_MAX_RESPONSE_MESSAGES,
                             inter_message_delay_seconds=_INTER_MESSAGE_TYPING_SECONDS,
                             typing_between_messages=True,
+                            can_send=self._join_enabled,
                         )
+                        if not delivery.messages:
+                            return True
                         delivered_text = delivery.combined_text or sanitize_generated_chat_text(
                             fallback,
                             max_chars=300,
@@ -2295,6 +2348,7 @@ class JoinFeature:
         return reply.text, usage_tokens_from_reply(reply)
 
     async def handle_message(self, message: discord.Message, channel_id: int) -> bool:
+        human_turn = self.state.human_turn(channel_id)
         me = getattr(self.discord_client, "user", None)
         await is_reply_to_user_id(message, user_id=getattr(me, "id", None))
         jitter_roll = random.random()
@@ -2344,6 +2398,19 @@ class JoinFeature:
             mention=decision.mention,
             response_mode=response_mode,
         )
+        requested = decision.mention or self._has_answer_signal(getattr(message, "content", ""))
+
+        def can_send() -> bool:
+            if not self._join_enabled():
+                return False
+            if requested:
+                return True
+            # Link resolution can finish after a newer human message has arrived.
+            return (
+                self.state.human_turn(channel_id) == human_turn
+                and human_turn[0] in (None, getattr(message, "id", None))
+            )
+
         delay_seconds = self.compute_join_delay_seconds(
             message,
             channel_id,
@@ -2374,6 +2441,9 @@ class JoinFeature:
 
         async with generation_lock:
             decision = self.evaluate_join_decision(message, channel_id, jitter_roll=jitter_roll)
+            if not can_send():
+                self._log_join_decision(channel_id=channel_id, decision=decision, result="cancelled", phase="turn_changed")
+                return False
             if not decision.should_try:
                 self._log_join_decision(
                     channel_id=channel_id,
@@ -2442,6 +2512,8 @@ class JoinFeature:
                         prepared_images,
                         prepared_x_status,
                     )
+                    if not can_send():
+                        return False
                     join_text, used_tokens = await self.generate_join(
                         getattr(message.channel, "name", "unknown"),
                         channel_id,
@@ -2469,7 +2541,13 @@ class JoinFeature:
                         max_messages=_MAX_RESPONSE_MESSAGES,
                         inter_message_delay_seconds=_INTER_MESSAGE_TYPING_SECONDS,
                         typing_between_messages=True,
+                        can_send=can_send,
                     )
+                    if not delivery.messages:
+                        self._log_join_decision(
+                            channel_id=channel_id, decision=decision, result="cancelled", phase="send"
+                        )
+                        return False
                 if not join_text:
                     self._log_join_decision(
                         channel_id=channel_id,

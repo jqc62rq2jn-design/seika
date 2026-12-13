@@ -161,21 +161,19 @@ class XFeedMonitor:
         tweets = await self._fetch_with_retry(handle)
         candidates = self._filter_candidates(handle, tweets)
 
+        if not self._run_bootstrap_sync(handle, candidates):
+            self._run_startup_sync(
+                handle,
+                candidates,
+                was_bootstrapped,
+                startup_sync_pending,
+                previous_latest_seen_id=previous_latest_seen_id,
+            )
+            await self._notify_new_tweets(handle, candidates)
+
+        # Another account's checkpoint may persist our state while we are sending.
         if candidates:
             self.state_store.set_latest_seen(handle, candidates[0].tweet_id)
-
-        if self._run_bootstrap_sync(handle, candidates):
-            return
-
-        self._run_startup_sync(
-            handle,
-            candidates,
-            was_bootstrapped,
-            startup_sync_pending,
-            previous_latest_seen_id=previous_latest_seen_id,
-        )
-
-        await self._notify_new_tweets(handle, candidates)
 
     def _filter_candidates(self, handle: str, tweets: list[Tweet]) -> list[Tweet]:
         return [

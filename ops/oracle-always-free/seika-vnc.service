@@ -6,7 +6,6 @@ BindsTo=seika-xvfb.service
 
 [Service]
 Type=simple
-User=__USER__
 Environment=HOME=__HOME__
 Environment=DISPLAY=__DISPLAY__
 Environment=XAUTHORITY=__XAUTHORITY__

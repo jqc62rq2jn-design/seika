@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 usage() {
   cat <<'EOF'
@@ -8,7 +9,7 @@ Usage:
 
 Examples:
   ./ops/oracle-always-free/install_playwright_gui_debug.sh
-  ./ops/oracle-always-free/install_playwright_gui_debug.sh /home/ubuntu/seika ubuntu :99 5900
+  ./ops/oracle-always-free/install_playwright_gui_debug.sh "$HOME/seika" "$(id -un)" :99 5900
 
 Notes:
   - You will be prompted for a VNC password on first install (or rotation).
@@ -22,7 +23,8 @@ if [[ $# -gt 4 ]]; then
   exit 1
 fi
 
-APP_DIR="${1:-/home/ubuntu/seika}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+APP_DIR="$(cd -- "${1:-$SCRIPT_DIR/../..}" && pwd -P)"
 RUN_USER="${2:-$(id -un)}"
 DISPLAY_ID="${3:-:99}"
 VNC_PORT="${4:-5900}"
@@ -33,8 +35,8 @@ if [[ ! "${RUN_USER}" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]] || ! id -u "${RUN_USER}" >/d
   echo "Invalid run user: ${RUN_USER}" >&2
   exit 1
 fi
-if [[ "$(id -u "${RUN_USER}")" -eq 0 ]]; then
-  echo "The GUI debug services must not run as root." >&2
+if [[ "$RUN_USER" != "$(id -un)" || "$EUID" -eq 0 || ! "$APP_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+  echo "Use your own non-root account and a checkout without spaces." >&2
   exit 1
 fi
 if [[ ! "${DISPLAY_ID}" =~ ^:[0-9]{1,3}$ ]]; then
@@ -55,7 +57,8 @@ if [[ "${ROTATE_VNC_PASSWORD}" != "0" && "${ROTATE_VNC_PASSWORD}" != "1" ]]; the
   exit 1
 fi
 
-RUN_HOME="$(getent passwd "${RUN_USER}" | awk -F: '{print $6}')"
+RUN_HOME="$HOME"
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 if [[ ! "${RUN_HOME}" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
   echo "Unsupported home directory for ${RUN_USER}." >&2
   exit 1
@@ -63,7 +66,7 @@ fi
 
 VNC_PASSWORD_DIR="${RUN_HOME}/.vnc"
 VNC_PASSWORD_FILE="${VNC_PASSWORD_DIR}/seika-debug.passwd"
-XAUTHORITY_FILE="/run/seika-gui-debug/Xauthority"
+XAUTHORITY_FILE="%t/seika-gui-debug/Xauthority"
 
 TEMPLATE_DIR="${APP_DIR}/ops/oracle-always-free"
 if [[ ! -d "${TEMPLATE_DIR}" ]]; then
@@ -72,54 +75,56 @@ if [[ ! -d "${TEMPLATE_DIR}" ]]; then
 fi
 
 GUI_DEBUG_UNITS=(seika-vnc.service seika-openbox.service seika-xvfb.service)
-for unit in "${GUI_DEBUG_UNITS[@]}"; do
-  enable_state="$(systemctl is-enabled "${unit}" 2>/dev/null || true)"
-  case "${enable_state}" in
-    enabled | enabled-runtime | linked | linked-runtime | alias | indirect)
-      sudo systemctl disable --now "${unit}"
-      ;;
-  esac
-  if systemctl is-active --quiet "${unit}" 2>/dev/null; then
-    sudo systemctl stop "${unit}"
+for tool in Xvfb openbox x11vnc mcookie xauth ss; do
+  if [[ ! -x "/usr/bin/$tool" ]]; then
+    echo "Optional GUI unavailable: missing $tool. Use headless operation or a local desktop." >&2
+    exit 1
   fi
 done
+systemctl --user show -p Version >/dev/null
+for unit in "${GUI_DEBUG_UNITS[@]}"; do
+  for scope in --system --user; do
+    # Do not disable, replace or terminate someone else's session.
+    result=0
+    enable_state="$(systemctl "$scope" show -p LoadState,ActiveState,UnitFileState "$unit")" || result=$?
+    if [[ "$result" != 0 && ( "$result" != 4 || "$enable_state" != *LoadState=not-found* ) ]]; then
+      echo "Unable to inspect $unit. Leave it untouched." >&2
+      exit 1
+    fi
+    if ! grep -qx 'LoadState=not-found' <<< "$enable_state" &&
+       { ! grep -qx 'ActiveState=inactive' <<< "$enable_state" ||
+         ! grep -Eq '^UnitFileState=(static|disabled)$' <<< "$enable_state"; }; then
+      echo "$unit is active, enabled or could not be verified. Leave it untouched." >&2
+      exit 1
+    fi
+  done
+done
+mkdir -p -- "$UNIT_DIR"
 
-sudo apt-get update
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-  xvfb \
-  x11vnc \
-  openbox \
-  util-linux \
-  xauth
-
-if sudo test -L "${VNC_PASSWORD_DIR}" || sudo test -L "${VNC_PASSWORD_FILE}"; then
+if test -L "${VNC_PASSWORD_DIR}" || test -L "${VNC_PASSWORD_FILE}"; then
   echo "Refusing symlinked VNC credential path: ${VNC_PASSWORD_FILE}" >&2
   exit 1
 fi
-if sudo test -e "${VNC_PASSWORD_FILE}" && ! sudo test -f "${VNC_PASSWORD_FILE}"; then
+if test -e "${VNC_PASSWORD_FILE}" && ! test -f "${VNC_PASSWORD_FILE}"; then
   echo "VNC credential path is not a regular file: ${VNC_PASSWORD_FILE}" >&2
   exit 1
 fi
 
-sudo -u "${RUN_USER}" mkdir -p -- "${VNC_PASSWORD_DIR}"
-sudo -u "${RUN_USER}" chmod 0700 -- "${VNC_PASSWORD_DIR}"
-if ! sudo -u "${RUN_USER}" test -s "${VNC_PASSWORD_FILE}" || [[ "${ROTATE_VNC_PASSWORD}" == "1" ]]; then
+mkdir -p -- "${VNC_PASSWORD_DIR}"
+chmod 0700 -- "${VNC_PASSWORD_DIR}"
+if ! test -s "${VNC_PASSWORD_FILE}" || [[ "${ROTATE_VNC_PASSWORD}" == "1" ]]; then
   if [[ ! -t 0 ]]; then
     echo "An interactive terminal is required to set the VNC password." >&2
     exit 1
   fi
-  sudo -u "${RUN_USER}" /usr/bin/x11vnc -storepasswd "${VNC_PASSWORD_FILE}"
+  /usr/bin/x11vnc -storepasswd "${VNC_PASSWORD_FILE}"
 fi
-sudo -u "${RUN_USER}" chmod 0600 -- "${VNC_PASSWORD_FILE}"
-
-sudo install -m 0755 \
-  "${TEMPLATE_DIR}/create_xauthority.sh" \
-  /usr/local/libexec/seika-create-xauthority
+chmod 0600 -- "${VNC_PASSWORD_FILE}"
 
 install_unit() {
   local template="$1"
   local unit_name="$2"
-  local unit_path="/etc/systemd/system/${unit_name}"
+  local unit_path="$UNIT_DIR/${unit_name}"
 
   if [[ ! -f "${template}" ]]; then
     echo "Template not found: ${template}" >&2
@@ -130,7 +135,7 @@ install_unit() {
   tmp_file="$(mktemp)"
   trap 'rm -f "${tmp_file}"' RETURN
   sed \
-    -e "s|__USER__|${RUN_USER}|g" \
+    -e "s|__APP_DIR__|${APP_DIR}|g" \
     -e "s|__HOME__|${RUN_HOME}|g" \
     -e "s|__DISPLAY__|${DISPLAY_ID}|g" \
     -e "s|__VNC_PORT__|${VNC_PORT}|g" \
@@ -138,18 +143,17 @@ install_unit() {
     -e "s|__XAUTHORITY__|${XAUTHORITY_FILE}|g" \
     -e "s|__MAX_RUNTIME_SECONDS__|${MAX_RUNTIME_SECONDS}|g" \
     "${template}" > "${tmp_file}"
-  sudo install -m 0644 "${tmp_file}" "${unit_path}"
+  install -m 0600 "${tmp_file}" "${unit_path}"
 }
 
 install_unit "${TEMPLATE_DIR}/seika-xvfb.service" "seika-xvfb.service"
 install_unit "${TEMPLATE_DIR}/seika-openbox.service" "seika-openbox.service"
 install_unit "${TEMPLATE_DIR}/seika-vnc.service" "seika-vnc.service"
 
-sudo systemctl daemon-reload
-sudo systemctl stop "${GUI_DEBUG_UNITS[@]}"
+systemctl --user daemon-reload
 for unit in "${GUI_DEBUG_UNITS[@]}"; do
-  enable_state="$(systemctl is-enabled "${unit}" 2>/dev/null || true)"
-  if [[ "${enable_state}" != "static" ]] || systemctl is-active --quiet "${unit}"; then
+  enable_state="$(systemctl --user is-enabled "${unit}" 2>/dev/null || true)"
+  if [[ "${enable_state}" != "static" ]] || systemctl --user is-active --quiet "${unit}"; then
     echo "Failed to leave GUI debug service disabled and stopped: ${unit}" >&2
     exit 1
   fi
@@ -157,10 +161,9 @@ done
 
 echo "Installed but left disabled/stopped: seika-xvfb, seika-openbox, seika-vnc"
 echo "Start one short-lived debug session with:"
-echo "  sudo systemctl start seika-vnc.service seika-openbox.service"
+echo "  systemctl --user start seika-vnc.service seika-openbox.service"
 echo "The session stops automatically after ${MAX_RUNTIME_SECONDS} seconds. Stop it sooner with:"
-echo "  sudo systemctl stop seika-vnc.service seika-openbox.service seika-xvfb.service"
+echo "  systemctl --user stop seika-vnc.service seika-openbox.service seika-xvfb.service"
 echo "VNC is localhost-only. On your local machine, run:"
 echo "  ssh -L ${VNC_PORT}:localhost:${VNC_PORT} <user@host>"
-echo "Then open:"
-echo "  vnc://localhost:${VNC_PORT}"
+echo "Connect your viewer to localhost:${VNC_PORT}."

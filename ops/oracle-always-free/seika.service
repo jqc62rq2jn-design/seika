@@ -1,34 +1,24 @@
 [Unit]
-Description=seika Discord Bot
-After=network-online.target
-Wants=network-online.target
+Description=seika Discord Bot (per-user)
 
 [Service]
 Type=simple
-User=__USER__
 WorkingDirectory=__APP_DIR__
 Environment=PYTHONUNBUFFERED=1
 Environment=SEIKA_INSTANCE_ROLE=active
-ExecStart=__APP_DIR__/.venv/bin/python __APP_DIR__/seika.py
+Environment=PATH=__NODE_DIR__:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/bash __APP_DIR__/ops/oracle-always-free/run_user.sh --unit
 Restart=always
+RestartPreventExitStatus=78
 RestartSec=10
 TimeoutStopSec=120
 UMask=0077
 NoNewPrivileges=true
-PrivateTmp=true
-PrivateDevices=true
-ProtectSystem=strict
-ProtectHome=read-only
-ReadWritePaths=__APP_DIR__
-ProtectControlGroups=true
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectClock=true
 LockPersonality=true
 RestrictSUIDSGID=true
-RestrictNamespaces=true
 SystemCallArchitectures=native
-RemoveIPC=true
+CapabilityBoundingSet=
+AmbientCapabilities=
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target
