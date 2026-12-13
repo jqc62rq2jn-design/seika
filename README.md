@@ -39,6 +39,8 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 ## Talk Behavior
 
 - `talk.join` は固定確率ではなく、mention bonus / 会話速度 / 質問らしさ / recent bot penalty / streak penalty / quiet humans penalty を使う score 判定です。
+  - 通常の雑談だけ、設定した直近の発言窓（0なら無効）で最大0.28を線形減衰、直近5分の参加後の連投で0.14/0.08、3人以上の活発な会話では0.12を減点します。質問・相談と明示の呼びかけは減点対象外。時間・回数で一律には遮断しません。
+  - 同じチャンネルに人の新着が来たら、古い自発的な雑談と口火は送らず、分割中なら残りを止めます。明示の呼びかけと相談は新着だけでは止めません。機能の一時停止は次に送る文から適用します（送信済み・送信処理中の文は取り消せません）。
 - `talk.join` / `talk.starter` ともに即時送信を避ける待機時間を持ち、送信前に再判定します。メンション時は短縮、会話が落ち着いている時は長めになります。
 - `talk.starter` の生成は `ConversationAgentPort` 経由で local `codex exec` を使い、feature+channel 単位の thread continuity を持たせます。
 - `talk.starter` は social-only の口火切り役で、QA / factual answer の責務は持たせません。観察・仮説・違和感・興味深い小ネタを軸にします。

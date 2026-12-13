@@ -56,10 +56,14 @@ class MessagePipeline:
             return
 
         channel_id = message.channel.id
+        in_scope = in_target_scope(self.config, message)
+        if in_scope:
+            # Observe the arrival before resolving references, Codex commands or links.
+            self.state.note_human_turn(channel_id, getattr(message, "id", None), message.created_at)
         if (
             getattr(message, "reference", None) is not None
             and self.join_feature.has_explicit_mention(message)
-            and in_target_scope(self.config, message)
+            and in_scope
             and self._feature_allowed(channel_id, "join")
             and not self.state.feature_paused.get("join", False)
         ):
@@ -77,10 +81,9 @@ class MessagePipeline:
             if handled:
                 return
 
-        if not in_target_scope(self.config, message):
+        if not in_scope:
             return
 
-        self.state.last_human_message_at[channel_id] = message.created_at
         record_human_message_activity(
             state=self.state,
             channel_id=channel_id,

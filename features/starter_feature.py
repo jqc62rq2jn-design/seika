@@ -525,8 +525,16 @@ class StarterFeature:
     async def maybe_start(self, channel_id: int) -> bool:
         if not is_explicit_talk_channel(self.config, channel_id):
             return False
+        human_turn = self.state.human_turn(channel_id)
+
+        def can_send() -> bool:
+            return (
+                not self.state.feature_paused.get("starter", False)
+                and self.state.human_turn(channel_id) == human_turn
+            )
+
         anchor = self.starter_count_anchor(channel_id)
-        if anchor is None:
+        if anchor is None or not can_send():
             return False
 
         now = utc_now()
@@ -622,7 +630,7 @@ class StarterFeature:
 
         async with generation_lock:
             anchor = self.starter_count_anchor(channel_id)
-            if anchor is None:
+            if anchor is None or not can_send():
                 return False
 
             now = utc_now()
@@ -696,6 +704,8 @@ class StarterFeature:
                 used_tokens_total = 0
                 async with maybe_typing(channel):
                     for attempt in range(1, self.config.starter_generation_attempts + 1):
+                        if not can_send():
+                            break
                         candidate_reply = await self.generate_starter(
                             getattr(channel, "name", "unknown"),
                             channel_id,
@@ -738,6 +748,16 @@ class StarterFeature:
                     if used_tokens_total > 0:
                         self.usage_tracker.add_tokens(used_tokens_total)
 
+                    if not can_send():
+                        self._log_starter_decision(
+                            channel_id=channel_id,
+                            result="cancelled",
+                            reason="paused_or_new_turn",
+                            silence_seconds=silence_seconds,
+                            probability=probability,
+                            phase="send",
+                        )
+                        return False
                     if not starter_text:
                         self._log_starter_decision(
                             channel_id=channel_id,
@@ -773,7 +793,10 @@ class StarterFeature:
                     max_messages=_MAX_RESPONSE_MESSAGES,
                     inter_message_delay_seconds=_INTER_MESSAGE_TYPING_SECONDS,
                     typing_between_messages=True,
+                    can_send=can_send,
                 )
+                if not delivery.messages:
+                    return False
                 now_sent = utc_now()
                 self.state.last_bot_activity_at[channel_id] = now_sent
                 self.state.starter_talk_last_activity_at[channel_id] = now_sent

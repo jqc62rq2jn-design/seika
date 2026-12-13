@@ -21,11 +21,26 @@ class RuntimeState:
     join_talk_last_activity_at: dict[int, dt.datetime]
     starter_talk_last_activity_at: dict[int, dt.datetime]
     last_human_message_at: dict[int, dt.datetime]
+    last_human_message_id: dict[int, int]
     starter_last_activity_at: dict[int, dt.datetime]
     starter_recent_topics: dict[int, deque[str]]
     feature_paused: dict[str, bool]
     generation_locks: dict[int, asyncio.Lock]
     starter_loop_task: Optional[asyncio.Task]
+
+    def note_human_turn(self, channel_id: int, message_id: int | None, created_at: dt.datetime) -> None:
+        # One human turn can cross several awaits. Never rewind to a delayed event.
+        previous = self.last_human_message_at.get(channel_id)
+        if previous is not None and previous > created_at:
+            return
+        if isinstance(message_id, int):
+            if previous == created_at and self.last_human_message_id.get(channel_id, 0) > message_id:
+                return
+            self.last_human_message_id[channel_id] = message_id
+        self.last_human_message_at[channel_id] = created_at
+
+    def human_turn(self, channel_id: int) -> tuple[int | None, dt.datetime | None]:
+        return self.last_human_message_id.get(channel_id), self.last_human_message_at.get(channel_id)
 
 
 def create_runtime_state(config: SeikaConfig) -> RuntimeState:
@@ -49,6 +64,7 @@ def create_runtime_state(config: SeikaConfig) -> RuntimeState:
             lambda: dt.datetime.min.replace(tzinfo=dt.timezone.utc)
         ),
         last_human_message_at={},
+        last_human_message_id={},
         starter_last_activity_at={},
         starter_recent_topics=defaultdict(
             lambda: deque(maxlen=config.starter_recent_history_size)
