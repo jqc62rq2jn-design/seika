@@ -109,7 +109,7 @@ class PythonDependencySecurityTests(unittest.TestCase):
         self.assertIn("for machine in x86_64 aarch64", workflow)
         self.assertRegex(
             workflow,
-            r"actions/upload-artifact@[0-9a-f]{40} # v7\.0\.1",
+            r"(?m)^ +uses: actions/upload-artifact@[0-9a-f]{40} # v7\.0\.2$",
         )
         self.assertIn("permissions:\n  contents: read", workflow)
 
