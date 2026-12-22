@@ -1,0 +1,17 @@
+{
+  "manual_paused_features": {
+    "join": true,
+    "starter": true,
+    "year_progress": false,
+    "apple_music_presence": true,
+    "x_feed": true,
+    "youtube_feed": true,
+    "cover_feed": true,
+    "coveredge_feed": true,
+    "apple_newsroom_feed": true,
+    "white_house_feed": true,
+    "openai_release_feed": true
+  },
+  "channel_policies": {},
+  "audit_log": []
+}
