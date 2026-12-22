@@ -64,6 +64,8 @@ Discordの会話を監視し、複数機能を `pipeline` 経由で処理するB
 
 ## Setup
 
+稼働中のBotを別の環境に移すときは、先に[接続しない移管準備](ops/discord-transfer/README.md)を行います。以下の通常起動は切り替えまで実行しません。
+
 1. セキュリティ更新が提供されている Python 3.10+ を用意（CI確認対象は 3.10 / 3.11 / 3.14）
 2. SHA-256検証付きロックから依存関係をインストール（join/starter/link_translation）
 
